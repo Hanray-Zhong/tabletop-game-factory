@@ -77,6 +77,23 @@ export function useOnlineMatch({
   const initialRoomRef = useRef(initialRoomCode?.trim().toUpperCase() ?? '');
   initialRoomRef.current = initialRoomCode?.trim().toUpperCase() ?? '';
 
+  const resetSession = useCallback(
+    (nextStatus: OnlineConnectionStatus, nextRoomCode = ''): void => {
+      setStatus(nextStatus);
+      setRoomCode(nextRoomCode);
+      setViewerId(null);
+      setIsHost(false);
+      setSeats([]);
+      setRoomStatus(null);
+      setView(null);
+      setLegalActions([]);
+      setOutcome(null);
+      setErrorMsg(null);
+      setReplayJson('');
+    },
+    [],
+  );
+
   const sendMessage = useCallback((message: OnlineClientMessage): boolean => {
     const ws = wsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) {
@@ -89,18 +106,17 @@ export function useOnlineMatch({
 
   useEffect(() => {
     if (!enabled) {
-      setStatus('IDLE');
+      resetSession('IDLE', '');
       return undefined;
     }
     if (typeof window === 'undefined' || typeof WebSocket === 'undefined') {
-      setStatus('ERROR');
+      resetSession('ERROR', initialRoomRef.current);
       setErrorMsg('WebSocket is unavailable in this environment');
       return undefined;
     }
 
     let disposed = false;
-    setStatus('CONNECTING');
-    setErrorMsg(null);
+    resetSession('CONNECTING', initialRoomRef.current);
 
     const ws = new WebSocket(buildSameOriginWsUrl());
     wsRef.current = ws;
@@ -209,7 +225,7 @@ export function useOnlineMatch({
       }
       ws.close();
     };
-  }, [enabled]);
+  }, [enabled, resetSession]);
 
   const createRoom = useCallback(
     (botSeats = 0) => {

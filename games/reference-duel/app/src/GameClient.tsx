@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useReducer, useState } from 'react';
 import type { AssetResolver, StringResolver } from '@factory/asset-kit';
 import {
   computeStateHash,
@@ -38,6 +38,54 @@ export interface ReferenceDuelAppProps {
 const SOLO_CONFIG: GameConfig = { playerIds: ['p1', 'p2'] };
 const DEFAULT_SOLO_SEED = 'reference-duel-c2-solo';
 
+interface SoloMatchState {
+  gameState: ReferenceDuelState;
+  actionLog: ReplayActionEntry<ReferenceDuelAction>[];
+  replayJson: string;
+  error: string | null;
+}
+
+type SoloMatchCommand =
+  | { type: 'DISPATCH'; action: ReferenceDuelAction; actorId: string }
+  | { type: 'SET_REPLAY_JSON'; replayJson: string }
+  | { type: 'RESET'; seed: string };
+
+function createInitialSoloMatch(seed: string): SoloMatchState {
+  return {
+    gameState: referenceDuelDefinition.createInitialState(SOLO_CONFIG, seed),
+    actionLog: [],
+    replayJson: '',
+    error: null,
+  };
+}
+
+function soloMatchReducer(prev: SoloMatchState, cmd: SoloMatchCommand): SoloMatchState {
+  switch (cmd.type) {
+    case 'DISPATCH': {
+      const validation = referenceDuelDefinition.validateAction(
+        prev.gameState,
+        cmd.action,
+        cmd.actorId,
+      );
+      if (!validation.valid) {
+        return { ...prev, error: `[${validation.clauseId}] ${validation.reason}` };
+      }
+      const result = referenceDuelDefinition.applyAction(prev.gameState, cmd.action, cmd.actorId);
+      const stateHashAfter = computeStateHash(result.state);
+      return {
+        ...prev,
+        gameState: result.state,
+        actionLog: [...prev.actionLog, { actorId: cmd.actorId, action: cmd.action, stateHashAfter }],
+        error: null,
+      };
+    }
+    case 'SET_REPLAY_JSON':
+      return { ...prev, replayJson: cmd.replayJson };
+    case 'RESET':
+      return createInitialSoloMatch(cmd.seed);
+  }
+}
+
 export const ReferenceDuelApp: React.FC<ReferenceDuelAppProps> = ({
   mode,
   roomCode: initialRoomCode,
@@ -48,12 +96,7 @@ export const ReferenceDuelApp: React.FC<ReferenceDuelAppProps> = ({
   onRoomCodeChange,
   initialSeed = DEFAULT_SOLO_SEED,
 }) => {
-  const [soloState, setSoloState] = useState<ReferenceDuelState>(() =>
-    referenceDuelDefinition.createInitialState(SOLO_CONFIG, initialSeed),
-  );
-  const [soloActionLog, setSoloActionLog] = useState<ReplayActionEntry<ReferenceDuelAction>[]>([]);
-  const [soloReplayJson, setSoloReplayJson] = useState<string>('');
-  const [soloError, setSoloError] = useState<string | null>(null);
+  const [solo, dispatchSolo] = useReducer(soloMatchReducer, initialSeed, createInitialSoloMatch);
   const [inspectedCard, setInspectedCard] = useState<PublicCardItem | null>(null);
 
   const [nicknameInput, setNicknameInput] = useState<string>(initialNickname ?? 'Player');
@@ -81,29 +124,18 @@ export const ReferenceDuelApp: React.FC<ReferenceDuelAppProps> = ({
 
   const dispatchSoloAction = useCallback(
     (action: ReferenceDuelAction, actorId: string): void => {
-      setSoloState((prev) => {
-        const validation = referenceDuelDefinition.validateAction(prev, action, actorId);
-        if (!validation.valid) {
-          setSoloError(`[${validation.clauseId}] ${validation.reason}`);
-          return prev;
-        }
-        const result = referenceDuelDefinition.applyAction(prev, action, actorId);
-        const stateHashAfter = computeStateHash(result.state);
-        setSoloActionLog((log) => [...log, { actorId, action, stateHashAfter }]);
-        setSoloError(null);
-        return result.state;
-      });
+      dispatchSolo({ type: 'DISPATCH', action, actorId });
     },
     [],
   );
 
   const soloOutcome = useMemo(
-    () => (mode === 'solo' ? referenceDuelDefinition.getOutcome(soloState) : null),
-    [mode, soloState],
+    () => (mode === 'solo' ? referenceDuelDefinition.getOutcome(solo.gameState) : null),
+    [mode, solo.gameState],
   );
   const soloActivePlayerId = useMemo(
-    () => (mode === 'solo' ? referenceDuelDefinition.getActivePlayerId(soloState) : null),
-    [mode, soloState],
+    () => (mode === 'solo' ? referenceDuelDefinition.getActivePlayerId(solo.gameState) : null),
+    [mode, solo.gameState],
   );
 
   useEffect(() => {
@@ -111,10 +143,10 @@ export const ReferenceDuelApp: React.FC<ReferenceDuelAppProps> = ({
       return undefined;
     }
     const timer = setTimeout(() => {
-      const legal = referenceDuelDefinition.getLegalActions(soloState, 'p2');
+      const legal = referenceDuelDefinition.getLegalActions(solo.gameState, 'p2');
       if (legal.length === 0) return;
-      const botView = referenceDuelDefinition.projectPlayerView(soloState, 'p2');
-      const prng = createPrng(`${initialSeed}:bot:${soloActionLog.length}`);
+      const botView = referenceDuelDefinition.projectPlayerView(solo.gameState, 'p2');
+      const prng = createPrng(`${initialSeed}:bot:${solo.actionLog.length}`);
       const chosen = soloBot.chooseAction({
         actorId: 'p2',
         view: botView,
@@ -131,31 +163,31 @@ export const ReferenceDuelApp: React.FC<ReferenceDuelAppProps> = ({
     dispatchSoloAction,
     initialSeed,
     mode,
-    soloActionLog.length,
+    solo.actionLog.length,
+    solo.gameState,
     soloActivePlayerId,
     soloBot,
     soloOutcome,
-    soloState,
   ]);
 
   const soloView = useMemo(
-    () => (mode === 'solo' ? referenceDuelDefinition.projectPlayerView(soloState, 'p1') : null),
-    [mode, soloState],
+    () => (mode === 'solo' ? referenceDuelDefinition.projectPlayerView(solo.gameState, 'p1') : null),
+    [mode, solo.gameState],
   );
   const soloLegalActions = useMemo(
     () =>
       mode === 'solo' && soloActivePlayerId === 'p1'
-        ? referenceDuelDefinition.getLegalActions(soloState, 'p1')
+        ? referenceDuelDefinition.getLegalActions(solo.gameState, 'p1')
         : [],
-    [mode, soloActivePlayerId, soloState],
+    [mode, solo.gameState, soloActivePlayerId],
   );
 
   const view = mode === 'solo' ? soloView : online.view;
   const viewerId = mode === 'solo' ? 'p1' : online.viewerId;
   const legalActions = mode === 'solo' ? soloLegalActions : online.legalActions;
   const outcome = mode === 'solo' ? soloOutcome : online.outcome;
-  const errorMsg = mode === 'solo' ? soloError : online.errorMsg;
-  const replayJson = mode === 'solo' ? soloReplayJson : online.replayJson;
+  const errorMsg = mode === 'solo' ? solo.error : online.errorMsg;
+  const replayJson = mode === 'solo' ? solo.replayJson : online.replayJson;
 
   const isViewerTurn =
     Boolean(view) && Boolean(viewerId) && view?.activePlayerId === viewerId && outcome === null;
@@ -197,21 +229,18 @@ export const ReferenceDuelApp: React.FC<ReferenceDuelAppProps> = ({
         gameId: 'reference-duel',
         config: SOLO_CONFIG,
         seed: initialSeed,
-        actionLog: soloActionLog,
-        finalStateHash: computeStateHash(soloState),
+        actionLog: solo.actionLog,
+        finalStateHash: computeStateHash(solo.gameState),
         activePackMeta,
       });
-      setSoloReplayJson(JSON.stringify(snapshot, null, 2));
+      dispatchSolo({ type: 'SET_REPLAY_JSON', replayJson: JSON.stringify(snapshot, null, 2) });
     } else {
       online.requestReplay();
     }
   };
 
   const handleResetSolo = (): void => {
-    setSoloState(referenceDuelDefinition.createInitialState(SOLO_CONFIG, initialSeed));
-    setSoloActionLog([]);
-    setSoloReplayJson('');
-    setSoloError(null);
+    dispatchSolo({ type: 'RESET', seed: initialSeed });
     setInspectedCard(null);
   };
 

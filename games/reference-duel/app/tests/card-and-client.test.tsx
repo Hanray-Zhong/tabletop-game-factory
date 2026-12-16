@@ -341,11 +341,12 @@ describe('@game/reference-duel-app CardView & GameClient', () => {
       const onOpenAssetManager = vi.fn();
       const onRoomCodeChange = vi.fn();
 
-      // Verify StrictMode solo stability
+      // Verify StrictMode solo stability, no duplicate actionLog entries, and valid replay
       const { unmount: unmountSolo } = render(
         <React.StrictMode>
           <ReferenceDuelApp
             mode="solo"
+            initialSeed="strict-solo-replay"
             assetResolver={assetResolver}
             stringResolver={stringResolver}
             onOpenAssetManager={onOpenAssetManager}
@@ -357,6 +358,39 @@ describe('@game/reference-duel-app CardView & GameClient', () => {
       expect(onOpenAssetManager).toHaveBeenCalledTimes(1);
       await user.click(screen.getByTestId('game-roll-btn'));
       expect(screen.getByTestId('game-phase')).toHaveTextContent('MAIN');
+      await user.click(screen.getByTestId('game-draw-btn'));
+      await user.click(screen.getByTestId('game-end-main-btn'));
+
+      await waitFor(() => {
+        expect(screen.getByTestId('game-active-player')).toHaveTextContent('p1');
+        expect(screen.getByTestId('game-phase')).toHaveTextContent(/Round\s*2\/8.*ROLL/);
+      });
+
+      await user.click(screen.getByTestId('export-replay-btn'));
+      const strictSnapshot = JSON.parse(
+        screen.getByTestId('replay-json-output').textContent ?? '{}',
+      ) as ReplaySnapshot<ReferenceDuelAction>;
+      expect(verifyReplay(referenceDuelDefinition, strictSnapshot).ok).toBe(true);
+      expect(
+        strictSnapshot.actionLog.filter(
+          (entry) => entry.actorId === 'p1' && entry.action.type === 'ROLL_DIE',
+        ),
+      ).toHaveLength(1);
+      expect(
+        strictSnapshot.actionLog.filter(
+          (entry) => entry.actorId === 'p1' && entry.action.type === 'DRAW_CARD',
+        ),
+      ).toHaveLength(1);
+      expect(
+        strictSnapshot.actionLog.filter(
+          (entry) => entry.actorId === 'p1' && entry.action.type === 'END_MAIN',
+        ),
+      ).toHaveLength(1);
+      expect(
+        strictSnapshot.actionLog.filter(
+          (entry) => entry.actorId === 'p2' && entry.action.type === 'ROLL_DIE',
+        ),
+      ).toHaveLength(1);
       unmountSolo();
 
       // Verify online mode flow + sessionStorage seatToken + page reload RECONNECT
@@ -495,6 +529,115 @@ describe('@game/reference-duel-app CardView & GameClient', () => {
 
       expect(screen.getByTestId('game-viewer-id')).toHaveTextContent('p1');
       expect(within(screen.getByTestId('game-room-code')).getByText('AB12CD')).toBeInTheDocument();
+    } finally {
+      Object.defineProperty(globalThis, 'WebSocket', { value: originalWs, configurable: true });
+    }
+  });
+
+  it('clears stale online room and game view state when toggling online -> solo -> online', async () => {
+    const originalWs = globalThis.WebSocket;
+    Object.defineProperty(globalThis, 'WebSocket', {
+      value: MockWebSocket,
+      configurable: true,
+    });
+
+    try {
+      const assetResolver = trackResolver(createAssetResolver(REFERENCE_DUEL_SLOTS, null));
+      const stringResolver = createStringResolver(REFERENCE_DUEL_SLOTS.defaultStrings);
+      const onOpenAssetManager = vi.fn();
+
+      const { rerender } = render(
+        <ReferenceDuelApp
+          mode="online"
+          nickname="Alice"
+          assetResolver={assetResolver}
+          stringResolver={stringResolver}
+          onOpenAssetManager={onOpenAssetManager}
+        />,
+      );
+
+      expect(MockWebSocket.instances).toHaveLength(1);
+      const ws1 = MockWebSocket.instances[0]!;
+      act(() => {
+        ws1.simulateOpen();
+      });
+
+      const initialState = referenceDuelDefinition.createInitialState(
+        { playerIds: ['p1', 'p2'] },
+        'toggle-reset-seed',
+      );
+      const p1View = referenceDuelDefinition.projectPlayerView(initialState, 'p1');
+      const p1Legal = referenceDuelDefinition.getLegalActions(initialState, 'p1');
+
+      act(() => {
+        ws1.simulateServerMessage({
+          type: 'ROOM_JOINED',
+          roomCode: 'RM99ZZ',
+          gameId: 'reference-duel',
+          playerId: 'p1',
+          seatToken: 'tok-toggle',
+          isHost: true,
+        });
+        ws1.simulateServerMessage({
+          type: 'ROOM_STATE',
+          roomCode: 'RM99ZZ',
+          gameId: 'reference-duel',
+          status: 'PLAYING',
+          seats: [
+            { playerId: 'p1', nickname: 'Alice', isBot: false, connected: true, isHost: true },
+            { playerId: 'p2', nickname: 'Bob', isBot: false, connected: true, isHost: false },
+          ],
+        });
+        ws1.simulateServerMessage({
+          type: 'GAME_VIEW',
+          roomCode: 'RM99ZZ',
+          gameId: 'reference-duel',
+          playerId: 'p1',
+          view: p1View,
+          legalActions: p1Legal,
+          outcome: null,
+        });
+      });
+
+      expect(screen.getByTestId('game-room-code')).toHaveTextContent('RM99ZZ');
+      expect(screen.getByTestId('game-board')).toBeInTheDocument();
+
+      // Switch to solo -> ws1 closes cleanly
+      rerender(
+        <ReferenceDuelApp
+          mode="solo"
+          assetResolver={assetResolver}
+          stringResolver={stringResolver}
+          onOpenAssetManager={onOpenAssetManager}
+        />,
+      );
+      expect(ws1.readyState).toBe(MockWebSocket.CLOSED);
+      expect(screen.getByTestId('game-viewer-id')).toHaveTextContent('p1');
+
+      // Switch back to online -> must open fresh unbound ws2 with cleared room & board state
+      rerender(
+        <ReferenceDuelApp
+          mode="online"
+          nickname="Alice"
+          assetResolver={assetResolver}
+          stringResolver={stringResolver}
+          onOpenAssetManager={onOpenAssetManager}
+        />,
+      );
+
+      expect(MockWebSocket.instances).toHaveLength(2);
+      const ws2 = MockWebSocket.instances[1]!;
+      expect(screen.getByTestId('game-room-code')).toHaveTextContent('NONE');
+      expect(screen.getByTestId('game-viewer-id')).toHaveTextContent('-');
+      expect(screen.getByTestId('game-phase')).toHaveTextContent('WAITING');
+      expect(screen.queryByTestId('game-board')).toBeNull();
+      expect(screen.getByTestId('game-online-status')).toHaveTextContent('CONNECTING');
+
+      act(() => {
+        ws2.simulateOpen();
+      });
+      expect(screen.getByTestId('game-online-status')).toHaveTextContent('CONNECTED');
+      expect(ws2.sent).toHaveLength(0);
     } finally {
       Object.defineProperty(globalThis, 'WebSocket', { value: originalWs, configurable: true });
     }
