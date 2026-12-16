@@ -38,4 +38,21 @@ describe('escapePlainText & StringResolver (Review Focus #5)', () => {
       '{{SAFE}} &lt;b&gt;bold&lt;/b&gt; | A &amp; B',
     );
   });
+
+  it('provides formatRaw for React JSX plain-text rendering without HTML entity double-escaping', () => {
+    const resolver = createStringResolver(
+      { ITEM: 'Default & Item', DESC: "Plain 'text'" },
+      { ITEM: "Hero's <Blade> & Shield", RECURSIVE: '{{DESC}} <x>' },
+    );
+
+    expect(resolver.formatRaw('Equip {{ITEM}} + {{DESC}} / {{MISSING}}')).toBe(
+      "Equip Hero's <Blade> & Shield + Plain 'text' / [MISSING]",
+    );
+    expect(resolver.format('Equip {{ITEM}}')).toBe(
+      'Equip Hero&#39;s &lt;Blade&gt; &amp; Shield',
+    );
+    expect(resolver.formatRaw('{{toString}} {{constructor}} {{RECURSIVE}}')).toBe(
+      '[toString] [constructor] {{DESC}} <x>',
+    );
+  });
 });

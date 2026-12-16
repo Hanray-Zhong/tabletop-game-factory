@@ -16,7 +16,7 @@
 ## 3. 双模式、占位与纯文本转义（`resolver.ts` / `strings.ts` / `placeholder.tsx`）
 
 - `AssetResolver` 支持 `full-card` / `artwork-only` 双模式解析与残缺包回退占位，并实现 `dispose()` 释放 Object URL。
-- `StringResolver` 负责 `{{KEY}}` 插值、`[KEY]` 缺键降级与 `escapePlainText`（`& < > " '` 转义），严禁递归展开或 `dangerouslySetInnerHTML`。
+- `StringResolver` 负责 `{{KEY}}` 插值、`[KEY]` 缺键降级与 `escapePlainText`（`& < > " '` 转义），React JSX 纯文本渲染请使用 `getRaw`/`formatRaw` 避免二次转义，严禁递归展开或 `dangerouslySetInnerHTML`。
 - `mock-pack.ts` 生成零版权程序化 SVG 测试包，`partial50` 必须显式缺失至少 1 个 `dice-face` 与 1 个 `icon`。
 
 ## 4. 代码规模约束

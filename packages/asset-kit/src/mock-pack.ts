@@ -33,7 +33,8 @@ const FALLBACK_COLORS = [
 const textEncoder = new TextEncoder();
 
 function resolvePalette(colorGroup: string): { bg: string; accent: string; fg: string } {
-  const direct = COLOR_PALETTE[colorGroup.toLowerCase()];
+  const key = colorGroup.toLowerCase();
+  const direct = Object.hasOwn(COLOR_PALETTE, key) ? COLOR_PALETTE[key] : undefined;
   if (direct) return direct;
   let hash = 0;
   for (let i = 0; i < colorGroup.length; i += 1) {

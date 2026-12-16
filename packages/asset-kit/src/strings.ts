@@ -19,6 +19,7 @@ export function escapePlainText(input: string): string {
 export interface StringResolver {
   resolve(key: string): string;
   format(template: string): string;
+  formatRaw(template: string): string;
   hasOverride(key: string): boolean;
   hasKey(key: string): boolean;
   getRaw(key: string): string | undefined;
@@ -62,12 +63,19 @@ export function createStringResolver(
   const format = (template: string): string =>
     template.replace(TEMPLATE_KEY_RE, (_match, rawKey: string) => resolve(rawKey));
 
+  const formatRaw = (template: string): string =>
+    template.replace(
+      TEMPLATE_KEY_RE,
+      (_match, rawKey: string) => getRaw(rawKey) ?? `[${rawKey}]`,
+    );
+
   const hasOverride = (key: string): boolean => overrideMap.has(key);
   const hasKey = (key: string): boolean => overrideMap.has(key) || defaultMap.has(key);
 
   return {
     resolve,
     format,
+    formatRaw,
     hasOverride,
     hasKey,
     getRaw,

@@ -38,13 +38,14 @@ const DEFAULT_TONE: PlaceholderTone = {
 };
 
 function getTone(colorGroup: string): PlaceholderTone {
-  return TONE_BY_GROUP[colorGroup.toLowerCase()] ?? DEFAULT_TONE;
+  const key = colorGroup.toLowerCase();
+  return (Object.hasOwn(TONE_BY_GROUP, key) ? TONE_BY_GROUP[key] : undefined) ?? DEFAULT_TONE;
 }
 
 function resolveLabel(slot: AssetSlotSpec, strings?: StringResolver, override?: string): string {
   if (override !== undefined) return override;
-  if (strings && strings.hasKey(slot.slotId)) {
-    return strings.resolve(slot.slotId);
+  if (strings) {
+    return strings.getRaw(slot.slotId) ?? slot.placeholder.label;
   }
   return slot.placeholder.label;
 }
@@ -57,7 +58,7 @@ function resolveDescription(
   if (override !== undefined) return override;
   const tpl = slot.placeholder.descriptionTemplate;
   if (!tpl) return undefined;
-  return strings ? strings.format(tpl) : tpl;
+  return strings ? strings.formatRaw(tpl) : tpl;
 }
 
 function parsePipCount(symbol?: string): number | null {

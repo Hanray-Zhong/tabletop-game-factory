@@ -109,8 +109,10 @@ export function createAssetResolver(
       return { mode: 'placeholder', slot };
     }
 
-    const asset = activePack.images[slotId];
-    const mapping = activePack.manifest.slotMappings[slotId];
+    const asset = Object.hasOwn(activePack.images, slotId) ? activePack.images[slotId] : undefined;
+    const mapping = Object.hasOwn(activePack.manifest.slotMappings, slotId)
+      ? activePack.manifest.slotMappings[slotId]
+      : undefined;
     if (!asset || !mapping) {
       return { mode: 'placeholder', slot };
     }

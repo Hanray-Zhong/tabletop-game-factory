@@ -158,7 +158,7 @@ export function encodeTgpPack(pack: TgpPackData): Uint8Array {
   }
 
   for (const [slotId, mapping] of Object.entries(pack.manifest.slotMappings)) {
-    const asset = pack.images[slotId];
+    const asset = Object.hasOwn(pack.images, slotId) ? pack.images[slotId] : undefined;
     if (!asset) {
       throw new TgpValidationError(
         'MISSING_IMAGE',
@@ -206,7 +206,7 @@ export async function decodeAndVerifyTgpPack(
     throw new TgpValidationError('INVALID_ZIP', detail);
   }
 
-  const manifestEntry = files['manifest.json'];
+  const manifestEntry = Object.hasOwn(files, 'manifest.json') ? files['manifest.json'] : undefined;
   if (!manifestEntry) {
     throw new TgpValidationError('MANIFEST_INVALID', 'manifest.json is missing from archive');
   }
@@ -232,7 +232,7 @@ export async function decodeAndVerifyTgpPack(
   }
 
   let strings: Record<string, string> = {};
-  const stringsEntry = files['strings.json'];
+  const stringsEntry = Object.hasOwn(files, 'strings.json') ? files['strings.json'] : undefined;
   if (stringsEntry) {
     const parsedStrings = StringsJsonSchema.safeParse(decodeUtf8Json(stringsEntry, 'strings.json'));
     if (!parsedStrings.success) {
@@ -243,7 +243,7 @@ export async function decodeAndVerifyTgpPack(
 
   const images: Record<string, TgpImageAsset> = {};
   for (const [slotId, mapping] of Object.entries(manifest.slotMappings)) {
-    const imageBytes = files[mapping.path];
+    const imageBytes = Object.hasOwn(files, mapping.path) ? files[mapping.path] : undefined;
     if (!imageBytes) {
       throw new TgpValidationError(
         'MISSING_IMAGE',

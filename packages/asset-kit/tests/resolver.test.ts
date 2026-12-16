@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { createElement, isValidElement } from 'react';
+import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import {
   DefaultPlaceholderCard,
@@ -213,18 +213,172 @@ describe('PackStorage & AssetResolver (Review Focus #1)', () => {
     }
   });
 
-  it('constructs pure React SVG/HTML placeholder primitives without static images', () => {
-    const slots = createTestSlots();
-    const strings = createStringResolver(slots.defaultStrings);
+  it('invokes all 4 placeholder components at runtime without JSX double-escaping or static images', () => {
+    const slots = validateSlotsManifest({
+      gameId: 'placeholder-test',
+      schemaVersion: 1,
+      defaultStrings: {
+        CARD_01: 'Neutral Card',
+        ICON_ATK: 'Attack <1>',
+      },
+      slots: [
+        {
+          slotId: 'CARD_01',
+          assetType: 'card',
+          aspectRatio: 0.714,
+          allowedRenderModes: ['full-card', 'artwork-only'],
+          placeholder: {
+            label: 'Fallback Card',
+            colorGroup: 'crimson',
+            symbol: 'C1',
+            descriptionTemplate: 'Deal 2 {{ICON_ATK}} & {{MISSING}}',
+          },
+        },
+        {
+          slotId: 'DIE_1_FACE_5',
+          assetType: 'dice-face',
+          aspectRatio: 1,
+          allowedRenderModes: ['artwork-only'],
+          placeholder: { label: 'Die 5', colorGroup: 'zinc', symbol: '5' },
+        },
+        {
+          slotId: 'DIE_SPECIAL',
+          assetType: 'dice-face',
+          aspectRatio: 1,
+          allowedRenderModes: ['artwork-only'],
+          placeholder: { label: 'Die Star', colorGroup: 'zinc', symbol: 'STAR' },
+        },
+        {
+          slotId: 'ICON_ATK',
+          assetType: 'icon',
+          aspectRatio: 1,
+          allowedRenderModes: ['artwork-only'],
+          placeholder: { label: 'ATK', colorGroup: 'crimson', symbol: 'ATK' },
+        },
+        {
+          slotId: 'TOKEN_HP',
+          assetType: 'token',
+          aspectRatio: 1,
+          allowedRenderModes: ['artwork-only'],
+          placeholder: { label: 'HP', colorGroup: 'crimson', symbol: 'HP' },
+        },
+      ],
+    });
 
-    const cardEl = createElement(DefaultPlaceholderCard, { slot: slots.slots[0]!, strings });
-    const diceEl = createElement(DefaultPlaceholderDiceFace, { slot: slots.slots[2]!, strings });
-    const iconEl = createElement(DefaultPlaceholderIcon, { slot: slots.slots[3]!, strings });
-    const tokenEl = createElement(DefaultPlaceholderToken, { slot: slots.slots[4]!, strings });
+    const strings = createStringResolver(slots.defaultStrings, {
+      CARD_01: "Hero's <Blade> & Shield",
+      ICON_ATK: "Strike's <2>",
+      TOKEN_HP: 'HP & Max',
+    });
 
+    function collectTreeInfo(node: ReactNode): { texts: string[]; types: unknown[] } {
+      const texts: string[] = [];
+      const types: unknown[] = [];
+      const walk = (item: ReactNode): void => {
+        if (item === null || item === undefined || typeof item === 'boolean') return;
+        if (typeof item === 'string' || typeof item === 'number') {
+          texts.push(String(item));
+          return;
+        }
+        if (Array.isArray(item)) {
+          for (const child of item) walk(child);
+          return;
+        }
+        if (isValidElement(item)) {
+          const el = item as ReactElement<{ children?: ReactNode }>;
+          types.push(el.type);
+          if (el.props && el.props.children !== undefined) {
+            walk(el.props.children);
+          }
+        }
+      };
+      walk(node);
+      return { texts, types };
+    }
+
+    const cardEl = DefaultPlaceholderCard({ slot: slots.slots[0]!, strings, badge: 3 });
     expect(isValidElement(cardEl)).toBe(true);
-    expect(isValidElement(diceEl)).toBe(true);
-    expect(isValidElement(iconEl)).toBe(true);
-    expect(isValidElement(tokenEl)).toBe(true);
+    expect(cardEl.props['aria-label']).toBe("Hero's <Blade> & Shield");
+    expect(cardEl.props['data-render-mode']).toBe('placeholder');
+    const cardTree = collectTreeInfo(cardEl);
+    expect(cardTree.types).not.toContain('img');
+    expect(cardTree.texts).toContain("Hero's <Blade> & Shield");
+    expect(cardTree.texts).toContain("Deal 2 Strike's <2> & [MISSING]");
+    expect(cardTree.texts.join(' ')).not.toContain('&lt;');
+    expect(cardTree.texts.join(' ')).not.toContain('&amp;');
+    expect(cardTree.texts.join(' ')).not.toContain('&#39;');
+
+    const dicePipsEl = DefaultPlaceholderDiceFace({ slot: slots.slots[1]!, strings });
+    expect(isValidElement(dicePipsEl)).toBe(true);
+    expect(dicePipsEl.props['aria-label']).toBe('Die 5');
+    const dicePipsTree = collectTreeInfo(dicePipsEl);
+    expect(dicePipsTree.types.filter((t) => t === 'circle')).toHaveLength(5);
+
+    const diceSymbolEl = DefaultPlaceholderDiceFace({ slot: slots.slots[2]!, strings });
+    expect(collectTreeInfo(diceSymbolEl).texts).toContain('STAR');
+
+    const iconEl = DefaultPlaceholderIcon({ slot: slots.slots[3]!, strings });
+    expect(iconEl.props['aria-label']).toBe("Strike's <2>");
+    expect(collectTreeInfo(iconEl).texts).toContain('ATK');
+
+    const tokenEl = DefaultPlaceholderToken({ slot: slots.slots[4]!, strings, badge: 9 });
+    expect(tokenEl.props['aria-label']).toBe('HP & Max');
+    expect(collectTreeInfo(tokenEl).texts).toContain('9');
+  });
+
+  it('guards Object.prototype keys like constructor/toString in AssetResolver and placeholders', async () => {
+    const protoSlots = validateSlotsManifest({
+      gameId: 'proto-guard',
+      schemaVersion: 1,
+      defaultStrings: { CARD_01: 'Card 01' },
+      slots: [
+        {
+          slotId: 'CARD_01',
+          assetType: 'card',
+          aspectRatio: 0.714,
+          allowedRenderModes: ['artwork-only'],
+          placeholder: { label: 'Card 01', colorGroup: 'crimson' },
+        },
+        {
+          slotId: 'constructor',
+          assetType: 'card',
+          aspectRatio: 0.714,
+          allowedRenderModes: ['artwork-only'],
+          placeholder: { label: 'Constructor Slot', colorGroup: 'constructor' },
+        },
+        {
+          slotId: 'toString',
+          assetType: 'icon',
+          aspectRatio: 1,
+          allowedRenderModes: ['artwork-only'],
+          placeholder: { label: 'ToString Slot', colorGroup: 'toString' },
+        },
+      ],
+    });
+
+    const partialMocks = await generateMockPacks(
+      validateSlotsManifest({
+        gameId: 'proto-guard',
+        schemaVersion: 1,
+        defaultStrings: { CARD_01: 'Card 01' },
+        slots: [protoSlots.slots[0]!],
+      }),
+    );
+    const pack = await decodeAndVerifyTgpPack(partialMocks.artworkOnly, 'proto-guard', 1);
+    const resolver = createAssetResolver(protoSlots, pack);
+
+    expect(resolver.resolve('constructor')).toEqual({
+      mode: 'placeholder',
+      slot: protoSlots.slots[1],
+    });
+    expect(resolver.resolve('toString')).toEqual({
+      mode: 'placeholder',
+      slot: protoSlots.slots[2],
+    });
+    resolver.dispose();
+
+    const cardEl = DefaultPlaceholderCard({ slot: protoSlots.slots[1]! });
+    expect(cardEl.props.style?.backgroundColor).toBe('#1f2937');
+    expect(cardEl.props.style?.border).toBe('2px solid #9ca3af');
   });
 });
