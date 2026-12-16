@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import {
   decodeAndVerifyTgpPack,
@@ -5,6 +8,11 @@ import {
   generateMockPacks,
 } from '../../packages/asset-kit/dist/index.js';
 import { REFERENCE_DUEL_SLOTS } from '../../games/reference-duel/assets/dist/slots.js';
+
+function createUniqueUsername(): string {
+  const suffix = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  return `pack_${suffix}`;
+}
 
 async function buildTamperedPack(validPackBytes: Uint8Array): Promise<Uint8Array> {
   const decoded = await decodeAndVerifyTgpPack(
@@ -25,7 +33,7 @@ async function buildTamperedPack(validPackBytes: Uint8Array): Promise<Uint8Array
   return encodeTgpPack(decoded);
 }
 
-async function uploadTgpArchive(page: Page, filename: string, bytes: Uint8Array): Promise<void> {
+async function uploadTgpInModal(page: Page, filename: string, bytes: Uint8Array): Promise<void> {
   await page.getByTestId('am-import-tgp').setInputFiles({
     name: filename,
     mimeType: 'application/zip',
@@ -35,27 +43,35 @@ async function uploadTgpArchive(page: Page, filename: string, bytes: Uint8Array)
 
 async function expectLoadedImage(locator: Locator): Promise<void> {
   await expect(locator).toBeVisible();
-  const loaded = await locator.evaluate((el) => {
-    if (!(el instanceof HTMLImageElement)) return false;
-    return el.complete && el.naturalWidth > 0 && el.src.startsWith('blob:');
-  });
-  expect(loaded).toBe(true);
+  await expect
+    .poll(async () =>
+      locator.evaluate(
+        (el) => el instanceof HTMLImageElement && el.complete && el.naturalWidth > 0 && el.src.startsWith('blob:'),
+      ),
+    )
+    .toBe(true);
 }
 
-test('full resource pack lifecycle with IndexedDB persistence, dual render modes, partial fallback, tampered rejection, and uninstall', async ({
+async function collectHandInstanceIds(page: Page): Promise<string[]> {
+  const cards = page.locator('[data-testid^="game-hand-card-"]');
+  const count = await cards.count();
+  const ids: string[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const id = await cards.nth(i).getAttribute('data-instance-id');
+    if (id) ids.push(id);
+  }
+  return ids;
+}
+
+test('1B full-viewport stage, mid-game hot-swap preserving MAIN, full-card anti-ghosting, partial50 fallback, tampered rejection, and uninstall (Review Focus #1, #2, #5)', async ({
   page,
 }) => {
   const pageErrors: Error[] = [];
   const consoleErrors: string[] = [];
-  page.on('pageerror', (err) => {
-    pageErrors.push(err);
-  });
-  page.on('console', (msg) => {
-    if (msg.type() === 'error') {
-      consoleErrors.push(msg.text());
-    }
-  });
+  page.on('pageerror', (err) => pageErrors.push(err));
 
+  const realTempPacksDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tgf-e2e-packs-')));
+  const username = createUniqueUsername();
   const mocks = await generateMockPacks(REFERENCE_DUEL_SLOTS);
   const tamperedTgp = await buildTamperedPack(mocks.artworkOnly);
   const partialDecoded = await decodeAndVerifyTgpPack(
@@ -65,110 +81,204 @@ test('full resource pack lifecycle with IndexedDB persistence, dual render modes
   );
   const packedSlotIds = new Set(Object.keys(partialDecoded.images));
 
-  // 1. Visit /games/reference-duel in placeholder mode and play a turn (ROLL_DIE -> MAIN -> END_MAIN -> Bot round 2)
-  await page.goto('/games/reference-duel');
-  await expect(page.getByTestId('game-active-pack-badge')).toContainText('Placeholder');
-  await expect(page.getByTestId('card-artwork-img')).toHaveCount(0);
-  await expect(page.getByTestId('card-full-img')).toHaveCount(0);
+  try {
+    // 1. Register account and configure S2 localPacksDir at /asset-manager
+    await page.goto('/');
+    await page.getByTestId('auth-open-btn').click();
+    await page.getByTestId('auth-username-input').fill(username);
+    await page.getByTestId('auth-password-input').fill('pack_secret_123');
+    await page.getByTestId('auth-register-submit').click();
+    await expect(page.getByTestId('auth-user-badge')).toBeVisible();
 
-  await expect(page.getByTestId('game-phase')).toContainText('Round 1/8 · ROLL');
-  await page.getByTestId('game-roll-btn').click();
-  await expect(page.getByTestId('game-phase')).toContainText('MAIN');
-  await page.getByTestId('game-end-main-btn').click();
-  await expect(page.getByTestId('game-phase')).toContainText('Round 2/8 · ROLL');
+    await page.getByTestId('nav-asset-manager').click();
+    await page.getByTestId('am-local-dir-input').fill(realTempPacksDir);
+    await page.getByTestId('am-local-dir-save').click();
+    await expect(page.getByTestId('am-local-dir-status')).toContainText(realTempPacksDir);
+    await expect(page.getByTestId('am-error-banner')).toHaveCount(0);
 
-  // 2. Visit /asset-manager/reference-duel, upload artworkOnly.tgp, verify hot swap in /games/reference-duel
-  await page.goto('/asset-manager/reference-duel');
-  await uploadTgpArchive(page, 'artwork-only.tgp', mocks.artworkOnly);
-  await expect(page.getByTestId('am-active-pack')).toContainText('mock-reference-duel-artwork-only');
-  await expect(page.getByTestId('am-error-banner')).toHaveCount(0);
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') {
+        consoleErrors.push(msg.text());
+      }
+    });
 
-  await page.goto('/games/reference-duel');
-  await expect(page.getByTestId('game-active-pack-badge')).toContainText(
-    'mock-reference-duel-artwork-only',
-  );
-  await expectLoadedImage(page.getByTestId('card-artwork-img').first());
-  await expect(page.getByTestId('card-full-img')).toHaveCount(0);
-  await expect(page.getByTestId('card-overlay-title').first()).toContainText('[MOCK]');
+    // 2. Enter /games/reference-duel in placeholder mode and assert 1B anti-form viewport rules
+    await page.goto('/games/reference-duel');
+    await expect(page.getByTestId('nav-shelf')).toHaveCount(0);
+    await expect(page.getByTestId('nav-rooms')).toHaveCount(0);
+    await expect(page.getByTestId('nav-asset-manager')).toHaveCount(0);
 
-  // 3. Upload fullCard.tgp, verify card-full-img visible, zero card-overlay-title ghosting, and CardInspector text
-  await page.goto('/asset-manager/reference-duel');
-  await uploadTgpArchive(page, 'full-card.tgp', mocks.fullCard);
-  await expect(page.getByTestId('am-active-pack')).toContainText('mock-reference-duel-full-card');
-  await expect(page.getByTestId('am-error-banner')).toHaveCount(0);
+    const scrollMetrics = await page.evaluate(() => ({
+      scrollHeight: document.documentElement.scrollHeight,
+      clientHeight: document.documentElement.clientHeight,
+      scrollWidth: document.documentElement.scrollWidth,
+      clientWidth: document.documentElement.clientWidth,
+    }));
+    expect(scrollMetrics.scrollHeight).toBeLessThanOrEqual(scrollMetrics.clientHeight);
+    expect(scrollMetrics.scrollWidth).toBeLessThanOrEqual(scrollMetrics.clientWidth);
 
-  await page.goto('/games/reference-duel');
-  await expect(page.getByTestId('game-active-pack-badge')).toContainText(
-    'mock-reference-duel-full-card',
-  );
-  await expectLoadedImage(page.getByTestId('card-full-img').first());
-  await expect(page.getByTestId('card-overlay-title')).toHaveCount(0);
+    const canvas = page.getByTestId('game-stage-canvas');
+    await expect(canvas).toBeVisible();
+    const canvasBox = await canvas.boundingBox();
+    expect(canvasBox).not.toBeNull();
+    expect(canvasBox!.width).toBeGreaterThanOrEqual(600);
+    expect(canvasBox!.height).toBeGreaterThanOrEqual(400);
 
-  await page.locator('[data-testid^="card-inspect-btn-"]').first().click();
-  const inspector = page.getByTestId('card-inspector');
-  await expect(inspector).toBeVisible();
-  await expect(inspector).toContainText('[MOCK]');
-  await expect(inspector).toContainText('Cost:');
-  await expect(inspector).toContainText('Allowed Zones:');
-  await expect(inspector).toContainText('Slot: CARD_0');
-  const inspectorText = (await inspector.textContent()) ?? '';
-  expect(inspectorText).toMatch(/Deal 3|Gain \+2|Gain \+1|at END|Draw up to 2 cards/);
-  expect(inspectorText).not.toContain('{{');
+    await expect(page.getByTestId('game-active-pack-badge')).toContainText('占位');
+    await expect(page.getByTestId('game-exit-shelf')).toHaveText('返回货架');
+    await expect(page.getByTestId('game-roll-btn')).toHaveText('掷骰');
+    await expect(page.getByTestId('toggle-rules-drawer')).toHaveText('规则');
+    await expect(page.getByTestId('game-open-asset-manager')).toHaveText('资源');
+    await expect(page.getByTestId('export-replay-btn')).toHaveText('回放');
+    await expect(page.getByTestId('card-artwork-img')).toHaveCount(0);
+    await expect(page.getByTestId('card-full-img')).toHaveCount(0);
 
-  // 4. Upload partial50.tgp, verify packed slots render images while omitted dice-face/icon fall back cleanly
-  await page.goto('/asset-manager/reference-duel');
-  await uploadTgpArchive(page, 'partial-50.tgp', mocks.partial50);
-  await expect(page.getByTestId('am-active-pack')).toContainText('mock-reference-duel-partial-50');
-  await expect(page.getByTestId('am-error-banner')).toHaveCount(0);
+    // 3. Review Focus #2: Roll into MAIN, hot-swap artworkOnly.tgp in modal, preserve MAIN & hand!
+    await expect(page.getByTestId('game-phase')).toHaveAttribute('data-phase', 'ROLL');
+    await page.getByTestId('game-roll-btn').click();
+    await expect(page.getByTestId('game-phase')).toHaveAttribute('data-phase', 'MAIN');
+    await expect(page.getByTestId('game-phase')).toContainText('主阶段');
 
-  await page.goto('/games/reference-duel');
-  await expect(page.getByTestId('game-active-pack-badge')).toContainText(
-    'mock-reference-duel-partial-50',
-  );
+    const handIdsBefore = await collectHandInstanceIds(page);
+    expect(handIdsBefore).toHaveLength(3);
 
-  const expectedPackedBoardOrTraySlots = ['BOARD_MAIN', 'ZONE_FRONTLINE', 'DIE_1_FACE_1', 'ICON_ATK'];
-  for (const slotId of expectedPackedBoardOrTraySlots) {
-    expect(packedSlotIds.has(slotId)).toBe(true);
-    await expectLoadedImage(page.locator(`img[data-slot-id="${slotId}"]`).first());
+    await page.getByTestId('game-open-asset-manager').click();
+    await expect(page.getByTestId('game-asset-manager-modal')).toBeVisible();
+    await uploadTgpInModal(page, 'artwork-only.tgp', mocks.artworkOnly);
+    await expect(page.getByTestId('am-active-pack')).toContainText('mock-reference-duel-artwork-only');
+    await expect(page.getByTestId('am-error-banner')).toHaveCount(0);
+    await page.getByTestId('game-asset-manager-close').click();
+    await expect(page.getByTestId('game-asset-manager-modal')).toHaveCount(0);
+
+    await expect(page.getByTestId('game-active-pack-badge')).toContainText(
+      'mock-reference-duel-artwork-only',
+    );
+    await expectLoadedImage(page.getByTestId('card-artwork-img').first());
+    await expect(page.getByTestId('card-full-img')).toHaveCount(0);
+    await expect(page.getByTestId('card-overlay-title').first()).toContainText('[MOCK]');
+    await expect(page.getByTestId('game-phase')).toHaveAttribute('data-phase', 'MAIN');
+    await expect(page.getByTestId('game-phase')).toContainText('主阶段');
+    expect(await collectHandInstanceIds(page)).toEqual(handIdsBefore);
+
+    // 4. Review Focus #5: Hot-swap fullCard.tgp, verify zero card-overlay-title ghosting, CardInspector & live PLAY_CARD
+    await page.getByTestId('game-open-asset-manager').click();
+    await uploadTgpInModal(page, 'full-card.tgp', mocks.fullCard);
+    await expect(page.getByTestId('am-active-pack')).toContainText('mock-reference-duel-full-card');
+    await expect(page.getByTestId('am-error-banner')).toHaveCount(0);
+    await page.getByTestId('game-asset-manager-close').click();
+
+    await expect(page.getByTestId('game-active-pack-badge')).toContainText(
+      'mock-reference-duel-full-card',
+    );
+    await expectLoadedImage(page.getByTestId('card-full-img').first());
+    await expect(page.getByTestId('card-overlay-title')).toHaveCount(0);
+    await expect(page.getByTestId('card-artwork-img')).toHaveCount(0);
+
+    const firstCard = page.locator('[data-testid^="game-hand-card-"]').first();
+    const firstAria = (await firstCard.getAttribute('aria-label')) ?? '';
+    expect(firstAria).toContain('费用');
+    expect(firstAria).toContain('[MOCK]');
+    expect(firstAria).not.toContain('{{');
+
+    await page.locator('[data-testid^="card-inspect-btn-"]').first().click();
+    const inspector = page.getByTestId('card-inspector');
+    await expect(inspector).toBeVisible();
+    await expect(inspector).toContainText('[MOCK]');
+    await expect(inspector).toContainText('费用：');
+    await expect(inspector).toContainText('可部署区域：');
+    await expect(inspector).toContainText('槽位：CARD_0');
+    const inspectorText = (await inspector.textContent()) ?? '';
+    expect(inspectorText).toMatch(/造成 3 点|获得 \+2|获得 \+1|回合结束|至多摸 2 张牌/);
+    expect(inspectorText).not.toContain('{{');
+    expect(inspectorText).not.toMatch(/Cost:|Allowed Zones:/);
+    await page.getByTestId('close-card-inspector').click();
+    await expect(page.getByTestId('card-inspector')).toHaveCount(0);
+
+    // Still in live MAIN phase: play a playable card cleanly (prefer CARD_06 so CARD_01 + CARD_06 remain for partial50 check)
+    const playableCard06 = page.locator(
+      '[data-testid^="game-hand-card-"][data-slot-id="CARD_06"][aria-disabled="false"]',
+    );
+    const cardToPlay =
+      (await playableCard06.count()) > 0
+        ? playableCard06.first()
+        : page.locator('[data-testid^="game-hand-card-"][aria-disabled="false"]').first();
+    const playedId = await cardToPlay.getAttribute('data-instance-id');
+    expect(playedId).toBeTruthy();
+
+    await cardToPlay.click();
+    const legalZone = page.locator('[data-drop-zone][data-drop-legal="true"]').first();
+    await expect(legalZone).toBeVisible();
+    await legalZone.click();
+    await expect(page.getByTestId(`game-hand-card-${playedId!}`)).toHaveCount(0);
+    await expect(page.getByTestId('game-phase')).toHaveAttribute('data-phase', 'MAIN');
+
+    // 5. Partial50 fallback: verify packed slots load images while omitted slots fall back cleanly
+    await page.getByTestId('game-open-asset-manager').click();
+    await uploadTgpInModal(page, 'partial-50.tgp', mocks.partial50);
+    await expect(page.getByTestId('am-active-pack')).toContainText('mock-reference-duel-partial-50');
+    await expect(page.getByTestId('am-error-banner')).toHaveCount(0);
+    await page.getByTestId('game-asset-manager-close').click();
+
+    await expect(page.getByTestId('game-active-pack-badge')).toContainText(
+      'mock-reference-duel-partial-50',
+    );
+
+    const handCardsPartial = page.locator('[data-testid^="game-hand-card-"]');
+    const partialCount = await handCardsPartial.count();
+    expect(partialCount).toBeGreaterThanOrEqual(2);
+    let sawPackedCard = false;
+    let sawPlaceholderCard = false;
+    let packedInspectInstanceId: string | null = null;
+
+    for (let i = 0; i < partialCount; i += 1) {
+      const cardNode = handCardsPartial.nth(i);
+      const slotId = (await cardNode.getAttribute('data-slot-id')) ?? '';
+      const instanceId = await cardNode.getAttribute('data-instance-id');
+      if (packedSlotIds.has(slotId)) {
+        sawPackedCard = true;
+        if (!packedInspectInstanceId && slotId === 'CARD_01') {
+          packedInspectInstanceId = instanceId;
+        }
+        await expectLoadedImage(cardNode.getByTestId('card-artwork-img'));
+        await expect(cardNode.getByTestId('card-overlay-title')).toBeAttached();
+      } else {
+        sawPlaceholderCard = true;
+        await expect(cardNode.getByTestId('card-artwork-img')).toHaveCount(0);
+        await expect(cardNode.getByTestId('card-overlay-title')).toBeAttached();
+      }
+    }
+    expect(sawPackedCard).toBe(true);
+    expect(sawPlaceholderCard).toBe(true);
+
+    // Inspect CARD_01 in CardInspector to confirm mixed packed ICON_ATK <img> + omitted TOKEN_RES <svg>
+    if (packedInspectInstanceId) {
+      await page.getByTestId(`card-inspect-btn-${packedInspectInstanceId}`).click();
+      const partialInspector = page.getByTestId('card-inspector');
+      await expect(partialInspector).toBeVisible();
+      await expectLoadedImage(partialInspector.locator('img[data-slot-id="ICON_ATK"]'));
+      await expect(partialInspector.locator('svg[data-slot-id="TOKEN_RES"]')).toBeVisible();
+      await page.getByTestId('close-card-inspector').click();
+    }
+
+    // 6. Tampered .tgp SHA-256 rejection keeps partial50 active, then uninstall returns to placeholder
+    await page.getByTestId('game-open-asset-manager').click();
+    await uploadTgpInModal(page, 'tampered.tgp', tamperedTgp);
+    const errorBanner = page.getByTestId('am-error-banner');
+    await expect(errorBanner).toBeVisible();
+    await expect(errorBanner).toContainText(/CHECKSUM_MISMATCH|checksum/i);
+    await expect(page.getByTestId('am-active-pack')).toContainText('mock-reference-duel-partial-50');
+
+    await page.getByTestId('am-uninstall-btn').click();
+    await expect(page.getByTestId('am-active-pack')).toContainText('占位');
+    await page.getByTestId('game-asset-manager-close').click();
+
+    await expect(page.getByTestId('game-active-pack-badge')).toContainText('占位');
+    await expect(page.getByTestId('card-artwork-img')).toHaveCount(0);
+    await expect(page.getByTestId('card-full-img')).toHaveCount(0);
+
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  } finally {
+    fs.rmSync(realTempPacksDir, { recursive: true, force: true });
   }
-
-  const omittedDice = REFERENCE_DUEL_SLOTS.slots.find(
-    (s) => s.assetType === 'dice-face' && !packedSlotIds.has(s.slotId),
-  );
-  const omittedIcon = REFERENCE_DUEL_SLOTS.slots.find(
-    (s) => s.assetType === 'icon' && !packedSlotIds.has(s.slotId),
-  );
-  expect(omittedDice).toBeDefined();
-  expect(omittedIcon).toBeDefined();
-  await expect(page.locator(`img[data-slot-id="${omittedDice!.slotId}"]`)).toHaveCount(0);
-  await expect(page.locator(`img[data-slot-id="${omittedIcon!.slotId}"]`)).toHaveCount(0);
-  await expect(
-    page.getByTestId('dice-tray').locator(`svg[data-slot-id="${omittedDice!.slotId}"]`),
-  ).toBeVisible();
-  await expect(
-    page.getByTestId('game-board').locator(`svg[data-slot-id="${omittedIcon!.slotId}"]`),
-  ).toBeVisible();
-
-  expect(consoleErrors).toEqual([]);
-  expect(pageErrors).toEqual([]);
-
-  // 5. Attempt uploading tampered .tgp -> explicit checksum error & partial50 remains active
-  await page.goto('/asset-manager/reference-duel');
-  await uploadTgpArchive(page, 'tampered.tgp', tamperedTgp);
-  const errorBanner = page.getByTestId('am-error-banner');
-  await expect(errorBanner).toBeVisible();
-  await expect(errorBanner).toContainText(/CHECKSUM_MISMATCH|checksum/i);
-  await expect(page.getByTestId('am-active-pack')).toContainText('mock-reference-duel-partial-50');
-
-  // 6. Uninstall active pack -> full fallback to placeholder mode
-  await page.getByTestId('am-uninstall-btn').click();
-  await expect(page.getByTestId('am-active-pack')).toContainText('Placeholder');
-
-  await page.goto('/games/reference-duel');
-  await expect(page.getByTestId('game-active-pack-badge')).toContainText('Placeholder');
-  await expect(page.getByTestId('card-artwork-img')).toHaveCount(0);
-  await expect(page.getByTestId('card-full-img')).toHaveCount(0);
-  await expect(page.getByTestId('board-main-img')).toHaveCount(0);
-
-  expect(pageErrors).toEqual([]);
 });

@@ -40,7 +40,7 @@ function assertHiddenIdsAbsent(
   }
 }
 
-test('multiplayer isolates hidden hand instanceIds across WebSocket frames and supports seatToken reload reconnect', async ({
+test('unified /rooms lobby SELECT_GAME -> 1B full-viewport multiplayer isolates hidden hands and reconnects via seatToken (Review Focus #4 & #5)', async ({
   browser,
 }) => {
   const contextA = await browser.newContext();
@@ -58,40 +58,50 @@ test('multiplayer isolates hidden hand instanceIds across WebSocket frames and s
   attachWsFrameCapture(pageB, framesB);
 
   try {
-    await Promise.all([
-      pageA.goto('/games/reference-duel?mode=online'),
-      pageB.goto('/games/reference-duel?mode=online'),
-    ]);
+    await Promise.all([pageA.goto('/rooms'), pageB.goto('/rooms')]);
 
-    await expect(pageA.getByTestId('game-online-status')).toHaveText('CONNECTED');
-    await expect(pageB.getByTestId('game-online-status')).toHaveText('CONNECTED');
+    // 1. Player A creates an online room in unified /rooms lobby, then explicitly selects reference-duel (SELECT_GAME)
+    await expect(pageA.getByTestId('room-create-online-btn')).toBeVisible();
+    await expect(pageB.getByTestId('room-join-btn')).toBeVisible();
 
-    // Player A creates room and captures 6-char room code
-    await pageA.getByTestId('game-nickname-input').fill('Alpha');
-    await pageA.getByTestId('game-create-room-btn').click();
-    await expect(pageA.getByTestId('game-room-code')).toHaveText(/^[A-Z0-9]{6}$/);
-    await expect(pageA.getByTestId('game-online-status')).toHaveText('WAITING');
+    await pageA.getByTestId('room-nickname-input').fill('甲方棋手');
+    await pageA.getByTestId('room-create-online-btn').click();
 
-    const roomCode = ((await pageA.getByTestId('game-room-code').textContent()) ?? '').trim();
+    await expect(pageA.getByTestId('room-code-display')).toHaveText(/^[A-Z0-9]{6}$/);
+    const roomCode = ((await pageA.getByTestId('room-code-display').textContent()) ?? '').trim();
     expect(roomCode).toMatch(/^[A-Z0-9]{6}$/);
-    await expect(pageA).toHaveURL(new RegExp(`room=${roomCode}`));
 
-    // Player B joins room and Player A starts match
-    await pageB.getByTestId('game-nickname-input').fill('Beta');
-    await pageB.getByTestId('game-join-room-input').fill(roomCode);
-    await pageB.getByTestId('game-join-room-btn').click();
-    await expect(pageB.getByTestId('game-room-code')).toHaveText(roomCode);
-    await expect(pageB.getByTestId('game-online-status')).toHaveText('WAITING');
+    await expect(pageA.getByTestId('room-start-btn')).toBeDisabled();
+    await pageA.getByTestId('room-game-select').selectOption('reference-duel');
+    await expect(pageA.getByTestId('room-game-select')).toHaveValue('reference-duel');
 
-    await expect(pageA.getByTestId('game-start-online-btn')).toBeEnabled();
-    await pageA.getByTestId('game-start-online-btn').click();
+    // 2. Player B joins room by 6-char roomCode
+    await pageB.getByTestId('room-nickname-input').fill('乙方棋手');
+    await pageB.getByTestId('room-join-code-input').fill(roomCode);
+    await pageB.getByTestId('room-join-btn').click();
 
-    await expect(pageA.getByTestId('game-online-status')).toHaveText('PLAYING');
-    await expect(pageB.getByTestId('game-online-status')).toHaveText('PLAYING');
+    await expect(pageB.getByTestId('room-code-display')).toHaveText(roomCode);
+    await expect(pageA.getByTestId('room-seat-list')).toContainText('乙方棋手');
+    await expect(pageA.getByTestId('room-start-btn')).toBeEnabled();
+
+    // 3. Host clicks Start -> both navigate automatically into 1B /games/reference-duel?mode=online&room=<code>
+    await pageA.getByTestId('room-start-btn').click();
+
+    const expectedUrlRe = new RegExp(`/games/reference-duel\\?mode=online&room=${roomCode}$`);
+    await expect(pageA).toHaveURL(expectedUrlRe);
+    await expect(pageB).toHaveURL(expectedUrlRe);
+
+    await expect(pageA.getByTestId('nav-shelf')).toHaveCount(0);
+    await expect(pageB.getByTestId('nav-shelf')).toHaveCount(0);
+    await expect(pageA.getByTestId('game-stage-canvas')).toBeVisible();
+    await expect(pageB.getByTestId('game-stage-canvas')).toBeVisible();
+
+    await expect(pageA.getByTestId('game-online-status')).toHaveAttribute('data-online-status', 'PLAYING');
+    await expect(pageB.getByTestId('game-online-status')).toHaveAttribute('data-online-status', 'PLAYING');
     await expect(pageA.getByTestId('game-viewer-id')).toHaveText('p1');
     await expect(pageB.getByTestId('game-viewer-id')).toHaveText('p2');
 
-    // Extract secret hand instanceIds from each page and verify symmetrical isolation
+    // 4. Verify symmetrical hidden hand isolation across WS frames and DOM
     await expect(pageA.locator('[data-testid^="game-hand-card-"]')).toHaveCount(3);
     await expect(pageB.locator('[data-testid^="game-hand-card-"]')).toHaveCount(3);
 
@@ -103,16 +113,24 @@ test('multiplayer isolates hidden hand instanceIds across WebSocket frames and s
     assertHiddenIdsAbsent('Page A', framesA, await pageA.locator('body').innerHTML(), handIdsB);
     assertHiddenIdsAbsent('Page B', framesB, await pageB.locator('body').innerHTML(), handIdsA);
 
-    // Reload Page A and verify automatic seatToken reconnect restores p1 with identical hand
+    // 5. Reload Page A and verify automatic reconnect via persisted seatToken restores p1 & identical hand
+    const persistedSeat = await pageA.evaluate(
+      (key) => window.sessionStorage.getItem(key),
+      `tgp:seat:reference-duel:${roomCode}`,
+    );
+    expect(persistedSeat).not.toBeNull();
+
     await pageA.reload();
-    await expect(pageA.getByTestId('game-online-status')).toHaveText('PLAYING');
+    await expect(pageA.getByTestId('nav-shelf')).toHaveCount(0);
+    await expect(pageA.getByTestId('game-online-status')).toHaveAttribute('data-online-status', 'PLAYING');
+    await expect(pageA.getByTestId('game-online-status')).toHaveText('对局中');
+    await expect(pageB.getByTestId('game-online-status')).toHaveText('对局中');
     await expect(pageA.getByTestId('game-room-code')).toHaveText(roomCode);
     await expect(pageA.getByTestId('game-viewer-id')).toHaveText('p1');
     await expect(pageA.getByTestId('game-active-player')).toHaveText('p1');
     await expect(pageA.locator('[data-testid^="game-hand-card-"]')).toHaveCount(3);
 
-    const handIdsAAfterReload = await collectHandInstanceIds(pageA);
-    expect(handIdsAAfterReload).toEqual(handIdsA);
+    expect(await collectHandInstanceIds(pageA)).toEqual(handIdsA);
     assertHiddenIdsAbsent(
       'Page A (post-reload)',
       framesA,
@@ -120,25 +138,27 @@ test('multiplayer isolates hidden hand instanceIds across WebSocket frames and s
       handIdsB,
     );
 
-    // Play alternating turns: p1 rolls & ends -> p2 rolls & ends
+    // 6. Take turns cleanly: p1 rolls & ends -> p2 rolls & ends -> Round 2 ROLL
     await expect(pageA.getByTestId('game-roll-btn')).toBeEnabled();
     await pageA.getByTestId('game-roll-btn').click();
-    await expect(pageA.getByTestId('game-phase')).toContainText('MAIN');
+    await expect(pageA.getByTestId('game-phase')).toHaveAttribute('data-phase', 'MAIN');
     await pageA.getByTestId('game-end-main-btn').click();
 
     await expect(pageA.getByTestId('game-active-player')).toHaveText('p2');
     await expect(pageB.getByTestId('game-active-player')).toHaveText('p2');
-    await expect(pageB.getByTestId('game-phase')).toContainText('Round 1/8 · ROLL');
+    await expect(pageB.getByTestId('game-phase')).toHaveAttribute('data-phase', 'ROLL');
+    await expect(pageB.getByTestId('game-phase')).toContainText('第 1 / 8 轮');
 
     await expect(pageB.getByTestId('game-roll-btn')).toBeEnabled();
     await pageB.getByTestId('game-roll-btn').click();
-    await expect(pageB.getByTestId('game-phase')).toContainText('MAIN');
+    await expect(pageB.getByTestId('game-phase')).toHaveAttribute('data-phase', 'MAIN');
     await pageB.getByTestId('game-end-main-btn').click();
 
     await expect(pageA.getByTestId('game-active-player')).toHaveText('p1');
-    await expect(pageA.getByTestId('game-phase')).toContainText('Round 2/8 · ROLL');
+    await expect(pageA.getByTestId('game-phase')).toHaveAttribute('data-phase', 'ROLL');
+    await expect(pageA.getByTestId('game-phase')).toContainText('第 2 / 8 轮');
     await expect(pageB.getByTestId('game-active-player')).toHaveText('p1');
-    await expect(pageB.getByTestId('game-phase')).toContainText('Round 2/8 · ROLL');
+    await expect(pageB.getByTestId('game-phase')).toContainText('第 2 / 8 轮');
 
     assertHiddenIdsAbsent('Page A (post-turns)', framesA, await pageA.locator('body').innerHTML(), handIdsB);
     assertHiddenIdsAbsent('Page B (post-turns)', framesB, await pageB.locator('body').innerHTML(), handIdsA);

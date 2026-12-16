@@ -269,6 +269,8 @@ export const SemanticOverlay: React.FC<SemanticOverlayProps> = ({
               key={card.instanceId}
               data-testid={`hand-slot-${card.instanceId}`}
               style={{ ...toPercentStyle(rect, layout), zIndex: slotZIndex }}
+              onMouseEnter={() => onHoverCard(card)}
+              onMouseLeave={() => onHoverCard(null)}
               className="group pointer-events-none absolute"
             >
               <button
@@ -280,8 +282,6 @@ export const SemanticOverlay: React.FC<SemanticOverlayProps> = ({
                 aria-disabled={!playable}
                 aria-pressed={isSelectedThis}
                 aria-label={ariaLabel}
-                onMouseEnter={() => onHoverCard(card)}
-                onMouseLeave={() => onHoverCard(null)}
                 onFocus={() => onHoverCard(card)}
                 onBlur={() => onHoverCard(null)}
                 onContextMenu={(ev) => {
@@ -350,7 +350,7 @@ export const SemanticOverlay: React.FC<SemanticOverlayProps> = ({
                   isDraggingThis
                     ? 'pointer-events-none opacity-0'
                     : 'pointer-events-auto opacity-0 group-hover:opacity-100 focus:opacity-100'
-                } absolute -right-1 -top-1 z-20 flex h-6 w-6 items-center justify-center rounded-full border border-slate-600/80 bg-slate-900/90 text-slate-200 shadow transition hover:border-amber-400 hover:text-amber-200`}
+                } absolute left-1 top-1 z-20 flex h-6 w-6 items-center justify-center rounded-full border border-slate-600/80 bg-slate-900/90 text-slate-200 shadow transition hover:border-amber-400 hover:text-amber-200`}
               >
                 <svg
                   viewBox="0 0 20 20"
