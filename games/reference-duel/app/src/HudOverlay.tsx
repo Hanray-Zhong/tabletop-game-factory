@@ -182,7 +182,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           data-testid="game-active-pack-badge"
           data-pack-mode={activePackMeta ? activePackMeta.renderMode : 'placeholder'}
           title={packBadgeText}
-          className="max-w-[190px] truncate rounded-full border border-slate-700/80 bg-slate-900/90 px-2.5 py-0.5 text-[11px] text-slate-300"
+          className="min-w-0 max-w-[190px] truncate rounded-full border border-slate-700/80 bg-slate-900/90 px-2.5 py-0.5 text-[11px] text-slate-300"
         >
           {packBadgeText}
         </span>
@@ -192,7 +192,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             type="button"
             data-testid="game-reset-solo-btn"
             onClick={onResetSolo}
-            className="rounded-lg border border-slate-700/80 bg-slate-900/85 px-2.5 py-1 font-semibold text-slate-200 transition hover:border-sky-400/60 hover:text-white"
+            className="shrink-0 rounded-lg border border-slate-700/80 bg-slate-900/85 px-2.5 py-1 font-semibold text-slate-200 transition hover:border-sky-400/60 hover:text-white"
           >
             {appI18n.t('resetSoloBtn')}
           </button>
@@ -204,7 +204,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           type="button"
           data-testid="game-open-asset-manager"
           onClick={onOpenAssetManager}
-          className="rounded-lg border border-sky-500/45 bg-sky-950/75 px-2.5 py-1 font-semibold text-sky-200 transition hover:bg-sky-900/85"
+          className="shrink-0 rounded-lg border border-sky-500/45 bg-sky-950/75 px-2.5 py-1 font-semibold text-sky-200 transition hover:bg-sky-900/85"
         >
           {appI18n.t('assetManagerBtn')}
         </button>
@@ -253,10 +253,12 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
         </div>
       </div>
 
-      {/* Floating Card Inspector (right-top margin outside central board & hand lanes) */}
+      {/* Floating Card Inspector (dedicated non-overlapping slot from StageLayout) */}
       {inspectedCard ? (
         <div
-          className={`absolute right-3 top-14 z-30 ${
+          data-testid="card-inspector-slot"
+          style={toPercentStyle(layout.inspectorRect, layout)}
+          className={`absolute z-30 ${
             inspectedPinned ? 'pointer-events-auto' : 'pointer-events-none'
           }`}
         >

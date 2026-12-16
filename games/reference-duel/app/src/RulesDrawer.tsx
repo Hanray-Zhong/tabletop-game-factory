@@ -11,13 +11,13 @@ export const RulesDrawer: React.FC<RulesDrawerProps> = ({ stringResolver }) => {
   const [open, setOpen] = useState(false);
 
   return (
-    <div className="relative inline-flex items-center">
+    <div className="relative inline-flex shrink-0 items-center">
       <button
         type="button"
         data-testid="toggle-rules-drawer"
         aria-expanded={open}
         onClick={() => setOpen((prev) => !prev)}
-        className="rounded-lg border border-slate-700/80 bg-slate-900/80 px-2.5 py-1 text-xs font-semibold text-slate-200 backdrop-blur-md transition hover:border-amber-400/60 hover:text-white"
+        className="shrink-0 rounded-lg border border-slate-700/80 bg-slate-900/80 px-2.5 py-1 text-xs font-semibold text-slate-200 backdrop-blur-md transition hover:border-amber-400/60 hover:text-white"
       >
         {open ? appI18n.t('rulesCloseBtn') : appI18n.t('rulesBtn')}
       </button>

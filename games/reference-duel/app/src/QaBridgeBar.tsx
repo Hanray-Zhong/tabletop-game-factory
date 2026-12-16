@@ -28,13 +28,13 @@ export const QaBridgeBar: React.FC<QaBridgeBarProps> = ({
   };
 
   return (
-    <div className="relative inline-flex items-center">
+    <div className="relative inline-flex shrink-0 items-center">
       <button
         type="button"
         data-testid="export-replay-btn"
         disabled={exportDisabled}
         onClick={handleClick}
-        className="rounded-lg border border-emerald-500/45 bg-emerald-950/75 px-2.5 py-1 text-xs font-semibold text-emerald-200 backdrop-blur-md transition hover:bg-emerald-900/80 disabled:cursor-not-allowed disabled:opacity-45"
+        className="shrink-0 rounded-lg border border-emerald-500/45 bg-emerald-950/75 px-2.5 py-1 text-xs font-semibold text-emerald-200 backdrop-blur-md transition hover:bg-emerald-900/80 disabled:cursor-not-allowed disabled:opacity-45"
       >
         {appI18n.t('replayBtn')}
       </button>

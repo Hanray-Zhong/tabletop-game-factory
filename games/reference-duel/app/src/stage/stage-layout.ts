@@ -73,6 +73,7 @@ export interface StageLayout {
   diceTrayRect: Rect;
   dieBoxRect: Rect;
   diceChips: DiceChipLayout[];
+  inspectorRect: Rect;
   viewerStatsRect: Rect;
   commandDockRect: Rect;
   handAreaRect: Rect;
@@ -239,24 +240,35 @@ export function computeStageLayout(params: ComputeLayoutParams): StageLayout {
     h: pileH * 0.72,
   };
 
-  const trayX = width * 0.792;
-  const trayW = width * 0.186;
-  const trayY = boardY;
-  const trayH = boardH;
+  const rightColX = width * 0.785;
+  const rightColW = width * 0.197;
+  const inspectorY = Math.max(54, height * 0.075);
+  const inspectorH = Math.max(175, height * 0.255);
+  const inspectorRect: Rect = {
+    x: rightColX,
+    y: inspectorY,
+    w: rightColW,
+    h: inspectorH,
+  };
+
+  const trayX = rightColX;
+  const trayW = rightColW;
+  const trayY = inspectorY + inspectorH + 10;
+  const trayH = Math.max(150, height * 0.34);
   const diceTrayRect: Rect = { x: trayX, y: trayY, w: trayW, h: trayH };
 
-  const dieSize = Math.min(trayW * 0.42, trayH * 0.34, 88);
+  const dieSize = Math.min(trayW * 0.36, trayH * 0.33, 82);
   const dieBoxRect: Rect = {
     x: trayX + (trayW - dieSize) * 0.5,
-    y: trayY + 26,
+    y: trayY + 24,
     w: dieSize,
     h: dieSize,
   };
 
   const chipCols = 2;
   const chipGap = 6;
-  const chipAreaTop = dieBoxRect.y + dieBoxRect.h + 18;
-  const chipAreaH = Math.max(60, trayY + trayH - chipAreaTop - 12);
+  const chipAreaTop = dieBoxRect.y + dieBoxRect.h + 10;
+  const chipAreaH = Math.max(60, trayY + trayH - chipAreaTop - 10);
   const chipW = (trayW - 20 - chipGap) / chipCols;
   const chipH = (chipAreaH - chipGap * 2) / 3;
   const diceChips: DiceChipLayout[] = DIE_FACE_IDS.map((faceId, idx) => {
@@ -281,11 +293,13 @@ export function computeStageLayout(params: ComputeLayoutParams): StageLayout {
     h: height * 0.28,
   };
 
+  const commandDockY = trayY + trayH + 10;
+  const commandDockBottomMargin = Math.max(14, height * 0.025);
   const commandDockRect: Rect = {
     x: trayX,
-    y: height * 0.65,
+    y: commandDockY,
     w: trayW,
-    h: height * 0.3,
+    h: Math.max(130, height - commandDockY - commandDockBottomMargin),
   };
 
   const handAreaRect: Rect = {
@@ -353,6 +367,7 @@ export function computeStageLayout(params: ComputeLayoutParams): StageLayout {
     diceTrayRect,
     dieBoxRect,
     diceChips,
+    inspectorRect,
     viewerStatsRect,
     commandDockRect,
     handAreaRect,

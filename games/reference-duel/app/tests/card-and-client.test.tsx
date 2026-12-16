@@ -21,6 +21,7 @@ import {
   CardInspector,
   ReferenceDuelApp,
   RulesDrawer,
+  computeStageLayout,
   mountReferenceDuelApp,
 } from '../src/index.js';
 
@@ -852,10 +853,31 @@ describe('@game/reference-duel-app 1B Canvas Stage & Hot-Update Mount', () => {
         await user.hover(handCard0);
         expect(slot0.style.zIndex).toBe('20');
 
-        // Hover CardInspector is pointer-events-none and docked in top-right outside central board
+        // Hover CardInspector is pointer-events-none and anchored strictly to layout.inspectorRect
         const hoverInspector = screen.getByTestId('card-inspector');
         expect(hoverInspector.className).toContain('pointer-events-none');
-        expect(hoverInspector.parentElement?.className).toContain('right-3');
+        const expectedLayout = computeStageLayout({
+          width: 1280,
+          height: 720,
+          view: p1View,
+          hoveredCardId: null,
+          selectedCardId: null,
+          draggingCardId: null,
+          dragPos: null,
+        });
+        const inspectorSlot = screen.getByTestId('card-inspector-slot');
+        expect(inspectorSlot.style.left).toBe(
+          `${(expectedLayout.inspectorRect.x / expectedLayout.width) * 100}%`,
+        );
+        expect(inspectorSlot.style.top).toBe(
+          `${(expectedLayout.inspectorRect.y / expectedLayout.height) * 100}%`,
+        );
+        expect(inspectorSlot.style.width).toBe(
+          `${(expectedLayout.inspectorRect.w / expectedLayout.width) * 100}%`,
+        );
+        expect(inspectorSlot.style.height).toBe(
+          `${(expectedLayout.inspectorRect.h / expectedLayout.height) * 100}%`,
+        );
 
         // Select hand card 0 -> zIndex elevates to 30 and deployed board card yields (pointer-events-none)
         await user.click(handCard0);
@@ -965,6 +987,59 @@ describe('@game/reference-duel-app 1B Canvas Stage & Hot-Update Mount', () => {
       container.remove();
     } finally {
       Object.defineProperty(globalThis, 'WebSocket', { value: originalWs, configurable: true });
+    }
+  });
+
+  it('guarantees CardInspector layout.inspectorRect has zero geometric overlap across 1280x720 and 1440x900', () => {
+    const rectIntersects = (
+      a: { x: number; y: number; w: number; h: number },
+      b: { x: number; y: number; w: number; h: number },
+    ): boolean =>
+      a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+
+    const initialState = referenceDuelDefinition.createInitialState(
+      { playerIds: ['p1', 'p2'] },
+      'layout-geometry-seed',
+    );
+    const p1View = referenceDuelDefinition.projectPlayerView(initialState, 'p1');
+
+    for (const [width, height] of [
+      [1280, 720],
+      [1440, 900],
+    ] as const) {
+      const layout = computeStageLayout({
+        width,
+        height,
+        view: p1View,
+        hoveredCardId: null,
+        selectedCardId: null,
+        draggingCardId: null,
+        dragPos: null,
+      });
+      const ins = layout.inspectorRect;
+      expect(ins.w).toBeGreaterThanOrEqual(195);
+      expect(ins.h).toBeGreaterThanOrEqual(165);
+      expect(ins.x).toBeGreaterThanOrEqual(0);
+      expect(ins.x + ins.w).toBeLessThanOrEqual(width);
+      expect(ins.y).toBeGreaterThanOrEqual(48);
+      expect(ins.y + ins.h).toBeLessThanOrEqual(height);
+
+      const stageRegions = [
+        layout.boardRect,
+        layout.diceTrayRect,
+        layout.dieBoxRect,
+        layout.commandDockRect,
+        layout.handAreaRect,
+        layout.viewerStatsRect,
+        layout.viewerDeckRect,
+        layout.viewerDiscardRect,
+        layout.opponentDeckRect,
+        layout.opponentDiscardRect,
+        layout.opponentBannerRect,
+      ];
+      for (const region of stageRegions) {
+        expect(rectIntersects(ins, region)).toBe(false);
+      }
     }
   });
 });

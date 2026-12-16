@@ -37,7 +37,7 @@ export const CardInspector: React.FC<CardInspectorProps> = ({
       aria-label={appI18n.t('cardInspectTitle', { title })}
       className={`${
         interactive ? 'pointer-events-auto' : 'pointer-events-none'
-      } w-[min(17rem,20vw)] min-w-[220px] rounded-2xl border border-amber-500/45 bg-slate-950/92 p-3.5 text-slate-100 shadow-2xl backdrop-blur-md`}
+      } h-full max-h-full w-full overflow-y-auto rounded-2xl border border-amber-500/45 bg-slate-950/92 p-3 text-slate-100 shadow-2xl backdrop-blur-md`}
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
