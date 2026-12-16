@@ -1,31 +1,48 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { createIdbPackStorage, type PackStorage } from '@factory/asset-kit';
-import { Link, NavLink, Route, Routes } from 'react-router-dom';
+import { createLocalApiPackStorage, type PackStorage } from '@factory/asset-kit';
+import {
+  Link,
+  MemoryRouter,
+  NavLink,
+  Route,
+  Routes,
+  useInRouterContext,
+  useMatch,
+} from 'react-router-dom';
 import { AssetManagerRoute } from './AssetManagerRoute.js';
+import { AuthBar, AuthModal } from './AuthBar.js';
+import { AuthProvider } from './AuthContext.js';
 import { GameRoute } from './GameRoute.js';
-import { LobbyPage } from './LobbyPage.js';
+import { portalI18n } from './locales/zh-CN.js';
 import { PrototypeRoute } from './PrototypeRoute.js';
-
-let sharedIdbStorage: PackStorage | null = null;
-
-function getSharedPortalStorage(): PackStorage {
-  if (!sharedIdbStorage) {
-    sharedIdbStorage = createIdbPackStorage();
-  }
-  return sharedIdbStorage;
-}
+import { RoomLobbyPage } from './RoomLobbyPage.js';
+import { ShelfPage } from './ShelfPage.js';
+import { PORTAL_GAMES, type PortalGameEntry } from './game-registry.js';
 
 export interface AppProps {
+  games?: readonly PortalGameEntry[];
   storage?: PackStorage;
+  serverWsUrl?: string;
+  fetchImpl?: typeof fetch;
+  initialEntries?: string[];
 }
 
-export const App: React.FC<AppProps> = ({ storage }) => {
-  const resolvedStorage = useMemo(() => storage ?? getSharedPortalStorage(), [storage]);
-  const [packRefreshKey, setPackRefreshKey] = useState(0);
+interface PortalShellProps {
+  games: readonly PortalGameEntry[];
+  storage: PackStorage;
+  serverWsUrl?: string;
+  packRefreshKey: number;
+  onPackChanged: (gameId: string, packId: string | null) => void;
+}
 
-  const handlePackChanged = useCallback(() => {
-    setPackRefreshKey((prev) => prev + 1);
-  }, []);
+const PortalShell: React.FC<PortalShellProps> = ({
+  games,
+  storage,
+  serverWsUrl,
+  packRefreshKey,
+  onPackChanged,
+}) => {
+  const isGameRoute = Boolean(useMatch('/games/:gameId'));
 
   const navLinkClass = ({ isActive }: { isActive: boolean }): string =>
     `rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
@@ -33,56 +50,78 @@ export const App: React.FC<AppProps> = ({ storage }) => {
     }`;
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
-      <header className="border-b border-slate-800 bg-slate-900/90 backdrop-blur-xs">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3">
-          <Link to="/" className="text-sm font-bold tracking-tight text-white">
-            Tabletop Game Factory
-          </Link>
+    <div
+      className={
+        isGameRoute
+          ? 'h-screen w-screen overflow-hidden bg-slate-950 text-slate-100'
+          : 'min-h-screen bg-slate-950 text-slate-100'
+      }
+    >
+      {!isGameRoute ? (
+        <header className="border-b border-slate-800 bg-slate-900/90 backdrop-blur-xs">
+          <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3">
+            <div className="flex flex-wrap items-center gap-4">
+              <Link to="/" className="flex items-center gap-2 text-sm font-bold text-white">
+                <span>{portalI18n.t('brandTitle')}</span>
+                <span className="hidden text-xs font-normal text-slate-400 sm:inline">
+                  {portalI18n.t('brandSubtitle')}
+                </span>
+              </Link>
 
-          <nav aria-label="Primary Navigation" className="flex flex-wrap items-center gap-1.5">
-            <NavLink to="/" end className={navLinkClass} data-testid="nav-lobby">
-              Lobby
-            </NavLink>
-            <NavLink
-              to="/games/reference-duel"
-              className={navLinkClass}
-              data-testid="nav-play-reference-duel"
-            >
-              Play Reference Duel
-            </NavLink>
-            <NavLink
-              to="/prototype/reference-duel"
-              className={navLinkClass}
-              data-testid="nav-prototype-reference-duel"
-            >
-              C1 Prototype
-            </NavLink>
-            <NavLink
-              to="/asset-manager/reference-duel"
-              className={navLinkClass}
-              data-testid="nav-asset-manager"
-            >
-              Asset Manager
-            </NavLink>
-          </nav>
-        </div>
-      </header>
+              <nav
+                aria-label={portalI18n.t('navLabel')}
+                className="flex flex-wrap items-center gap-1.5"
+              >
+                <NavLink to="/" end className={navLinkClass} data-testid="nav-shelf">
+                  {portalI18n.t('navShelf')}
+                </NavLink>
+                <NavLink to="/rooms" className={navLinkClass} data-testid="nav-rooms">
+                  {portalI18n.t('navRooms')}
+                </NavLink>
+                <NavLink
+                  to="/asset-manager"
+                  className={navLinkClass}
+                  data-testid="nav-asset-manager"
+                >
+                  {portalI18n.t('navAssetManager')}
+                </NavLink>
+              </nav>
+            </div>
 
-      <main>
+            <AuthBar />
+          </div>
+        </header>
+      ) : null}
+
+      <main className={isGameRoute ? 'h-full w-full' : undefined}>
         <Routes>
           <Route
             path="/"
-            element={<LobbyPage storage={resolvedStorage} packRefreshKey={packRefreshKey} />}
+            element={
+              <ShelfPage games={games} storage={storage} packRefreshKey={packRefreshKey} />
+            }
           />
-          <Route path="/prototype/:gameId" element={<PrototypeRoute />} />
+          <Route
+            path="/rooms"
+            element={<RoomLobbyPage games={games} serverWsUrl={serverWsUrl} />}
+          />
+          <Route
+            path="/rooms/:roomCode"
+            element={<RoomLobbyPage games={games} serverWsUrl={serverWsUrl} />}
+          />
+          <Route
+            path="/prototype/:gameId"
+            element={<PrototypeRoute games={games} />}
+          />
           <Route
             path="/games/:gameId"
             element={
               <GameRoute
-                storage={resolvedStorage}
+                games={games}
+                storage={storage}
                 packRefreshKey={packRefreshKey}
-                onPackChanged={handlePackChanged}
+                serverWsUrl={serverWsUrl}
+                onPackChanged={onPackChanged}
               />
             }
           />
@@ -90,8 +129,9 @@ export const App: React.FC<AppProps> = ({ storage }) => {
             path="/asset-manager"
             element={
               <AssetManagerRoute
-                storage={resolvedStorage}
-                onPackChanged={handlePackChanged}
+                games={games}
+                storage={storage}
+                onPackChanged={onPackChanged}
               />
             }
           />
@@ -99,8 +139,9 @@ export const App: React.FC<AppProps> = ({ storage }) => {
             path="/asset-manager/:gameId"
             element={
               <AssetManagerRoute
-                storage={resolvedStorage}
-                onPackChanged={handlePackChanged}
+                games={games}
+                storage={storage}
+                onPackChanged={onPackChanged}
               />
             }
           />
@@ -108,18 +149,58 @@ export const App: React.FC<AppProps> = ({ storage }) => {
             path="*"
             element={
               <div className="mx-auto max-w-3xl px-4 py-12 text-center">
-                <h2 className="text-lg font-bold text-white">Page Not Found</h2>
+                <h2 className="text-lg font-bold text-white">{portalI18n.t('notFoundTitle')}</h2>
+                <p className="mt-2 text-sm text-slate-400">{portalI18n.t('notFoundDesc')}</p>
                 <Link
                   to="/"
                   className="mt-4 inline-block rounded-lg bg-sky-600 px-4 py-2 text-xs font-semibold text-white"
                 >
-                  Return to Lobby
+                  {portalI18n.t('backToShelfBtn')}
                 </Link>
               </div>
             }
           />
         </Routes>
       </main>
+
+      <AuthModal />
     </div>
   );
+};
+
+export const App: React.FC<AppProps> = ({
+  games = PORTAL_GAMES,
+  storage,
+  serverWsUrl,
+  fetchImpl,
+  initialEntries,
+}) => {
+  const inRouter = useInRouterContext();
+  const resolvedStorage = useMemo(
+    () => storage ?? createLocalApiPackStorage({ fetchImpl }),
+    [storage, fetchImpl],
+  );
+  const [packRefreshKey, setPackRefreshKey] = useState(0);
+
+  const bumpPackRefresh = useCallback(() => {
+    setPackRefreshKey((prev) => prev + 1);
+  }, []);
+
+  const content = (
+    <AuthProvider fetchImpl={fetchImpl} onSessionChanged={bumpPackRefresh}>
+      <PortalShell
+        games={games}
+        storage={resolvedStorage}
+        serverWsUrl={serverWsUrl}
+        packRefreshKey={packRefreshKey}
+        onPackChanged={bumpPackRefresh}
+      />
+    </AuthProvider>
+  );
+
+  if (inRouter) {
+    return content;
+  }
+
+  return <MemoryRouter initialEntries={initialEntries ?? ['/']}>{content}</MemoryRouter>;
 };

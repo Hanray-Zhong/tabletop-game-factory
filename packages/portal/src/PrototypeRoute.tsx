@@ -1,60 +1,132 @@
-import React from 'react';
-import { Link, useParams } from 'react-router-dom';
-import { getPortalGame } from './game-registry.js';
+import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import {
+  createStringResolver,
+  type MountedHandle,
+  type PrototypeHostContext,
+} from '@factory/asset-kit';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { PORTAL_GAMES, getPortalGame, type PortalGameEntry } from './game-registry.js';
+import { portalI18n } from './locales/zh-CN.js';
 
-export const PrototypeRoute: React.FC = () => {
+export interface PrototypeRouteProps {
+  games?: readonly PortalGameEntry[];
+  resolveGame?: (gameId: string | undefined) => PortalGameEntry | null;
+}
+
+export const PrototypeRoute: React.FC<PrototypeRouteProps> = ({
+  games = PORTAL_GAMES,
+  resolveGame,
+}) => {
   const { gameId } = useParams<{ gameId: string }>();
-  const game = getPortalGame(gameId);
+  const navigate = useNavigate();
+  const game = resolveGame ? resolveGame(gameId) : getPortalGame(gameId, games);
+
+  const navigateRef = useRef(navigate);
+  navigateRef.current = navigate;
+  const handleExitToShelf = useCallback(() => {
+    navigateRef.current('/');
+  }, []);
+
+  const stringResolver = useMemo(
+    () => createStringResolver(game?.slots.defaultStrings ?? {}),
+    [game],
+  );
+
+  const hostContainerRef = useRef<HTMLDivElement | null>(null);
+  const handleRef = useRef<MountedHandle<PrototypeHostContext> | null>(null);
+  const latestCtxRef = useRef<PrototypeHostContext | null>(null);
+
+  latestCtxRef.current = game
+    ? {
+        gameId: game.gameId,
+        stringResolver,
+        onExitToShelf: handleExitToShelf,
+      }
+    : null;
+
+  const targetGameId = game?.gameId ?? '';
+  const mountPrototypeFn = game?.mountPrototype ?? null;
+
+  useEffect(() => {
+    const container = hostContainerRef.current;
+    const initialCtx = latestCtxRef.current;
+    if (!container || !mountPrototypeFn || !initialCtx) return undefined;
+
+    const childHost = document.createElement('div');
+    container.appendChild(childHost);
+
+    const handle = mountPrototypeFn(childHost, initialCtx);
+    handleRef.current = handle;
+
+    return () => {
+      handle.unmount();
+      childHost.remove();
+      if (handleRef.current === handle) {
+        handleRef.current = null;
+      }
+    };
+  }, [targetGameId, mountPrototypeFn]);
+
+  useEffect(() => {
+    const handle = handleRef.current;
+    if (!handle || !game) return;
+    handle.update({
+      gameId: game.gameId,
+      stringResolver,
+      onExitToShelf: handleExitToShelf,
+    });
+  }, [game, stringResolver, handleExitToShelf]);
 
   if (!game) {
     return (
       <div className="mx-auto max-w-3xl px-4 py-10">
         <div className="rounded-2xl border border-rose-500/40 bg-slate-900 p-6 text-slate-200">
-          <h2 className="text-lg font-bold text-white">Prototype Not Found</h2>
+          <h2 className="text-lg font-bold text-white">{portalI18n.t('protoNotFoundTitle')}</h2>
           <p className="mt-1 text-sm text-slate-400">
-            Unknown gameId: <code className="text-rose-300">{gameId ?? '(empty)'}</code>
+            {portalI18n.t('protoUnknownGame', { gameId: gameId ?? '（空）' })}
           </p>
           <Link
             to="/"
             className="mt-4 inline-block rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white"
           >
-            Back to Lobby
+            {portalI18n.t('backToShelfBtn')}
           </Link>
         </div>
       </div>
     );
   }
 
-  const PrototypeComponent = game.PrototypeComponent;
-
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-5">
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/80 px-4 py-2.5 text-xs">
         <div className="flex items-center gap-3">
           <Link to="/" className="font-semibold text-sky-400 hover:underline">
-            ← Lobby
+            {portalI18n.t('amBackShelfBtn')}
           </Link>
-          <span className="text-slate-400">C1 Greybox Prototype · {game.title}</span>
+          <span className="text-slate-400">
+            {portalI18n.t('protoBarTitle', { title: game.title })}
+          </span>
         </div>
         <div className="flex items-center gap-2">
           <Link
-            to={`/games/${game.gameId}?mode=solo`}
+            to={`/games/${game.gameId}`}
             className="rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-slate-200 hover:bg-slate-700"
           >
-            Open 2D Client
+            {portalI18n.t('protoOpenGameBtn')}
           </Link>
           <Link
             to={`/asset-manager/${game.gameId}`}
             className="rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-slate-200 hover:bg-slate-700"
           >
-            Asset Manager
+            {portalI18n.t('protoOpenAssetsBtn')}
           </Link>
         </div>
       </div>
 
-      <div className="rounded-2xl border border-slate-800 bg-slate-100 p-2 text-slate-900">
-        <PrototypeComponent />
-      </div>
+      <div
+        ref={hostContainerRef}
+        className="rounded-2xl border border-slate-800 bg-slate-100 p-2 text-slate-900"
+      />
     </div>
   );
 };

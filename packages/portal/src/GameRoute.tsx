@@ -1,264 +1,382 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   createAssetResolver,
   createStringResolver,
   type AssetResolver,
+  type GameHostContext,
+  type GameSlotsManifest,
+  type MountedHandle,
   type PackStorage,
   type TgpPackData,
 } from '@factory/asset-kit';
 import { AssetManagerPage } from '@factory/asset-manager';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { ASSET_MANAGER_GAMES, getPortalGame, type PortalGameEntry } from './game-registry.js';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useAuth } from './AuthContext.js';
+import {
+  PORTAL_GAMES,
+  getPortalGame,
+  toAssetManagerGames,
+  type PortalGameEntry,
+} from './game-registry.js';
+import { portalI18n } from './locales/zh-CN.js';
+import { buildPortalWsUrl } from './room-lobby-protocol.js';
 
 export interface GameRouteProps {
+  games?: readonly PortalGameEntry[];
   storage: PackStorage;
   packRefreshKey: number;
+  serverWsUrl?: string;
   onPackChanged: (gameId: string, packId: string | null) => void;
   resolveGame?: (gameId: string | undefined) => PortalGameEntry | null;
 }
 
+interface DispatchedHostSnapshot {
+  gameId: string;
+  mountApp: PortalGameEntry['mountApp'];
+  slots: GameSlotsManifest;
+  pack: TgpPackData | null;
+  mode: 'solo' | 'online';
+  roomCode?: string;
+  nickname?: string;
+  wsUrl: string;
+}
+
 export const GameRoute: React.FC<GameRouteProps> = ({
+  games = PORTAL_GAMES,
   storage,
   packRefreshKey,
+  serverWsUrl,
   onPackChanged,
-  resolveGame = getPortalGame,
+  resolveGame,
 }) => {
   const { gameId } = useParams<{ gameId: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
-  const game = resolveGame(gameId);
+  const navigate = useNavigate();
+  const { user, openAuthModal, updateProfile } = useAuth();
+
+  const game = resolveGame ? resolveGame(gameId) : getPortalGame(gameId, games);
 
   const mode: 'solo' | 'online' = searchParams.get('mode') === 'online' ? 'online' : 'solo';
-  const roomCode = searchParams.get('room') ?? undefined;
-  const nickname = searchParams.get('nickname') ?? undefined;
+  const roomCode = searchParams.get('room') || undefined;
+  const nickname = searchParams.get('nickname') || user?.nickname || user?.username || undefined;
+  const wsUrl = useMemo(() => buildPortalWsUrl(serverWsUrl), [serverWsUrl]);
 
-  const [activePack, setActivePack] = useState<TgpPackData | null>(null);
-  const [activeResolverState, setActiveResolverState] = useState<{
-    gameId: string;
-    schemaVersion: number;
-    resolver: AssetResolver;
-  } | null>(null);
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [localRefreshNonce, setLocalRefreshNonce] = useState(0);
+  const [packState, setPackState] = useState<{ gameId: string; pack: TgpPackData | null }>({
+    gameId: '',
+    pack: null,
+  });
+  const [modalOpen, setModalOpen] = useState(false);
 
-  const fallbackPlaceholderResolver = useMemo(
-    () => (game ? createAssetResolver(game.slots, null) : null),
-    [game],
-  );
+  const navigateRef = useRef(navigate);
+  navigateRef.current = navigate;
+  const setSearchParamsRef = useRef(setSearchParams);
+  setSearchParamsRef.current = setSearchParams;
 
-  useEffect(() => {
-    if (!game) {
-      setActivePack(null);
-      return undefined;
-    }
-    let cancelled = false;
-    setActivePack((prev) =>
-      prev &&
-      prev.manifest.gameId === game.gameId &&
-      prev.manifest.schemaVersion === game.slots.schemaVersion
-        ? prev
-        : null,
-    );
-    void storage
-      .getActivePack(game.gameId)
-      .then((pack) => {
-        if (!cancelled) {
-          setActivePack(pack);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setActivePack(null);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [game, storage, packRefreshKey]);
+  const onExitToShelf = useCallback(() => {
+    navigateRef.current('/');
+  }, []);
 
-  const matchedPack = useMemo(
-    () =>
-      game &&
-      activePack &&
-      activePack.manifest.gameId === game.gameId &&
-      activePack.manifest.schemaVersion === game.slots.schemaVersion
-        ? activePack
-        : null,
-    [game, activePack],
-  );
+  const onOpenAssetManager = useCallback(() => {
+    setModalOpen(true);
+  }, []);
 
-  // Strict React 19 <StrictMode> lifecycle: create & dispose AssetResolver inside useEffect.
-  useEffect(() => {
-    if (!game) {
-      setActiveResolverState(null);
-      return undefined;
-    }
-    const resolver = createAssetResolver(game.slots, matchedPack);
-    setActiveResolverState({
-      gameId: game.gameId,
-      schemaVersion: game.slots.schemaVersion,
-      resolver,
-    });
-    return () => {
-      resolver.dispose();
-    };
-  }, [game, matchedPack]);
-
-  const stringResolver = useMemo(
-    () =>
-      game
-        ? createStringResolver(game.slots.defaultStrings, matchedPack?.strings)
-        : createStringResolver({}),
-    [game, matchedPack],
-  );
-
-  const handleRoomCodeChange = useCallback(
-    (nextCode: string) => {
-      setSearchParams(
-        (prev) => {
-          const updated = new URLSearchParams(prev);
-          updated.set('mode', 'online');
-          updated.set('room', nextCode);
-          return updated;
-        },
-        { replace: true },
-      );
-    },
-    [setSearchParams],
-  );
-
-  const switchMode = (nextMode: 'solo' | 'online'): void => {
-    setSearchParams(
+  const onRoomCodeChange = useCallback((nextCode: string | null) => {
+    setSearchParamsRef.current(
       (prev) => {
         const updated = new URLSearchParams(prev);
-        updated.set('mode', nextMode);
-        if (nextMode === 'solo') {
+        if (nextCode) {
+          updated.set('mode', 'online');
+          updated.set('room', nextCode);
+        } else {
           updated.delete('room');
         }
         return updated;
       },
       { replace: true },
     );
+  }, []);
+
+  const targetGameId = game?.gameId ?? '';
+  const targetSchemaVersion = game?.slots.schemaVersion ?? 0;
+
+  useEffect(() => {
+    if (!targetGameId) {
+      setPackState({ gameId: '', pack: null });
+      return undefined;
+    }
+    let cancelled = false;
+    void storage
+      .getActivePack(targetGameId)
+      .then((pack) => {
+        if (cancelled) return;
+        const valid =
+          pack &&
+          pack.manifest.gameId === targetGameId &&
+          pack.manifest.schemaVersion === targetSchemaVersion
+            ? pack
+            : null;
+        setPackState({ gameId: targetGameId, pack: valid });
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setPackState({ gameId: targetGameId, pack: null });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [targetGameId, targetSchemaVersion, storage, packRefreshKey, localRefreshNonce]);
+
+  const matchedPack = useMemo(
+    () =>
+      game &&
+      packState.gameId === game.gameId &&
+      packState.pack &&
+      packState.pack.manifest.gameId === game.gameId &&
+      packState.pack.manifest.schemaVersion === game.slots.schemaVersion
+        ? packState.pack
+        : null,
+    [game, packState],
+  );
+
+  const hostContainerRef = useRef<HTMLDivElement | null>(null);
+  const handleRef = useRef<MountedHandle<GameHostContext> | null>(null);
+  const resolverRef = useRef<AssetResolver | null>(null);
+  const resolverInputsRef = useRef<{ slots: GameSlotsManifest; pack: TgpPackData | null } | null>(
+    null,
+  );
+  const lastDispatchedRef = useRef<DispatchedHostSnapshot | null>(null);
+
+  const latestInputsRef = useRef({
+    game,
+    mode,
+    roomCode,
+    nickname,
+    wsUrl,
+    matchedPack,
+  });
+  latestInputsRef.current = {
+    game,
+    mode,
+    roomCode,
+    nickname,
+    wsUrl,
+    matchedPack,
+  };
+
+  const mountAppFn = game?.mountApp ?? null;
+
+  // Mount once per (gameId, mountAppFn) on a fresh child host div; never remount on hot-swap.
+  useEffect(() => {
+    const container = hostContainerRef.current;
+    const current = latestInputsRef.current;
+    if (!container || !current.game || !mountAppFn) return undefined;
+
+    const childHost = document.createElement('div');
+    childHost.className = 'h-full w-full';
+    container.appendChild(childHost);
+
+    const resolver = createAssetResolver(current.game.slots, current.matchedPack);
+    const strings = createStringResolver(
+      current.game.slots.defaultStrings,
+      current.matchedPack?.strings,
+    );
+    resolverRef.current = resolver;
+    resolverInputsRef.current = { slots: current.game.slots, pack: current.matchedPack };
+
+    const handle = mountAppFn(childHost, {
+      gameId: current.game.gameId,
+      mode: current.mode,
+      roomCode: current.roomCode,
+      nickname: current.nickname,
+      wsUrl: current.wsUrl,
+      assetResolver: resolver,
+      stringResolver: strings,
+      activePackMeta: resolver.getActivePackMeta(),
+      onExitToShelf,
+      onOpenAssetManager,
+      onRoomCodeChange,
+    });
+    handleRef.current = handle;
+    lastDispatchedRef.current = {
+      gameId: current.game.gameId,
+      mountApp: mountAppFn,
+      slots: current.game.slots,
+      pack: current.matchedPack,
+      mode: current.mode,
+      roomCode: current.roomCode,
+      nickname: current.nickname,
+      wsUrl: current.wsUrl,
+    };
+
+    return () => {
+      handle.unmount();
+      childHost.remove();
+      resolverRef.current?.dispose();
+      resolverRef.current = null;
+      resolverInputsRef.current = null;
+      handleRef.current = null;
+      lastDispatchedRef.current = null;
+    };
+  }, [targetGameId, mountAppFn, onExitToShelf, onOpenAssetManager, onRoomCodeChange]);
+
+  // Forward context & resource-pack hot-swaps in place via handle.update(nextCtx).
+  useEffect(() => {
+    const handle = handleRef.current;
+    if (!handle || !game || !mountAppFn) return;
+
+    const last = lastDispatchedRef.current;
+    if (
+      last &&
+      last.gameId === game.gameId &&
+      last.mountApp === mountAppFn &&
+      last.slots === game.slots &&
+      last.pack === matchedPack &&
+      last.mode === mode &&
+      last.roomCode === roomCode &&
+      last.nickname === nickname &&
+      last.wsUrl === wsUrl
+    ) {
+      return;
+    }
+
+    const prevInputs = resolverInputsRef.current;
+    let activeResolver = resolverRef.current;
+    let oldResolverToDispose: AssetResolver | null = null;
+    if (!activeResolver || !prevInputs || prevInputs.slots !== game.slots || prevInputs.pack !== matchedPack) {
+      oldResolverToDispose = activeResolver;
+      activeResolver = createAssetResolver(game.slots, matchedPack);
+      resolverRef.current = activeResolver;
+      resolverInputsRef.current = { slots: game.slots, pack: matchedPack };
+    }
+
+    const nextStrings = createStringResolver(game.slots.defaultStrings, matchedPack?.strings);
+    handle.update({
+      gameId: game.gameId,
+      mode,
+      roomCode,
+      nickname,
+      wsUrl,
+      assetResolver: activeResolver,
+      stringResolver: nextStrings,
+      activePackMeta: activeResolver.getActivePackMeta(),
+      onExitToShelf,
+      onOpenAssetManager,
+      onRoomCodeChange,
+    });
+    lastDispatchedRef.current = {
+      gameId: game.gameId,
+      mountApp: mountAppFn,
+      slots: game.slots,
+      pack: matchedPack,
+      mode,
+      roomCode,
+      nickname,
+      wsUrl,
+    };
+    oldResolverToDispose?.dispose();
+  }, [
+    game,
+    mountAppFn,
+    matchedPack,
+    mode,
+    roomCode,
+    nickname,
+    wsUrl,
+    onExitToShelf,
+    onOpenAssetManager,
+    onRoomCodeChange,
+  ]);
+
+  const assetManagerGames = useMemo(() => {
+    const list = games.some((entry) => entry.gameId === game?.gameId) || !game
+      ? games
+      : [...games, game];
+    return toAssetManagerGames(list);
+  }, [games, game]);
+
+  const handleModalPackActivated = useCallback(
+    (activatedGameId: string, packId: string | null) => {
+      setLocalRefreshNonce((prev) => prev + 1);
+      onPackChanged(activatedGameId, packId);
+    },
+    [onPackChanged],
+  );
+
+  const handleSaveLocalDir = async (dirPath: string): Promise<void> => {
+    await updateProfile({ localPacksDir: dirPath });
+    setLocalRefreshNonce((prev) => prev + 1);
+    onPackChanged(game?.gameId ?? '', null);
   };
 
   if (!game) {
     return (
-      <div className="mx-auto max-w-3xl px-4 py-10">
-        <div className="rounded-2xl border border-rose-500/40 bg-slate-900 p-6 text-slate-200">
-          <h2 className="text-lg font-bold text-white">Game Not Found</h2>
+      <div className="flex h-screen w-screen items-center justify-center overflow-hidden bg-slate-950 p-6 text-slate-200">
+        <div className="w-full max-w-md rounded-2xl border border-rose-500/40 bg-slate-900 p-6">
+          <h2 className="text-lg font-bold text-white">{portalI18n.t('gameNotFoundTitle')}</h2>
           <p className="mt-1 text-sm text-slate-400">
-            Unknown gameId: <code className="text-rose-300">{gameId ?? '(empty)'}</code>
+            {portalI18n.t('gameUnknownId', { gameId: gameId ?? '（空）' })}
           </p>
           <Link
             to="/"
             className="mt-4 inline-block rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white"
           >
-            Back to Lobby
+            {portalI18n.t('backToShelfBtn')}
           </Link>
         </div>
       </div>
     );
   }
 
-  const AppComponent = game.AppComponent;
-  const matchedResolver =
-    activeResolverState &&
-    activeResolverState.gameId === game.gameId &&
-    activeResolverState.schemaVersion === game.slots.schemaVersion
-      ? activeResolverState.resolver
-      : null;
-  const resolvedAssetResolver = matchedResolver ?? fallbackPlaceholderResolver!;
-
   return (
-    <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-5">
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/90 px-4 py-2.5 text-xs">
-        <div className="flex flex-wrap items-center gap-3">
-          <Link to="/" className="font-semibold text-sky-400 hover:underline">
-            ← Lobby
-          </Link>
-          <div className="inline-flex overflow-hidden rounded-lg border border-slate-700">
-            <button
-              type="button"
-              data-testid="route-mode-solo"
-              onClick={() => switchMode('solo')}
-              className={`px-3 py-1 font-semibold ${
-                mode === 'solo' ? 'bg-sky-600 text-white' : 'bg-slate-950 text-slate-300'
-              }`}
-            >
-              Solo vs Bot
-            </button>
-            <button
-              type="button"
-              data-testid="route-mode-online"
-              onClick={() => switchMode('online')}
-              className={`px-3 py-1 font-semibold ${
-                mode === 'online' ? 'bg-emerald-600 text-white' : 'bg-slate-950 text-slate-300'
-              }`}
-            >
-              Online Multiplayer
-            </button>
-          </div>
-        </div>
+    <div
+      data-testid="game-route-viewport"
+      className="relative h-screen w-screen overflow-hidden bg-slate-950"
+    >
+      <div ref={hostContainerRef} className="h-full w-full" />
 
-        <div className="flex items-center gap-2">
-          <Link
-            to={`/prototype/${game.gameId}`}
-            className="rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-slate-200 hover:bg-slate-700"
-          >
-            C1 Prototype
-          </Link>
-          <Link
-            to={`/asset-manager/${game.gameId}`}
-            className="rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-slate-200 hover:bg-slate-700"
-          >
-            Full Asset Manager
-          </Link>
-        </div>
-      </div>
-
-      <AppComponent
-        mode={mode}
-        roomCode={roomCode}
-        nickname={nickname}
-        assetResolver={resolvedAssetResolver}
-        stringResolver={stringResolver}
-        onOpenAssetManager={() => setDrawerOpen(true)}
-        onRoomCodeChange={handleRoomCodeChange}
-      />
-
-      {drawerOpen ? (
+      {modalOpen ? (
         <div
-          data-testid="in-game-asset-drawer"
+          data-testid="game-asset-manager-modal"
           role="dialog"
-          aria-label="In-Game Resource Pack Manager"
-          className="fixed inset-0 z-50 flex items-start justify-end bg-slate-950/75 p-4 backdrop-blur-xs"
+          aria-modal="true"
+          aria-label={portalI18n.t('gameModalTitle', { title: game.title })}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm"
         >
           <div className="max-h-[92vh] w-full max-w-5xl overflow-auto rounded-2xl border border-slate-700 bg-slate-950 shadow-2xl">
             <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-slate-800 bg-slate-900 px-4 py-3">
               <h3 className="text-sm font-bold text-white">
-                Resource Pack Manager — {game.title}
+                {portalI18n.t('gameModalTitle', { title: game.title })}
               </h3>
               <div className="flex items-center gap-2">
                 <Link
                   to={`/asset-manager/${game.gameId}`}
                   className="rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:bg-slate-700"
                 >
-                  Open Full Page
+                  {portalI18n.t('gameModalFullPageBtn')}
                 </Link>
                 <button
                   type="button"
-                  data-testid="close-asset-drawer"
-                  onClick={() => setDrawerOpen(false)}
+                  data-testid="game-asset-manager-close"
+                  onClick={() => setModalOpen(false)}
                   className="rounded bg-slate-800 px-3 py-1 text-xs font-semibold text-white hover:bg-slate-700"
                 >
-                  Close
+                  {portalI18n.t('gameModalCloseBtn')}
                 </button>
               </div>
             </div>
 
             <AssetManagerPage
-              games={ASSET_MANAGER_GAMES}
+              key={`${user?.id ?? 'guest'}:${user?.localPacksDir ?? ''}:${game.gameId}`}
+              games={assetManagerGames}
               initialGameId={game.gameId}
               storage={storage}
-              onPackActivated={onPackChanged}
+              onPackActivated={handleModalPackActivated}
+              localPacksDir={user?.localPacksDir ?? null}
+              isAuthenticated={Boolean(user)}
+              onSaveLocalPacksDir={handleSaveLocalDir}
+              onRequestLogin={openAuthModal}
             />
           </div>
         </div>

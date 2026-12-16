@@ -1,22 +1,25 @@
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {
+  LocalApiStorageError,
   createMemoryPackStorage,
   generateMockPacks,
   validateSlotsManifest,
+  type FrameworkAgnosticGameAdapter,
+  type GameHostContext,
   type PackStorage,
 } from '@factory/asset-kit';
 import {
   REFERENCE_DUEL_SLOTS,
   mountReferenceDuelSlotPreview,
 } from '@game/reference-duel-assets';
-import { ReferenceDuelPrototype } from '@game/reference-duel-prototype';
-import { REFERENCE_DUEL_PUBLIC_SUMMARY } from '@game/reference-duel-rules';
+import { mountReferenceDuelPrototype } from '@game/reference-duel-prototype';
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../src/App.js';
+import { AuthProvider } from '../src/AuthContext.js';
 import { GameRoute } from '../src/GameRoute.js';
 import { getPortalGame, type PortalGameEntry } from '../src/game-registry.js';
 
@@ -26,16 +29,77 @@ function createArchiveFile(filename: string, bytes: Uint8Array): File {
   return new File([copy], filename, { type: 'application/zip' });
 }
 
+function createGuestFetchMock(): typeof fetch {
+  return vi.fn(async (input: RequestInfo | URL) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    if (url.endsWith('/api/auth/me')) {
+      return new Response(JSON.stringify({ user: null }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return new Response(JSON.stringify({ code: 'NOT_FOUND', message: 'Not Found' }), {
+      status: 404,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }) as unknown as typeof fetch;
+}
+
+class MockLobbyWebSocket {
+  static readonly CONNECTING = 0;
+  static readonly OPEN = 1;
+  static readonly CLOSING = 2;
+  static readonly CLOSED = 3;
+  static instances: MockLobbyWebSocket[] = [];
+
+  readonly url: string;
+  readyState = MockLobbyWebSocket.CONNECTING;
+  sent: Array<Record<string, unknown>> = [];
+  closed = false;
+  onopen: ((ev: Event) => void) | null = null;
+  onmessage: ((ev: MessageEvent) => void) | null = null;
+  onclose: ((ev: CloseEvent) => void) | null = null;
+  onerror: ((ev: Event) => void) | null = null;
+
+  constructor(url: string) {
+    this.url = url;
+    MockLobbyWebSocket.instances.push(this);
+  }
+
+  send(data: string): void {
+    this.sent.push(JSON.parse(data) as Record<string, unknown>);
+  }
+
+  close(): void {
+    this.closed = true;
+    this.readyState = MockLobbyWebSocket.CLOSED;
+    this.onclose?.(new Event('close') as CloseEvent);
+  }
+
+  simulateOpen(): void {
+    this.readyState = MockLobbyWebSocket.OPEN;
+    this.onopen?.(new Event('open'));
+  }
+
+  simulateServerMessage(payload: unknown): void {
+    this.onmessage?.({ data: JSON.stringify(payload) } as MessageEvent);
+  }
+}
+
 afterEach(() => {
   cleanup();
+  MockLobbyWebSocket.instances = [];
+  sessionStorage.clear();
+  localStorage.clear();
   vi.restoreAllMocks();
 });
 
-describe('@factory/portal Single-Origin SPA', () => {
-  it('routes across /, /prototype/reference-duel, /asset-manager/reference-duel, and /games/reference-duel sharing one PackStorage under React.StrictMode', async () => {
+describe('@factory/portal 平台外壳、货架、统一大厅与 1B 全视口宿主', () => {
+  it('renders zh-CN game shelf with top navbar, hides navbar completely on /games/:gameId, and hot-swaps packs inside game modal', async () => {
     const user = userEvent.setup();
     const storage = createMemoryPackStorage();
     const mocks = await generateMockPacks(REFERENCE_DUEL_SLOTS);
+    const guestFetch = createGuestFetchMock();
 
     const originalCreate = Object.getOwnPropertyDescriptor(URL, 'createObjectURL');
     const originalRevoke = Object.getOwnPropertyDescriptor(URL, 'revokeObjectURL');
@@ -60,20 +124,29 @@ describe('@factory/portal Single-Origin SPA', () => {
       render(
         <React.StrictMode>
           <MemoryRouter initialEntries={['/']}>
-            <App storage={storage} />
+            <App storage={storage} fetchImpl={guestFetch} />
           </MemoryRouter>
         </React.StrictMode>,
       );
 
-      // 1. Lobby displays Reference Duel & placeholder state
-      expect(screen.getByTestId('portal-lobby')).toBeInTheDocument();
-      expect(screen.getByTestId('lobby-game-reference-duel')).toBeInTheDocument();
+      // 1. 首页展示中文货架与顶层导航
+      expect(screen.getByTestId('portal-shelf')).toBeInTheDocument();
+      expect(screen.getByTestId('nav-shelf')).toHaveTextContent('游戏货架');
+      expect(screen.getByTestId('nav-rooms')).toHaveTextContent('房间大厅');
+      expect(screen.getByTestId('nav-asset-manager')).toHaveTextContent('资源中心');
+      expect(screen.getByTestId('auth-open-btn')).toBeInTheDocument();
 
-      // 2. Navigate to C1 Prototype
-      await user.click(screen.getByTestId('lobby-prototype-reference-duel'));
+      const shelfCard = screen.getByTestId('shelf-game-reference-duel');
+      expect(shelfCard).toHaveTextContent('参考对决');
+      expect(screen.getByTestId('shelf-active-pack-reference-duel')).toHaveTextContent('占位模式');
+      expect(shelfCard.textContent ?? '').not.toMatch(/Play Solo|Asset Manager|Placeholder \(None\)/);
+
+      // 2. 跳转 C1 灰盒原型（保留顶栏）
+      await user.click(screen.getByTestId('shelf-prototype-reference-duel'));
       expect(screen.getByTestId('prototype-phase')).toBeInTheDocument();
+      expect(screen.getByTestId('nav-shelf')).toBeInTheDocument();
 
-      // 3. Navigate to Asset Manager and import artworkOnly .tgp pack
+      // 3. 跳转统一资源中心导入 artworkOnly 资源包
       await user.click(screen.getByTestId('nav-asset-manager'));
       const importInput = screen.getByTestId('am-import-tgp') as HTMLInputElement;
       await user.upload(importInput, createArchiveFile('artwork.tgp', mocks.artworkOnly));
@@ -82,8 +155,25 @@ describe('@factory/portal Single-Origin SPA', () => {
         expect(screen.getByTestId('am-active-pack')).toHaveTextContent('Mock Artwork-Only');
       });
 
-      // 4. Navigate to /games/reference-duel -> immediately sees active pack & live StrictMode ObjectURLs
-      await user.click(screen.getByTestId('nav-play-reference-duel'));
+      // 返回货架确认已更新激活包展示
+      await user.click(screen.getByTestId('nav-shelf'));
+      await waitFor(() => {
+        expect(screen.getByTestId('shelf-active-pack-reference-duel')).toHaveTextContent(
+          'Mock Artwork-Only',
+        );
+      });
+
+      // 4. 进入 /games/reference-duel：1B 全视口接管，顶层导航栏 100% 隐藏
+      await user.click(screen.getByTestId('shelf-play-solo-reference-duel'));
+      expect(screen.queryByTestId('nav-shelf')).toBeNull();
+      expect(screen.queryByTestId('nav-rooms')).toBeNull();
+      expect(screen.queryByTestId('nav-asset-manager')).toBeNull();
+      expect(screen.queryByTestId('auth-open-btn')).toBeNull();
+
+      const viewport = screen.getByTestId('game-route-viewport');
+      expect(viewport.className).toMatch(/h-screen/);
+      expect(viewport.className).toMatch(/w-screen/);
+      expect(viewport.className).toMatch(/overflow-hidden/);
 
       await waitFor(() => {
         expect(screen.getByTestId('game-active-pack-badge')).toHaveTextContent(
@@ -95,19 +185,32 @@ describe('@factory/portal Single-Origin SPA', () => {
       expect(artworkImages.length).toBeGreaterThanOrEqual(1);
       expect(liveUrls.has(artworkImages[0]!.getAttribute('src') ?? '')).toBe(true);
 
-      // 5. Open in-game Asset Manager drawer, uninstall active pack -> live client reverts to Placeholder
+      // 5. 局内先掷骰进入 MAIN 阶段，再打开资源模态框卸载激活包，验证不重置对局
+      await user.click(screen.getByTestId('game-roll-btn'));
+      expect(screen.getByTestId('game-phase')).toHaveAttribute('data-phase', 'MAIN');
+
       await user.click(screen.getByTestId('game-open-asset-manager'));
-      expect(screen.getByTestId('in-game-asset-drawer')).toBeInTheDocument();
+      expect(screen.getByTestId('game-asset-manager-modal')).toBeInTheDocument();
 
       await user.click(screen.getByTestId('am-uninstall-btn'));
       await waitFor(async () => {
         expect(await storage.getActivePack('reference-duel')).toBeNull();
       });
 
-      await user.click(screen.getByTestId('close-asset-drawer'));
+      await user.click(screen.getByTestId('game-asset-manager-close'));
+      expect(screen.queryByTestId('game-asset-manager-modal')).toBeNull();
+
       await waitFor(() => {
-        expect(screen.getByTestId('game-active-pack-badge')).toHaveTextContent(/Placeholder|占位/i);
+        expect(screen.getByTestId('game-active-pack-badge')).toHaveTextContent(/占位/);
       });
+      expect(screen.getByTestId('game-phase')).toHaveAttribute('data-phase', 'MAIN');
+
+      // 离开游戏回到货架，所有旧 ObjectURL 应全部释放
+      await user.click(screen.getByTestId('game-exit-shelf'));
+      await waitFor(() => {
+        expect(screen.getByTestId('portal-shelf')).toBeInTheDocument();
+      });
+      expect(liveUrls.size).toBe(0);
     } finally {
       if (originalCreate) Object.defineProperty(URL, 'createObjectURL', originalCreate);
       else Reflect.deleteProperty(URL, 'createObjectURL');
@@ -116,7 +219,524 @@ describe('@factory/portal Single-Origin SPA', () => {
     }
   });
 
-  it('switches across games on GameRoute without GAME_ID_MISMATCH crash and falls back cleanly on rejected storage calls', async () => {
+  it('mounts a zero-React vanilla DOM+Canvas dummy game once, updates via handle.update() on hot-swap without remounting, and calls unmount() on exit', async () => {
+    const user = userEvent.setup();
+    const storage = createMemoryPackStorage();
+    const guestFetch = createGuestFetchMock();
+
+    const dummySlots = validateSlotsManifest({
+      gameId: 'vanilla-board',
+      schemaVersion: 1,
+      defaultStrings: {
+        GAME_TITLE: '原生画布测试棋盘',
+        MAIN_TOKEN: '测试棋子',
+      },
+      slots: [
+        {
+          slotId: 'MAIN_TOKEN',
+          assetType: 'token',
+          aspectRatio: 1,
+          allowedRenderModes: ['artwork-only'],
+          placeholder: { label: '测试棋子', colorGroup: 'amber', symbol: 'VT' },
+        },
+      ],
+    });
+    const dummyMocks = await generateMockPacks(dummySlots);
+
+    let mountCount = 0;
+    let updateCount = 0;
+    let unmountCount = 0;
+    const receivedPackIds: Array<string | null> = [];
+
+    const dummyGame: FrameworkAgnosticGameAdapter = {
+      gameId: 'vanilla-board',
+      title: '原生画布测试棋盘',
+      subtitle: '零 React 原生 DOM 与 Canvas 适配器',
+      playerRange: '2 人',
+      rendererKind: 'canvas-2d',
+      slots: dummySlots,
+      mountApp(container: HTMLElement, initialCtx: GameHostContext) {
+        mountCount += 1;
+        let currentCtx = initialCtx;
+        let localCounter = 1;
+        receivedPackIds.push(currentCtx.activePackMeta?.packId ?? null);
+
+        const root = document.createElement('div');
+        root.setAttribute('data-testid', 'vanilla-game-root');
+
+        const canvas = document.createElement('canvas');
+        canvas.setAttribute('data-testid', 'vanilla-game-canvas');
+        root.appendChild(canvas);
+
+        const packBadge = document.createElement('span');
+        packBadge.setAttribute('data-testid', 'vanilla-pack-id');
+        packBadge.textContent = currentCtx.activePackMeta?.packId ?? 'placeholder';
+        root.appendChild(packBadge);
+
+        const turnBtn = document.createElement('button');
+        turnBtn.type = 'button';
+        turnBtn.setAttribute('data-testid', 'vanilla-turn-btn');
+        turnBtn.textContent = `turn:${localCounter}`;
+        turnBtn.addEventListener('click', () => {
+          localCounter += 1;
+          turnBtn.textContent = `turn:${localCounter}`;
+        });
+        root.appendChild(turnBtn);
+
+        const openAmBtn = document.createElement('button');
+        openAmBtn.type = 'button';
+        openAmBtn.setAttribute('data-testid', 'vanilla-open-am-btn');
+        openAmBtn.textContent = 'open-am';
+        openAmBtn.addEventListener('click', () => currentCtx.onOpenAssetManager());
+        root.appendChild(openAmBtn);
+
+        const exitBtn = document.createElement('button');
+        exitBtn.type = 'button';
+        exitBtn.setAttribute('data-testid', 'vanilla-exit-btn');
+        exitBtn.textContent = 'exit';
+        exitBtn.addEventListener('click', () => currentCtx.onExitToShelf());
+        root.appendChild(exitBtn);
+
+        container.appendChild(root);
+
+        return {
+          update(nextCtx: GameHostContext) {
+            updateCount += 1;
+            currentCtx = nextCtx;
+            receivedPackIds.push(currentCtx.activePackMeta?.packId ?? null);
+            packBadge.textContent = currentCtx.activePackMeta?.packId ?? 'placeholder';
+          },
+          unmount() {
+            unmountCount += 1;
+            root.remove();
+          },
+        };
+      },
+      mountPrototype(container: HTMLElement) {
+        const el = document.createElement('div');
+        el.setAttribute('data-testid', 'vanilla-proto');
+        container.appendChild(el);
+        return {
+          update() {},
+          unmount() {
+            el.remove();
+          },
+        };
+      },
+      mountSlotPreview(container: HTMLElement, ctx) {
+        return mountReferenceDuelSlotPreview(container, ctx);
+      },
+    };
+
+    render(
+      <App
+        games={[dummyGame]}
+        storage={storage}
+        fetchImpl={guestFetch}
+        initialEntries={['/games/vanilla-board']}
+      />,
+    );
+
+    expect(screen.queryByTestId('nav-shelf')).toBeNull();
+    expect(screen.getByTestId('vanilla-game-root')).toBeInTheDocument();
+    expect(screen.getByTestId('vanilla-game-canvas').tagName.toLowerCase()).toBe('canvas');
+    expect(mountCount).toBe(1);
+    expect(unmountCount).toBe(0);
+
+    // 推进局内 DOM 状态
+    await user.click(screen.getByTestId('vanilla-turn-btn'));
+    expect(screen.getByTestId('vanilla-turn-btn')).toHaveTextContent('turn:2');
+
+    // 打开局内资源热更新模态框并导入资源包
+    await user.click(screen.getByTestId('vanilla-open-am-btn'));
+    expect(screen.getByTestId('game-asset-manager-modal')).toBeInTheDocument();
+
+    const importInput = screen.getByTestId('am-import-tgp') as HTMLInputElement;
+    await user.upload(importInput, createArchiveFile('vanilla.tgp', dummyMocks.artworkOnly));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('vanilla-pack-id')).toHaveTextContent('mock-vanilla-board-artwork-only');
+    });
+
+    // 仅触发 handle.update()，绝不销毁重建
+    expect(mountCount).toBe(1);
+    expect(updateCount).toBeGreaterThanOrEqual(1);
+    expect(unmountCount).toBe(0);
+    expect(receivedPackIds).toContain('mock-vanilla-board-artwork-only');
+    expect(screen.getByTestId('vanilla-turn-btn')).toHaveTextContent('turn:2');
+
+    // 退出回到货架，调用 handle.unmount() 并恢复顶栏
+    await user.click(screen.getByTestId('game-asset-manager-close'));
+    await user.click(screen.getByTestId('vanilla-exit-btn'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('portal-shelf')).toBeInTheDocument();
+    });
+    expect(screen.getByTestId('nav-shelf')).toBeInTheDocument();
+    expect(unmountCount).toBe(1);
+  });
+
+  it('supports unauthenticated guest fallback on 401/LOCAL_DIR_NOT_SET errors and full auth + localPacksDir persistence', async () => {
+    const user = userEvent.setup();
+    const guestFetch = createGuestFetchMock();
+
+    const unauthorizedStorage: PackStorage = {
+      importPack: vi.fn().mockRejectedValue(new LocalApiStorageError(401, 'UNAUTHORIZED', 'Auth required')),
+      listPacks: vi.fn().mockRejectedValue(new LocalApiStorageError(401, 'UNAUTHORIZED', 'Auth required')),
+      getActivePack: vi
+        .fn()
+        .mockRejectedValue(new LocalApiStorageError(400, 'LOCAL_DIR_NOT_SET', 'Local dir not set')),
+      getActivePackId: vi
+        .fn()
+        .mockRejectedValue(new LocalApiStorageError(401, 'UNAUTHORIZED', 'Auth required')),
+      setActivePack: vi.fn().mockRejectedValue(new LocalApiStorageError(401, 'UNAUTHORIZED', 'Auth required')),
+      deletePack: vi.fn().mockRejectedValue(new LocalApiStorageError(401, 'UNAUTHORIZED', 'Auth required')),
+    };
+
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <App storage={unauthorizedStorage} fetchImpl={guestFetch} />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('shelf-active-pack-reference-duel')).toHaveTextContent('占位模式');
+    });
+
+    await user.click(screen.getByTestId('shelf-play-solo-reference-duel'));
+    expect(screen.getByTestId('reference-duel-app')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByTestId('game-active-pack-badge')).toHaveTextContent(/占位/);
+    });
+    cleanup();
+
+    // 验证账号注册、本地目录保存与退出登录流程
+    let currentUser: {
+      id: string;
+      username: string;
+      nickname: string;
+      localPacksDir: string | null;
+      activePacks: Record<string, string>;
+    } | null = null;
+
+    const authFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const bodyText = typeof init?.body === 'string' ? init.body : '';
+      const payload = bodyText ? (JSON.parse(bodyText) as Record<string, unknown>) : {};
+
+      if (url.endsWith('/api/auth/me')) {
+        return new Response(JSON.stringify({ user: currentUser }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.endsWith('/api/auth/register')) {
+        currentUser = {
+          id: 'u-1',
+          username: String(payload.username),
+          nickname: String(payload.nickname || payload.username),
+          localPacksDir: null,
+          activePacks: {},
+        };
+        return new Response(JSON.stringify({ user: currentUser }), {
+          status: 201,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.endsWith('/api/auth/login')) {
+        return new Response(
+          JSON.stringify({ code: 'INVALID_CREDENTIALS', message: 'Invalid username or password' }),
+          { status: 401, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.endsWith('/api/profile')) {
+        if (!currentUser) {
+          return new Response(JSON.stringify({ code: 'UNAUTHORIZED', message: 'Auth required' }), {
+            status: 401,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        currentUser = {
+          ...currentUser,
+          ...(typeof payload.localPacksDir === 'string'
+            ? { localPacksDir: payload.localPacksDir }
+            : {}),
+        };
+        return new Response(JSON.stringify({ user: currentUser }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.endsWith('/api/auth/logout')) {
+        currentUser = null;
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ code: 'NOT_FOUND', message: 'Not Found' }), { status: 404 });
+    }) as unknown as typeof fetch;
+
+    const memStorage = createMemoryPackStorage();
+    render(
+      <MemoryRouter initialEntries={['/asset-manager/reference-duel']}>
+        <App storage={memStorage} fetchImpl={authFetch} />
+      </MemoryRouter>,
+    );
+
+    // 访客进入资源中心时显示登录提示按钮
+    await waitFor(() => {
+      expect(screen.getByTestId('am-request-login-btn')).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByTestId('auth-open-btn'));
+    await user.type(screen.getByTestId('auth-username-input'), 'alice');
+    await user.type(screen.getByTestId('auth-password-input'), 'secret123');
+    await user.click(screen.getByTestId('auth-login-submit'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('auth-error-banner')).toHaveTextContent('用户名或密码错误');
+    });
+
+    await user.click(screen.getByTestId('auth-register-submit'));
+    await waitFor(() => {
+      expect(screen.getByTestId('auth-user-badge')).toHaveTextContent('alice');
+    });
+
+    const dirInput = screen.getByTestId('am-local-dir-input');
+    await user.type(dirInput, '~/tabletop-packs');
+    await user.click(screen.getByTestId('am-local-dir-save'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('am-local-dir-status')).toHaveTextContent('~/tabletop-packs');
+    });
+
+    await user.click(screen.getByTestId('auth-logout-btn'));
+    await waitFor(() => {
+      expect(screen.getByTestId('auth-open-btn')).toBeInTheDocument();
+      expect(screen.getByTestId('am-request-login-btn')).toBeInTheDocument();
+    });
+    cleanup();
+
+    // 验证 1B 游戏内资源模态框触发账号登录（即使顶栏隐藏也能弹出 auth-modal）
+    render(
+      <MemoryRouter initialEntries={['/games/reference-duel']}>
+        <App storage={memStorage} fetchImpl={authFetch} />
+      </MemoryRouter>,
+    );
+    expect(screen.queryByTestId('nav-shelf')).toBeNull();
+    await user.click(screen.getByTestId('game-open-asset-manager'));
+    await waitFor(() => {
+      expect(screen.getByTestId('am-request-login-btn')).toBeInTheDocument();
+    });
+    await user.click(screen.getByTestId('am-request-login-btn'));
+    expect(screen.getByTestId('auth-modal')).toBeInTheDocument();
+    await user.type(screen.getByTestId('auth-username-input'), 'bob');
+    await user.type(screen.getByTestId('auth-password-input'), 'secret123');
+    await user.click(screen.getByTestId('auth-register-submit'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('auth-modal')).toBeNull();
+      expect(screen.getByTestId('am-local-dir-input')).toBeInTheDocument();
+    });
+  });
+
+  it('orchestrates /rooms lobby flow (CREATE_ROOM -> SELECT_GAME -> START_GAME -> sessionStorage seat handoff -> /games/:gameId)', async () => {
+    const user = userEvent.setup();
+    const storage = createMemoryPackStorage();
+    const guestFetch = createGuestFetchMock();
+
+    const originalWsDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'WebSocket');
+    Object.defineProperty(globalThis, 'WebSocket', {
+      value: MockLobbyWebSocket,
+      configurable: true,
+      writable: true,
+    });
+
+    try {
+      render(
+        <MemoryRouter initialEntries={['/rooms']}>
+          <App
+            storage={storage}
+            fetchImpl={guestFetch}
+            serverWsUrl="ws://127.0.0.1:3001/ws"
+          />
+        </MemoryRouter>,
+      );
+
+      expect(MockLobbyWebSocket.instances).toHaveLength(1);
+      const lobbyWs = MockLobbyWebSocket.instances[0]!;
+      act(() => {
+        lobbyWs.simulateOpen();
+      });
+
+      const nickInput = screen.getByTestId('room-nickname-input');
+      await user.clear(nickInput);
+      await user.type(nickInput, '棋手甲');
+
+      await user.click(screen.getByTestId('room-create-online-btn'));
+      expect(lobbyWs.sent).toContainEqual(
+        expect.objectContaining({
+          type: 'CREATE_ROOM',
+          mode: 'online',
+          nickname: '棋手甲',
+        }),
+      );
+
+      act(() => {
+        lobbyWs.simulateServerMessage({
+          type: 'ROOM_JOINED',
+          roomCode: 'AB12CD',
+          gameId: null,
+          playerId: 'p1',
+          seatToken: 'tok-p1-secret',
+          isHost: true,
+        });
+        lobbyWs.simulateServerMessage({
+          type: 'ROOM_STATE',
+          roomCode: 'AB12CD',
+          gameId: null,
+          mode: 'online',
+          status: 'WAITING',
+          seats: [
+            { playerId: 'p1', nickname: '棋手甲', isBot: false, connected: true, isHost: true },
+          ],
+        });
+      });
+
+      expect(screen.getByTestId('room-code-display')).toHaveTextContent('AB12CD');
+      expect(screen.getByTestId('room-start-btn')).toBeDisabled();
+
+      // 房主选定游戏并切换 Bot 补位
+      await user.selectOptions(screen.getByTestId('room-game-select'), 'reference-duel');
+      expect(lobbyWs.sent).toContainEqual({
+        type: 'SELECT_GAME',
+        roomCode: 'AB12CD',
+        gameId: 'reference-duel',
+        botSeats: 0,
+      });
+
+      await user.click(screen.getByTestId('room-fill-bots-toggle'));
+      expect(lobbyWs.sent).toContainEqual({
+        type: 'SELECT_GAME',
+        roomCode: 'AB12CD',
+        gameId: 'reference-duel',
+        botSeats: 1,
+      });
+
+      act(() => {
+        lobbyWs.simulateServerMessage({
+          type: 'ROOM_STATE',
+          roomCode: 'AB12CD',
+          gameId: 'reference-duel',
+          mode: 'online',
+          status: 'WAITING',
+          seats: [
+            { playerId: 'p1', nickname: '棋手甲', isBot: false, connected: true, isHost: true },
+            { playerId: 'p2', nickname: 'Bot 2', isBot: true, connected: true, isHost: false },
+          ],
+        });
+      });
+
+      expect(screen.getByTestId('room-start-btn')).toBeEnabled();
+      await user.click(screen.getByTestId('room-start-btn'));
+      expect(lobbyWs.sent).toContainEqual({
+        type: 'START_GAME',
+        roomCode: 'AB12CD',
+      });
+
+      act(() => {
+        lobbyWs.simulateServerMessage({
+          type: 'ROOM_STATE',
+          roomCode: 'AB12CD',
+          gameId: 'reference-duel',
+          mode: 'online',
+          status: 'PLAYING',
+          seats: [
+            { playerId: 'p1', nickname: '棋手甲', isBot: false, connected: true, isHost: true },
+            { playerId: 'p2', nickname: 'Bot 2', isBot: true, connected: true, isHost: false },
+          ],
+        });
+      });
+
+      await waitFor(() => {
+        expect(screen.getByTestId('reference-duel-app')).toBeInTheDocument();
+      });
+
+      // 验证席位凭据写入 sessionStorage、大厅 WS 干净关闭且 1B 全视口隐藏顶栏
+      const storedRaw = sessionStorage.getItem('tgp:seat:reference-duel:AB12CD');
+      expect(storedRaw).not.toBeNull();
+      expect(JSON.parse(storedRaw!)).toEqual({
+        roomCode: 'AB12CD',
+        playerId: 'p1',
+        seatToken: 'tok-p1-secret',
+        nickname: '棋手甲',
+      });
+      expect(lobbyWs.closed).toBe(true);
+      expect(screen.queryByTestId('nav-shelf')).toBeNull();
+      expect(screen.getByTestId('game-room-code')).toHaveTextContent('AB12CD');
+      cleanup();
+
+      // 验证 /rooms?game=reference-duel 预选单人建房与 /rooms/:roomCode 非房主受限视图
+      render(
+        <MemoryRouter initialEntries={['/rooms/XY78ZW?game=reference-duel']}>
+          <App storage={storage} fetchImpl={guestFetch} serverWsUrl="ws://127.0.0.1:3001/ws" />
+        </MemoryRouter>,
+      );
+
+      expect(screen.getByTestId('room-join-code-input')).toHaveValue('XY78ZW');
+      expect(screen.getByTestId('room-create-game-select')).toHaveValue('reference-duel');
+
+      const ws2 = MockLobbyWebSocket.instances[MockLobbyWebSocket.instances.length - 1]!;
+      act(() => {
+        ws2.simulateOpen();
+      });
+
+      await user.click(screen.getByTestId('room-create-solo-btn'));
+      expect(ws2.sent).toContainEqual(
+        expect.objectContaining({
+          type: 'CREATE_ROOM',
+          mode: 'solo',
+          gameId: 'reference-duel',
+          botSeats: 1,
+        }),
+      );
+
+      // 模拟非房主加入状态，不应显示房主专属选游下拉与开局按钮
+      act(() => {
+        ws2.simulateServerMessage({
+          type: 'ROOM_JOINED',
+          roomCode: 'XY78ZW',
+          gameId: 'reference-duel',
+          playerId: 'p2',
+          seatToken: 'tok-p2',
+          isHost: false,
+        });
+        ws2.simulateServerMessage({
+          type: 'ROOM_STATE',
+          roomCode: 'XY78ZW',
+          gameId: 'reference-duel',
+          mode: 'online',
+          status: 'WAITING',
+          seats: [
+            { playerId: 'p1', nickname: '房主', isBot: false, connected: true, isHost: true },
+            { playerId: 'p2', nickname: '棋手', isBot: false, connected: true, isHost: false },
+          ],
+        });
+      });
+
+      expect(screen.queryByTestId('room-game-select')).toBeNull();
+      expect(screen.queryByTestId('room-start-btn')).toBeNull();
+      expect(screen.getByTestId('room-seat-list')).toHaveTextContent('房主');
+    } finally {
+      if (originalWsDescriptor) {
+        Object.defineProperty(globalThis, 'WebSocket', originalWsDescriptor);
+      } else {
+        Reflect.deleteProperty(globalThis, 'WebSocket');
+      }
+    }
+  });
+
+  it('switches across games on GameRoute without GAME_ID_MISMATCH crash', async () => {
     const user = userEvent.setup();
     const storage = createMemoryPackStorage();
     const refMocks = await generateMockPacks(REFERENCE_DUEL_SLOTS);
@@ -126,7 +746,7 @@ describe('@factory/portal Single-Origin SPA', () => {
       gameId: 'second-game',
       schemaVersion: 2,
       defaultStrings: {
-        SECOND_ONLY_SLOT: 'Second Game Relic',
+        SECOND_ONLY_SLOT: '二号桌游圣物',
       },
       slots: [
         {
@@ -134,7 +754,7 @@ describe('@factory/portal Single-Origin SPA', () => {
           assetType: 'card',
           aspectRatio: 0.714,
           allowedRenderModes: ['artwork-only'],
-          placeholder: { label: 'Second Relic', colorGroup: 'emerald', symbol: 'SR' },
+          placeholder: { label: '二号圣物', colorGroup: 'emerald', symbol: 'SR' },
         },
       ],
     });
@@ -143,22 +763,32 @@ describe('@factory/portal Single-Origin SPA', () => {
 
     const secondGameEntry: PortalGameEntry = {
       gameId: 'second-game',
-      title: 'Second Game',
-      subtitle: 'Second test game',
-      playerRange: '2 Players',
+      title: '二号测试桌游',
+      subtitle: '多游戏切换验证适配器',
+      playerRange: '2 人',
+      rendererKind: 'spatial-dom',
       slots: secondGameSlots,
-      publicSummary: REFERENCE_DUEL_PUBLIC_SUMMARY,
       mountSlotPreview: mountReferenceDuelSlotPreview,
-      PrototypeComponent: ReferenceDuelPrototype,
-      AppComponent: ({ assetResolver, stringResolver }) => {
-        const resolved = assetResolver.resolve('SECOND_ONLY_SLOT');
-        return (
-          <div data-testid="second-game-app">
-            <span data-testid="second-game-pack">{assetResolver.getActivePackMeta()?.packId ?? 'placeholder'}</span>
-            <span data-testid="second-game-mode">{resolved.mode}</span>
-            <span data-testid="second-game-label">{stringResolver.resolve('SECOND_ONLY_SLOT')}</span>
-          </div>
-        );
+      mountPrototype: mountReferenceDuelPrototype,
+      mountApp(container: HTMLElement, ctx: GameHostContext) {
+        const el = document.createElement('div');
+        el.setAttribute('data-testid', 'second-game-app');
+        const packEl = document.createElement('span');
+        packEl.setAttribute('data-testid', 'second-game-pack');
+        const labelEl = document.createElement('span');
+        labelEl.setAttribute('data-testid', 'second-game-label');
+        const apply = (nextCtx: GameHostContext): void => {
+          packEl.textContent = nextCtx.assetResolver.getActivePackMeta()?.packId ?? 'placeholder';
+          labelEl.textContent = nextCtx.stringResolver.resolve('SECOND_ONLY_SLOT');
+        };
+        apply(ctx);
+        el.appendChild(packEl);
+        el.appendChild(labelEl);
+        container.appendChild(el);
+        return {
+          update: apply,
+          unmount: () => el.remove(),
+        };
       },
     };
 
@@ -167,27 +797,30 @@ describe('@factory/portal Single-Origin SPA', () => {
 
     render(
       <MemoryRouter initialEntries={['/games/reference-duel']}>
-        <div>
-          <Link to="/games/second-game" data-testid="switch-to-second-game">
-            Go Second
-          </Link>
-          <Link to="/games/reference-duel" data-testid="switch-to-ref-duel">
-            Go Ref Duel
-          </Link>
-          <Routes>
-            <Route
-              path="/games/:gameId"
-              element={
-                <GameRoute
-                  storage={storage}
-                  packRefreshKey={0}
-                  onPackChanged={vi.fn()}
-                  resolveGame={resolveGame}
-                />
-              }
-            />
-          </Routes>
-        </div>
+        <AuthProvider fetchImpl={createGuestFetchMock()}>
+          <div>
+            <Link to="/games/second-game" data-testid="switch-to-second-game">
+              Go Second
+            </Link>
+            <Link to="/games/reference-duel" data-testid="switch-to-ref-duel">
+              Go Ref Duel
+            </Link>
+            <Routes>
+              <Route
+                path="/games/:gameId"
+                element={
+                  <GameRoute
+                    games={[getPortalGame('reference-duel')!, secondGameEntry]}
+                    storage={storage}
+                    packRefreshKey={0}
+                    onPackChanged={vi.fn()}
+                    resolveGame={resolveGame}
+                  />
+                }
+              />
+            </Routes>
+          </div>
+        </AuthProvider>
       </MemoryRouter>,
     );
 
@@ -197,47 +830,18 @@ describe('@factory/portal Single-Origin SPA', () => {
       );
     });
 
-    // Switch immediately to second-game while reference-duel pack was active: no GAME_ID_MISMATCH or Unknown slot
     await user.click(screen.getByTestId('switch-to-second-game'));
     expect(screen.getByTestId('second-game-app')).toBeInTheDocument();
     await waitFor(() => {
       expect(screen.getByTestId('second-game-pack')).toHaveTextContent('mock-second-game-artwork-only');
     });
-    expect(screen.getByTestId('second-game-label')).toHaveTextContent('[MOCK] Second Game Relic');
+    expect(screen.getByTestId('second-game-label')).toHaveTextContent('[MOCK] 二号桌游圣物');
 
-    // Switch back to reference-duel cleanly
     await user.click(screen.getByTestId('switch-to-ref-duel'));
     await waitFor(() => {
       expect(screen.getByTestId('game-active-pack-badge')).toHaveTextContent(
         'mock-reference-duel-artwork-only',
       );
-    });
-    cleanup();
-
-    // Verify rejected storage.listPacks / storage.getActivePack fall back cleanly to placeholder
-    const failingStorage: PackStorage = {
-      importPack: vi.fn().mockRejectedValue(new Error('IDB offline')),
-      listPacks: vi.fn().mockRejectedValue(new Error('IDB offline')),
-      getActivePack: vi.fn().mockRejectedValue(new Error('IDB offline')),
-      getActivePackId: vi.fn().mockRejectedValue(new Error('IDB offline')),
-      setActivePack: vi.fn().mockRejectedValue(new Error('IDB offline')),
-      deletePack: vi.fn().mockRejectedValue(new Error('IDB offline')),
-    };
-
-    render(
-      <MemoryRouter initialEntries={['/']}>
-        <App storage={failingStorage} />
-      </MemoryRouter>,
-    );
-
-    await waitFor(() => {
-      expect(screen.getByTestId('lobby-game-reference-duel')).toHaveTextContent(/Placeholder \(None\)/i);
-    });
-
-    await user.click(screen.getByTestId('lobby-play-solo-reference-duel'));
-    expect(screen.getByTestId('reference-duel-app')).toBeInTheDocument();
-    await waitFor(() => {
-      expect(screen.getByTestId('game-active-pack-badge')).toHaveTextContent(/Placeholder|占位/i);
     });
   });
 });
