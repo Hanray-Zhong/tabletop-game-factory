@@ -1,0 +1,39 @@
+{
+  "write-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./hooks/write-guard.mjs",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "git-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./hooks/git-guard.mjs",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "stop-process-guard": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node ./hooks/stop-process-guard.mjs",
+        "timeout": 10
+      }
+    ]
+  }
+}
