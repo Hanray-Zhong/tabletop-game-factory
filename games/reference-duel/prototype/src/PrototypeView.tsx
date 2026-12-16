@@ -1,4 +1,11 @@
 import React, { useMemo, useState } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import {
+  createStringResolver,
+  type MountedHandle,
+  type PrototypeHostContext,
+  type StringResolver,
+} from '@factory/asset-kit';
 import {
   computeStateHash,
   createPrng,
@@ -14,17 +21,58 @@ import {
   type PublicCardItem,
   type PublicPlayerView,
   type ReferenceDuelAction,
+  type ReferenceDuelPhase,
   type ReferenceDuelState,
   type ReferenceDuelView,
 } from '@game/reference-duel-rules';
+import { PROTOTYPE_DEFAULT_STRINGS, prototypeI18n } from './locales/zh-CN.js';
 
 export interface ReferenceDuelPrototypeProps {
   initialSeed?: string;
+  stringResolver?: StringResolver;
+  onExitToShelf?: () => void;
   onExportReplay?: (snapshot: ReplaySnapshot<ReferenceDuelAction>) => void;
 }
 
 const PROTOTYPE_CONFIG: GameConfig = { playerIds: ['p1', 'p2'] };
 const DEFAULT_SEED = 'reference-duel-c1';
+const DEFAULT_STRING_RESOLVER = createStringResolver(PROTOTYPE_DEFAULT_STRINGS);
+
+interface MountedRootEntry {
+  root: Root;
+  pendingUnmount: boolean;
+}
+
+const prototypeRoots = new WeakMap<HTMLElement, MountedRootEntry>();
+
+function acquirePrototypeRootEntry(container: HTMLElement): MountedRootEntry {
+  const existing = prototypeRoots.get(container);
+  if (existing) {
+    existing.pendingUnmount = false;
+    return existing;
+  }
+  const entry: MountedRootEntry = {
+    root: createRoot(container),
+    pendingUnmount: false,
+  };
+  prototypeRoots.set(container, entry);
+  return entry;
+}
+
+function resolvePlain(strings: StringResolver, key: string): string {
+  return strings.getRaw(key) ?? `[${key}]`;
+}
+
+function formatPhaseLabel(phase: ReferenceDuelPhase): string {
+  switch (phase) {
+    case 'ROLL':
+      return prototypeI18n.t('phaseRoll');
+    case 'MAIN':
+      return prototypeI18n.t('phaseMain');
+    case 'END':
+      return prototypeI18n.t('phaseEnd');
+  }
+}
 
 function actionTestId(action: ReferenceDuelAction): string {
   switch (action.type) {
@@ -39,38 +87,105 @@ function actionTestId(action: ReferenceDuelAction): string {
   }
 }
 
-function formatActionLabel(action: ReferenceDuelAction): string {
-  if (action.type === 'PLAY_CARD') {
-    return `PLAY_CARD (${action.cardInstanceId} -> ${action.targetZone})`;
+function resolveCardIdFromInstance(
+  instanceId: string,
+  state: ReferenceDuelState,
+): string | undefined {
+  for (const pid of state.playerIds) {
+    const p = state.players[pid];
+    if (!p) continue;
+    const found = [...p.hand, ...p.frontline, ...p.reserve, ...p.discard, ...p.deck].find(
+      (c) => c.instanceId === instanceId,
+    );
+    if (found) return found.cardId;
   }
-  return action.type;
+  return undefined;
 }
 
-function formatCardList(cards: readonly PublicCardItem[]): string {
-  if (cards.length === 0) return 'none';
-  return cards.map((card) => `${card.cardId} [${card.instanceId}]`).join(', ');
+function formatActionLabel(
+  action: ReferenceDuelAction,
+  strings: StringResolver,
+  state: ReferenceDuelState,
+): string {
+  switch (action.type) {
+    case 'ROLL_DIE':
+      return prototypeI18n.t('actionRollDie');
+    case 'DRAW_CARD':
+      return prototypeI18n.t('actionDrawCard', {
+        resLabel: resolvePlain(strings, 'TOKEN_RES'),
+      });
+    case 'END_MAIN':
+      return prototypeI18n.t('actionEndMain');
+    case 'PLAY_CARD': {
+      const cardId = resolveCardIdFromInstance(action.cardInstanceId, state);
+      const cardLabel = cardId ? resolvePlain(strings, cardId) : action.cardInstanceId;
+      const zoneLabel = resolvePlain(strings, action.targetZone);
+      return prototypeI18n.t('actionPlayCard', {
+        cardLabel,
+        instanceId: action.cardInstanceId,
+        zoneLabel,
+      });
+    }
+  }
 }
 
-function PlayerSummaryBox({ player }: { player: PublicPlayerView }): React.ReactElement {
+function formatCardList(cards: readonly PublicCardItem[], strings: StringResolver): string {
+  if (cards.length === 0) return prototypeI18n.t('noneValue');
+  return cards
+    .map((card) => `${resolvePlain(strings, card.cardId)} [${card.instanceId}]`)
+    .join('、');
+}
+
+function PlayerSummaryBox({
+  player,
+  strings,
+}: {
+  player: PublicPlayerView;
+  strings: StringResolver;
+}): React.ReactElement {
   return (
     <section
       data-testid={`prototype-player-${player.playerId}`}
       style={{ border: '1px solid #999', padding: '8px', marginBottom: '8px' }}
     >
       <div>
-        <strong>{player.playerId}</strong> — HP: {player.hp} | RES: {player.res} | SHD: {player.shd}
+        <strong>{player.playerId}</strong> —{' '}
+        {prototypeI18n.t('playerStatsLine', {
+          hpLabel: resolvePlain(strings, 'TOKEN_HP'),
+          hp: player.hp,
+          resLabel: resolvePlain(strings, 'TOKEN_RES'),
+          res: player.res,
+          shdLabel: resolvePlain(strings, 'TOKEN_SHD'),
+          shd: player.shd,
+        })}
       </div>
       <div>
-        Hand: {player.handCount} | Deck: {player.deckCount} | Discard: {player.discardCount}
+        {prototypeI18n.t('playerCountsLine', {
+          hand: player.handCount,
+          deck: player.deckCount,
+          discard: player.discardCount,
+        })}
       </div>
-      <div>Frontline: {formatCardList(player.frontline)}</div>
-      <div>Reserve: {formatCardList(player.reserve)}</div>
+      <div>
+        {prototypeI18n.t('zoneLine', {
+          zoneLabel: resolvePlain(strings, 'ZONE_FRONTLINE'),
+          cards: formatCardList(player.frontline, strings),
+        })}
+      </div>
+      <div>
+        {prototypeI18n.t('zoneLine', {
+          zoneLabel: resolvePlain(strings, 'ZONE_RESERVE'),
+          cards: formatCardList(player.reserve, strings),
+        })}
+      </div>
     </section>
   );
 }
 
 export const ReferenceDuelPrototype: React.FC<ReferenceDuelPrototypeProps> = ({
   initialSeed = DEFAULT_SEED,
+  stringResolver = DEFAULT_STRING_RESOLVER,
+  onExitToShelf,
   onExportReplay,
 }) => {
   const [state, setState] = useState<ReferenceDuelState>(() =>
@@ -143,31 +258,59 @@ export const ReferenceDuelPrototype: React.FC<ReferenceDuelPrototypeProps> = ({
     onExportReplay?.(snapshot);
   };
 
+  const gameTitle = stringResolver.formatRaw('{{GAME_TITLE}}');
+  const nextViewer = viewerId === 'p1' ? 'p2' : 'p1';
+
   return (
-    <div style={{ fontFamily: 'monospace', padding: '12px', maxWidth: '900px' }}>
-      <h2>Reference Duel — C1 Greybox Prototype</h2>
+    <div style={{ fontFamily: 'sans-serif', padding: '12px', maxWidth: '900px' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+        <h2>{prototypeI18n.t('title', { gameTitle })}</h2>
+        {onExitToShelf && (
+          <button type="button" data-testid="prototype-exit-btn" onClick={onExitToShelf}>
+            {prototypeI18n.t('exitToShelfBtn')}
+          </button>
+        )}
+      </div>
 
       <div style={{ border: '1px solid #666', padding: '8px', marginBottom: '12px' }}>
         <div data-testid="prototype-phase">
-          Round {view.round} / {view.maxRounds} — Phase: {view.phase}
+          {prototypeI18n.t('phaseLine', {
+            round: view.round,
+            maxRounds: view.maxRounds,
+            phase: formatPhaseLabel(view.phase),
+          })}
         </div>
         <div>
-          Active Player: <span data-testid="prototype-active-player">{activePlayerId ?? 'NONE'}</span>
+          {prototypeI18n.t('activePlayerLabel')}
+          <span data-testid="prototype-active-player">
+            {activePlayerId ?? prototypeI18n.t('noneValue')}
+          </span>
         </div>
         <div>
-          Viewer: <span data-testid="prototype-viewer-id">{viewerId}</span> | Opponent Hand Count:{' '}
+          {prototypeI18n.t('viewerLabel')}
+          <span data-testid="prototype-viewer-id">{viewerId}</span> |{' '}
+          {prototypeI18n.t('opponentHandCountLabel')}
           <span data-testid="prototype-opponent-hand-count">{view.opponentHandCount}</span>
         </div>
         <div>
-          Last Die:{' '}
+          {prototypeI18n.t('lastDieLabel')}
           <span data-testid="prototype-last-die">
-            {view.lastDieFace ?? 'NONE'}
-            {view.lastDieValue !== null ? ` (${view.lastDieValue})` : ''}
+            {view.lastDieFace ? resolvePlain(stringResolver, view.lastDieFace) : prototypeI18n.t('noneValue')}
+            {view.lastDieValue !== null
+              ? prototypeI18n.t('dieValueSuffix', { value: view.lastDieValue })
+              : ''}
           </span>
         </div>
         {outcome !== null && (
           <div data-testid="prototype-outcome">
-            Outcome: {outcome.status} | Winner: {outcome.winnerId ?? 'DRAW'} | {outcome.reason}
+            {prototypeI18n.t('outcomeLine', {
+              status:
+                outcome.status === 'win'
+                  ? prototypeI18n.t('outcomeWin')
+                  : prototypeI18n.t('outcomeDraw'),
+              winner: outcome.winnerId ?? prototypeI18n.t('drawWinner'),
+              reason: outcome.reason ?? '',
+            })}
           </div>
         )}
         {errorMsg !== null && <div data-testid="prototype-error">{errorMsg}</div>}
@@ -177,9 +320,9 @@ export const ReferenceDuelPrototype: React.FC<ReferenceDuelPrototypeProps> = ({
         <button
           type="button"
           data-testid="prototype-switch-viewer"
-          onClick={() => setViewerId((prev) => (prev === 'p1' ? 'p2' : 'p1'))}
+          onClick={() => setViewerId(nextViewer)}
         >
-          Switch Viewer ({viewerId === 'p1' ? 'p2' : 'p1'})
+          {prototypeI18n.t('switchViewerBtn', { nextViewer })}
         </button>
         <button
           type="button"
@@ -187,20 +330,22 @@ export const ReferenceDuelPrototype: React.FC<ReferenceDuelPrototypeProps> = ({
           disabled={!activePlayerId || legalActions.length === 0}
           onClick={handleBotStep}
         >
-          Bot Step (RandomBot)
+          {prototypeI18n.t('botStepBtn')}
         </button>
         <button type="button" data-testid="prototype-reset" onClick={handleReset}>
-          Reset Match
+          {prototypeI18n.t('resetBtn')}
         </button>
         <button type="button" data-testid="prototype-export-replay" onClick={handleExportReplay}>
-          Export Replay
+          {prototypeI18n.t('exportReplayBtn')}
         </button>
       </div>
 
       <div>
         {view.playerIds.map((pid) => {
           const player = view.players[pid];
-          return player ? <PlayerSummaryBox key={pid} player={player} /> : null;
+          return player ? (
+            <PlayerSummaryBox key={pid} player={player} strings={stringResolver} />
+          ) : null;
         })}
       </div>
 
@@ -208,14 +353,14 @@ export const ReferenceDuelPrototype: React.FC<ReferenceDuelPrototypeProps> = ({
         data-testid="prototype-viewer-hand"
         style={{ border: '1px solid #999', padding: '8px', marginBottom: '12px' }}
       >
-        <h3>Viewer Hand ({viewerId})</h3>
+        <h3>{prototypeI18n.t('viewerHandHeading', { viewer: viewerId })}</h3>
         {view.viewerHand.length === 0 ? (
-          <div>Empty</div>
+          <div>{prototypeI18n.t('emptyHand')}</div>
         ) : (
           <ul>
             {view.viewerHand.map((card) => (
               <li key={card.instanceId}>
-                {card.cardId} — {card.instanceId}
+                {resolvePlain(stringResolver, card.cardId)} — {card.instanceId}
               </li>
             ))}
           </ul>
@@ -223,9 +368,13 @@ export const ReferenceDuelPrototype: React.FC<ReferenceDuelPrototypeProps> = ({
       </section>
 
       <section style={{ border: '1px solid #999', padding: '8px', marginBottom: '12px' }}>
-        <h3>Legal Actions ({activePlayerId ?? 'NONE'})</h3>
+        <h3>
+          {prototypeI18n.t('legalActionsHeading', {
+            actor: activePlayerId ?? prototypeI18n.t('noneValue'),
+          })}
+        </h3>
         {legalActions.length === 0 ? (
-          <div>No legal actions</div>
+          <div>{prototypeI18n.t('noLegalActions')}</div>
         ) : (
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
             {legalActions.map((action) => {
@@ -237,7 +386,7 @@ export const ReferenceDuelPrototype: React.FC<ReferenceDuelPrototypeProps> = ({
                   data-testid={id}
                   onClick={() => activePlayerId && dispatchAction(action, activePlayerId)}
                 >
-                  {formatActionLabel(action)}
+                  {formatActionLabel(action, stringResolver, state)}
                 </button>
               );
             })}
@@ -249,14 +398,14 @@ export const ReferenceDuelPrototype: React.FC<ReferenceDuelPrototypeProps> = ({
         data-testid="prototype-action-log"
         style={{ border: '1px solid #999', padding: '8px', marginBottom: '12px' }}
       >
-        <h3>Action Log ({actionLog.length})</h3>
+        <h3>{prototypeI18n.t('actionLogHeading', { count: actionLog.length })}</h3>
         {actionLog.length === 0 ? (
-          <div>No actions yet</div>
+          <div>{prototypeI18n.t('emptyActionLog')}</div>
         ) : (
           <ol>
             {actionLog.map((entry, idx) => (
               <li key={`${idx}-${entry.actorId}-${entry.action.type}`}>
-                [{entry.actorId}] {formatActionLabel(entry.action)}
+                [{entry.actorId}] {formatActionLabel(entry.action, stringResolver, state)}
               </li>
             ))}
           </ol>
@@ -265,7 +414,7 @@ export const ReferenceDuelPrototype: React.FC<ReferenceDuelPrototypeProps> = ({
 
       {replayJson.length > 0 && (
         <section style={{ border: '1px solid #999', padding: '8px', marginBottom: '12px' }}>
-          <h3>Replay Snapshot JSON</h3>
+          <h3>{prototypeI18n.t('replaySnapshotHeading')}</h3>
           <pre data-testid="prototype-replay-json">{replayJson}</pre>
         </section>
       )}
@@ -274,14 +423,14 @@ export const ReferenceDuelPrototype: React.FC<ReferenceDuelPrototypeProps> = ({
         data-testid="prototype-rules-summary"
         style={{ border: '1px solid #999', padding: '8px' }}
       >
-        <h3>{REFERENCE_DUEL_PUBLIC_SUMMARY.titleTemplate}</h3>
+        <h3>{stringResolver.formatRaw(REFERENCE_DUEL_PUBLIC_SUMMARY.titleTemplate)}</h3>
         <ul>
           {REFERENCE_DUEL_PUBLIC_SUMMARY.sections.map((section) => (
             <li key={section.clauseId}>
               <strong>
-                [{section.clauseId}] {section.headingTemplate}:
-              </strong>{' '}
-              {section.summaryTemplate}
+                [{section.clauseId}] {stringResolver.formatRaw(section.headingTemplate)}：
+              </strong>
+              {stringResolver.formatRaw(section.summaryTemplate)}
             </li>
           ))}
         </ul>
@@ -289,3 +438,47 @@ export const ReferenceDuelPrototype: React.FC<ReferenceDuelPrototypeProps> = ({
     </div>
   );
 };
+
+/**
+ * Mounts the framework-agnostic Reference Duel C1 prototype onto an arbitrary DOM container.
+ */
+export function mountReferenceDuelPrototype(
+  container: HTMLElement,
+  ctx: PrototypeHostContext,
+): MountedHandle<PrototypeHostContext> {
+  const entry = acquirePrototypeRootEntry(container);
+  let disposed = false;
+
+  const renderContext = (nextCtx: PrototypeHostContext): void => {
+    const seed = nextCtx.initialSeed ?? DEFAULT_SEED;
+    entry.root.render(
+      <ReferenceDuelPrototype
+        key={seed}
+        initialSeed={seed}
+        stringResolver={nextCtx.stringResolver}
+        onExitToShelf={nextCtx.onExitToShelf}
+      />,
+    );
+  };
+
+  renderContext(ctx);
+
+  return {
+    update(nextCtx: PrototypeHostContext): void {
+      if (disposed) return;
+      entry.pendingUnmount = false;
+      renderContext(nextCtx);
+    },
+    unmount(): void {
+      if (disposed) return;
+      disposed = true;
+      entry.pendingUnmount = true;
+      queueMicrotask(() => {
+        if (entry.pendingUnmount && prototypeRoots.get(container) === entry) {
+          prototypeRoots.delete(container);
+          entry.root.unmount();
+        }
+      });
+    },
+  };
+}

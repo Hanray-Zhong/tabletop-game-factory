@@ -4,29 +4,29 @@ export const REFERENCE_DUEL_SLOTS: GameSlotsManifest = {
   gameId: 'reference-duel',
   schemaVersion: 1,
   defaultStrings: {
-    GAME_TITLE: 'Reference Duel',
-    CARD_01: 'Card 01: Direct Strike',
-    CARD_02: 'Card 02: Shield Guard',
-    CARD_03: 'Card 03: Resource Surge',
-    CARD_04: 'Card 04: Frontline Unit',
-    CARD_05: 'Card 05: Reserve Conduit',
-    CARD_06: 'Card 06: Deck Cycle',
-    DIE_1_FACE_1: 'Die Face 1',
-    DIE_1_FACE_2: 'Die Face 2',
-    DIE_1_FACE_3: 'Die Face 3',
-    DIE_1_FACE_4: 'Die Face 4',
-    DIE_1_FACE_5: 'Die Face 5',
-    DIE_1_FACE_6: 'Die Face 6',
-    ICON_ATK: 'Attack',
-    ICON_SHD: 'Shield',
-    ICON_RES: 'Resource',
-    TOKEN_HP: 'HP',
-    TOKEN_RES: 'RES',
-    TOKEN_SHD: 'SHD',
-    ZONE_FRONTLINE: 'Frontline Zone',
-    ZONE_RESERVE: 'Reserve Zone',
-    BOARD_MAIN: 'Main Board',
-    BG_TABLE: 'Table Surface',
+    GAME_TITLE: '参考对决',
+    CARD_01: '卡牌 01',
+    CARD_02: '卡牌 02',
+    CARD_03: '卡牌 03',
+    CARD_04: '卡牌 04',
+    CARD_05: '卡牌 05',
+    CARD_06: '卡牌 06',
+    DIE_1_FACE_1: '骰面 1',
+    DIE_1_FACE_2: '骰面 2',
+    DIE_1_FACE_3: '骰面 3',
+    DIE_1_FACE_4: '骰面 4',
+    DIE_1_FACE_5: '骰面 5',
+    DIE_1_FACE_6: '骰面 6',
+    ICON_ATK: '攻击',
+    ICON_SHD: '护盾',
+    ICON_RES: '资源',
+    TOKEN_HP: '生命',
+    TOKEN_RES: '资源',
+    TOKEN_SHD: '护盾',
+    ZONE_FRONTLINE: '前线区',
+    ZONE_RESERVE: '后备区',
+    BOARD_MAIN: '主棋盘',
+    BG_TABLE: '桌面背景',
   },
   slots: [
     {
@@ -36,10 +36,10 @@ export const REFERENCE_DUEL_SLOTS: GameSlotsManifest = {
       allowedRenderModes: ['artwork-only', 'full-card'],
       safeArea: { inset: 0.08 },
       placeholder: {
-        label: 'Card 01: Direct Strike',
+        label: '卡牌 01',
         colorGroup: 'crimson',
         symbol: 'C01',
-        descriptionTemplate: 'Cost 2 {{TOKEN_RES}}: Deal 3 {{ICON_ATK}}',
+        descriptionTemplate: '费用 2 {{TOKEN_RES}}：造成 3 点{{ICON_ATK}}伤害',
       },
     },
     {
@@ -49,10 +49,10 @@ export const REFERENCE_DUEL_SLOTS: GameSlotsManifest = {
       allowedRenderModes: ['artwork-only', 'full-card'],
       safeArea: { inset: 0.08 },
       placeholder: {
-        label: 'Card 02: Shield Guard',
+        label: '卡牌 02',
         colorGroup: 'sky',
         symbol: 'C02',
-        descriptionTemplate: 'Cost 1 {{TOKEN_RES}}: Gain 2 {{ICON_SHD}}',
+        descriptionTemplate: '费用 1 {{TOKEN_RES}}：获得 2 点{{ICON_SHD}}',
       },
     },
     {
@@ -62,10 +62,10 @@ export const REFERENCE_DUEL_SLOTS: GameSlotsManifest = {
       allowedRenderModes: ['artwork-only', 'full-card'],
       safeArea: { inset: 0.08 },
       placeholder: {
-        label: 'Card 03: Resource Surge',
+        label: '卡牌 03',
         colorGroup: 'amber',
         symbol: 'C03',
-        descriptionTemplate: 'Cost 0 {{TOKEN_RES}}: Gain 1 {{ICON_RES}}',
+        descriptionTemplate: '费用 0 {{TOKEN_RES}}：获得 1 点{{ICON_RES}}',
       },
     },
     {
@@ -75,10 +75,10 @@ export const REFERENCE_DUEL_SLOTS: GameSlotsManifest = {
       allowedRenderModes: ['artwork-only', 'full-card'],
       safeArea: { inset: 0.08 },
       placeholder: {
-        label: 'Card 04: Frontline Unit',
+        label: '卡牌 04',
         colorGroup: 'emerald',
         symbol: 'C04',
-        descriptionTemplate: 'Cost 2 {{TOKEN_RES}}: {{ZONE_FRONTLINE}} 1 {{ICON_ATK}} / turn',
+        descriptionTemplate: '费用 2 {{TOKEN_RES}}：{{ZONE_FRONTLINE}}每回合 1 点{{ICON_ATK}}',
       },
     },
     {
@@ -88,10 +88,10 @@ export const REFERENCE_DUEL_SLOTS: GameSlotsManifest = {
       allowedRenderModes: ['artwork-only', 'full-card'],
       safeArea: { inset: 0.08 },
       placeholder: {
-        label: 'Card 05: Reserve Conduit',
+        label: '卡牌 05',
         colorGroup: 'indigo',
         symbol: 'C05',
-        descriptionTemplate: 'Cost 2 {{TOKEN_RES}}: {{ZONE_RESERVE}} +1 {{ICON_RES}} / turn',
+        descriptionTemplate: '费用 2 {{TOKEN_RES}}：{{ZONE_RESERVE}}每回合 +1 {{ICON_RES}}',
       },
     },
     {
@@ -101,10 +101,10 @@ export const REFERENCE_DUEL_SLOTS: GameSlotsManifest = {
       allowedRenderModes: ['artwork-only', 'full-card'],
       safeArea: { inset: 0.08 },
       placeholder: {
-        label: 'Card 06: Deck Cycle',
+        label: '卡牌 06',
         colorGroup: 'slate',
         symbol: 'C06',
-        descriptionTemplate: 'Cost 2 {{TOKEN_RES}}: Draw up to 2 cards',
+        descriptionTemplate: '费用 2 {{TOKEN_RES}}：至多抽 2 张牌',
       },
     },
     {
@@ -113,7 +113,7 @@ export const REFERENCE_DUEL_SLOTS: GameSlotsManifest = {
       aspectRatio: 1,
       allowedRenderModes: ['artwork-only'],
       placeholder: {
-        label: 'Die Face 1',
+        label: '骰面 1',
         colorGroup: 'zinc',
         symbol: '1',
         descriptionTemplate: '+1 {{TOKEN_RES}}',
@@ -125,7 +125,7 @@ export const REFERENCE_DUEL_SLOTS: GameSlotsManifest = {
       aspectRatio: 1,
       allowedRenderModes: ['artwork-only'],
       placeholder: {
-        label: 'Die Face 2',
+        label: '骰面 2',
         colorGroup: 'zinc',
         symbol: '2',
         descriptionTemplate: '+1 {{TOKEN_RES}}',
@@ -137,7 +137,7 @@ export const REFERENCE_DUEL_SLOTS: GameSlotsManifest = {
       aspectRatio: 1,
       allowedRenderModes: ['artwork-only'],
       placeholder: {
-        label: 'Die Face 3',
+        label: '骰面 3',
         colorGroup: 'zinc',
         symbol: '3',
         descriptionTemplate: '+2 {{TOKEN_RES}}',
@@ -149,7 +149,7 @@ export const REFERENCE_DUEL_SLOTS: GameSlotsManifest = {
       aspectRatio: 1,
       allowedRenderModes: ['artwork-only'],
       placeholder: {
-        label: 'Die Face 4',
+        label: '骰面 4',
         colorGroup: 'zinc',
         symbol: '4',
         descriptionTemplate: '+2 {{TOKEN_RES}}',
@@ -161,7 +161,7 @@ export const REFERENCE_DUEL_SLOTS: GameSlotsManifest = {
       aspectRatio: 1,
       allowedRenderModes: ['artwork-only'],
       placeholder: {
-        label: 'Die Face 5',
+        label: '骰面 5',
         colorGroup: 'sky',
         symbol: '5',
         descriptionTemplate: '+1 {{TOKEN_SHD}}',
@@ -173,10 +173,10 @@ export const REFERENCE_DUEL_SLOTS: GameSlotsManifest = {
       aspectRatio: 1,
       allowedRenderModes: ['artwork-only'],
       placeholder: {
-        label: 'Die Face 6',
+        label: '骰面 6',
         colorGroup: 'amber',
         symbol: '6',
-        descriptionTemplate: '+1 {{TOKEN_RES}}, +1 {{TOKEN_SHD}}',
+        descriptionTemplate: '+1 {{TOKEN_RES}}，+1 {{TOKEN_SHD}}',
       },
     },
     {
@@ -185,7 +185,7 @@ export const REFERENCE_DUEL_SLOTS: GameSlotsManifest = {
       aspectRatio: 1,
       allowedRenderModes: ['artwork-only'],
       placeholder: {
-        label: 'Attack',
+        label: '攻击',
         colorGroup: 'crimson',
         symbol: 'ATK',
       },
@@ -196,7 +196,7 @@ export const REFERENCE_DUEL_SLOTS: GameSlotsManifest = {
       aspectRatio: 1,
       allowedRenderModes: ['artwork-only'],
       placeholder: {
-        label: 'Shield',
+        label: '护盾',
         colorGroup: 'sky',
         symbol: 'SHD',
       },
@@ -207,7 +207,7 @@ export const REFERENCE_DUEL_SLOTS: GameSlotsManifest = {
       aspectRatio: 1,
       allowedRenderModes: ['artwork-only'],
       placeholder: {
-        label: 'Resource',
+        label: '资源',
         colorGroup: 'amber',
         symbol: 'RES',
       },
@@ -218,7 +218,7 @@ export const REFERENCE_DUEL_SLOTS: GameSlotsManifest = {
       aspectRatio: 1,
       allowedRenderModes: ['artwork-only'],
       placeholder: {
-        label: 'HP',
+        label: '生命',
         colorGroup: 'crimson',
         symbol: 'HP',
       },
@@ -229,7 +229,7 @@ export const REFERENCE_DUEL_SLOTS: GameSlotsManifest = {
       aspectRatio: 1,
       allowedRenderModes: ['artwork-only'],
       placeholder: {
-        label: 'RES',
+        label: '资源',
         colorGroup: 'amber',
         symbol: 'RES',
       },
@@ -240,7 +240,7 @@ export const REFERENCE_DUEL_SLOTS: GameSlotsManifest = {
       aspectRatio: 1,
       allowedRenderModes: ['artwork-only'],
       placeholder: {
-        label: 'SHD',
+        label: '护盾',
         colorGroup: 'sky',
         symbol: 'SHD',
       },
@@ -251,10 +251,10 @@ export const REFERENCE_DUEL_SLOTS: GameSlotsManifest = {
       aspectRatio: 2.5,
       allowedRenderModes: ['artwork-only'],
       placeholder: {
-        label: 'Frontline Zone',
+        label: '前线区',
         colorGroup: 'crimson',
         symbol: 'FRONT',
-        descriptionTemplate: 'Deals 1 {{ICON_ATK}} per unit at END',
+        descriptionTemplate: '结束阶段每单位造成 1 点{{ICON_ATK}}',
       },
     },
     {
@@ -263,10 +263,10 @@ export const REFERENCE_DUEL_SLOTS: GameSlotsManifest = {
       aspectRatio: 2.5,
       allowedRenderModes: ['artwork-only'],
       placeholder: {
-        label: 'Reserve Zone',
+        label: '后备区',
         colorGroup: 'indigo',
         symbol: 'RESV',
-        descriptionTemplate: 'Grants +1 {{ICON_RES}} per unit at END',
+        descriptionTemplate: '结束阶段每单位提供 +1 {{ICON_RES}}',
       },
     },
     {
@@ -275,14 +275,14 @@ export const REFERENCE_DUEL_SLOTS: GameSlotsManifest = {
       aspectRatio: 1.6,
       allowedRenderModes: ['artwork-only'],
       placeholder: {
-        label: 'Main Board',
+        label: '主棋盘',
         colorGroup: 'slate',
         symbol: 'BOARD',
       },
       hotspots: [
         {
           id: 'ZONE_FRONTLINE',
-          label: 'Frontline Zone',
+          label: '前线区',
           x: 0.08,
           y: 0.1,
           width: 0.84,
@@ -290,7 +290,7 @@ export const REFERENCE_DUEL_SLOTS: GameSlotsManifest = {
         },
         {
           id: 'ZONE_RESERVE',
-          label: 'Reserve Zone',
+          label: '后备区',
           x: 0.08,
           y: 0.54,
           width: 0.84,
@@ -304,7 +304,7 @@ export const REFERENCE_DUEL_SLOTS: GameSlotsManifest = {
       aspectRatio: 1.778,
       allowedRenderModes: ['artwork-only'],
       placeholder: {
-        label: 'Table Surface',
+        label: '桌面背景',
         colorGroup: 'stone',
         symbol: 'BG',
       },

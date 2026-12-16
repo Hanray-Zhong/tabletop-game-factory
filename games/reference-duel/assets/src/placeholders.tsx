@@ -1,8 +1,11 @@
 import type { CSSProperties, ReactNode } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
 import {
   type AssetSlotSpec,
   type AssetType,
+  type MountedHandle,
   type ResolvedAsset,
+  type SlotPreviewContext,
   type StringResolver,
 } from '@factory/asset-kit';
 import {
@@ -274,10 +277,70 @@ export function renderReferenceDuelSlotPreview(
   );
 }
 
+interface MountedRootEntry {
+  root: Root;
+  pendingUnmount: boolean;
+}
+
+const slotPreviewRoots = new WeakMap<HTMLElement, MountedRootEntry>();
+
+function acquirePreviewRootEntry(container: HTMLElement): MountedRootEntry {
+  const existing = slotPreviewRoots.get(container);
+  if (existing) {
+    existing.pendingUnmount = false;
+    return existing;
+  }
+  const entry: MountedRootEntry = {
+    root: createRoot(container),
+    pendingUnmount: false,
+  };
+  slotPreviewRoots.set(container, entry);
+  return entry;
+}
+
+/**
+ * Mounts a framework-agnostic slot preview onto an arbitrary DOM container.
+ */
+export function mountReferenceDuelSlotPreview(
+  container: HTMLElement,
+  ctx: SlotPreviewContext,
+): MountedHandle<SlotPreviewContext> {
+  const entry = acquirePreviewRootEntry(container);
+  let disposed = false;
+
+  const renderContext = (nextCtx: SlotPreviewContext): void => {
+    entry.root.render(
+      renderReferenceDuelSlotPreview(nextCtx.slotId, nextCtx.resolved, nextCtx.strings),
+    );
+  };
+
+  renderContext(ctx);
+
+  return {
+    update(nextCtx: SlotPreviewContext): void {
+      if (disposed) return;
+      entry.pendingUnmount = false;
+      renderContext(nextCtx);
+    },
+    unmount(): void {
+      if (disposed) return;
+      disposed = true;
+      entry.pendingUnmount = true;
+      queueMicrotask(() => {
+        if (entry.pendingUnmount && slotPreviewRoots.get(container) === entry) {
+          slotPreviewRoots.delete(container);
+          entry.root.unmount();
+        }
+      });
+    },
+  };
+}
+
 export const ReferenceDuelPlaceholderRegistry = {
   gameId: 'reference-duel' as const,
   slots: REFERENCE_DUEL_SLOTS,
   byAssetType: BY_ASSET_TYPE,
   renderPlaceholder: renderPlaceholderForSlot,
   renderPreview: renderReferenceDuelSlotPreview,
+  mountPreview: mountReferenceDuelSlotPreview,
 };

@@ -1,28 +1,33 @@
 import '@testing-library/jest-dom/vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { createStringResolver } from '@factory/asset-kit';
 import { verifyReplay, type ReplaySnapshot } from '@factory/core';
 import { referenceDuelDefinition, type ReferenceDuelAction } from '@game/reference-duel-rules';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ReferenceDuelPrototype } from '../src/index.js';
+import {
+  ReferenceDuelPrototype,
+  mountReferenceDuelPrototype,
+} from '../src/index.js';
 
 afterEach(() => {
   cleanup();
 });
 
-describe('ReferenceDuelPrototype (C1 Greybox)', () => {
-  it('renders initial ROLL phase with ROLL_DIE action and p1 hidden hand projection', () => {
+describe('ReferenceDuelPrototype (C1 Greybox zh-CN)', () => {
+  it('renders initial ROLL phase in Simplified Chinese with ROLL_DIE action and p1 hidden hand projection', () => {
     render(<ReferenceDuelPrototype initialSeed="proto-seed-1" />);
 
     const phaseEl = screen.getByTestId('prototype-phase');
-    expect(phaseEl).toHaveTextContent(/round\s*1/i);
-    expect(phaseEl).toHaveTextContent(/ROLL/);
+    expect(phaseEl).toHaveTextContent(/第\s*1\s*\/\s*8\s*轮/);
+    expect(phaseEl).toHaveTextContent(/掷骰/);
 
     expect(screen.getByTestId('prototype-active-player')).toHaveTextContent('p1');
     expect(screen.getByTestId('prototype-viewer-id')).toHaveTextContent('p1');
 
     const rollBtn = screen.getByTestId('prototype-roll-btn');
     expect(rollBtn).toBeEnabled();
+    expect(rollBtn).toHaveTextContent(/投掷骰子/);
     expect(screen.queryByTestId('prototype-end-main-btn')).not.toBeInTheDocument();
 
     const viewerHand = screen.getByTestId('prototype-viewer-hand');
@@ -31,26 +36,26 @@ describe('ReferenceDuelPrototype (C1 Greybox)', () => {
     expect(screen.getByTestId('prototype-opponent-hand-count')).toHaveTextContent('3');
   });
 
-  it('transitions from ROLL to MAIN on ROLL_DIE click and exposes legal MAIN actions', async () => {
+  it('transitions from ROLL to MAIN on ROLL_DIE click and exposes legal MAIN actions in zh-CN', async () => {
     const user = userEvent.setup();
     render(<ReferenceDuelPrototype initialSeed="proto-seed-2" />);
 
     await user.click(screen.getByTestId('prototype-roll-btn'));
 
-    expect(screen.getByTestId('prototype-phase')).toHaveTextContent(/MAIN/);
-    expect(screen.getByTestId('prototype-last-die')).toHaveTextContent(/DIE_1_FACE_[1-6]/);
+    expect(screen.getByTestId('prototype-phase')).toHaveTextContent(/主阶段/);
+    expect(screen.getByTestId('prototype-last-die')).toHaveTextContent(/骰面\s*[1-6]/);
     expect(screen.queryByTestId('prototype-roll-btn')).not.toBeInTheDocument();
     expect(screen.getByTestId('prototype-end-main-btn')).toBeEnabled();
 
     const actionLog = screen.getByTestId('prototype-action-log');
-    expect(actionLog).toHaveTextContent(/ROLL_DIE/);
+    expect(actionLog).toHaveTextContent(/投掷骰子/);
 
     const endMainBtn = screen.getByTestId('prototype-end-main-btn');
     await user.click(endMainBtn);
 
-    expect(screen.getByTestId('prototype-phase')).toHaveTextContent(/ROLL/);
+    expect(screen.getByTestId('prototype-phase')).toHaveTextContent(/掷骰/);
     expect(screen.getByTestId('prototype-active-player')).toHaveTextContent('p2');
-    expect(screen.getByTestId('prototype-action-log')).toHaveTextContent(/END_MAIN/);
+    expect(screen.getByTestId('prototype-action-log')).toHaveTextContent(/结束主阶段/);
   });
 
   it('switches viewer perspective between p1 and p2 while strictly hiding opponent cards', async () => {
@@ -86,17 +91,17 @@ describe('ReferenceDuelPrototype (C1 Greybox)', () => {
 
     // Bot step 1: only ROLL_DIE is legal in ROLL phase
     await user.click(screen.getByTestId('prototype-bot-step'));
-    expect(screen.getByTestId('prototype-phase')).toHaveTextContent(/MAIN/);
+    expect(screen.getByTestId('prototype-phase')).toHaveTextContent(/主阶段/);
 
     // DRAW_CARD and PLAY_CARD buttons are legal on turn 1 (initial RES >= 2, hand < 6)
     expect(screen.getByTestId('prototype-draw-btn')).toBeEnabled();
     await user.click(screen.getByTestId('prototype-draw-btn'));
-    expect(screen.getByTestId('prototype-action-log')).toHaveTextContent(/DRAW_CARD/);
+    expect(screen.getByTestId('prototype-action-log')).toHaveTextContent(/摸牌/);
 
     const playButtons = screen.getAllByTestId(/^prototype-play-/);
     expect(playButtons.length).toBeGreaterThanOrEqual(1);
     await user.click(playButtons[0]!);
-    expect(screen.getByTestId('prototype-action-log')).toHaveTextContent(/PLAY_CARD/);
+    expect(screen.getByTestId('prototype-action-log')).toHaveTextContent(/打出/);
 
     await user.click(screen.getByTestId('prototype-export-replay'));
 
@@ -118,16 +123,91 @@ describe('ReferenceDuelPrototype (C1 Greybox)', () => {
 
     // Reset restores initial round 1 ROLL state
     await user.click(screen.getByTestId('prototype-reset'));
-    expect(screen.getByTestId('prototype-phase')).toHaveTextContent(/round\s*1/i);
-    expect(screen.getByTestId('prototype-phase')).toHaveTextContent(/ROLL/);
+    expect(screen.getByTestId('prototype-phase')).toHaveTextContent(/第\s*1\s*\/\s*8\s*轮/);
+    expect(screen.getByTestId('prototype-phase')).toHaveTextContent(/掷骰/);
     expect(screen.getByTestId('prototype-active-player')).toHaveTextContent('p1');
-    expect(screen.getByTestId('prototype-action-log')).not.toHaveTextContent(/ROLL_DIE/);
+    expect(screen.getByTestId('prototype-action-log')).not.toHaveTextContent(/投掷骰子/);
   });
 
-  it('renders neutral public rules summary without raw private imports', () => {
-    render(<ReferenceDuelPrototype initialSeed="proto-seed-5" />);
+  it('renders interpolated Simplified Chinese public rules summary without raw template tokens or English chrome', () => {
+    const { container } = render(<ReferenceDuelPrototype initialSeed="proto-seed-5" />);
     const summary = screen.getByTestId('prototype-rules-summary');
     expect(summary).toHaveTextContent(/R-SETUP-01/);
-    expect(summary).toHaveTextContent(/{{CARD_01}}/);
+    expect(summary).toHaveTextContent(/卡牌 01/);
+    expect(summary.textContent).not.toMatch(/\{\{[A-Z0-9_]+\}\}/);
+    expect(container.textContent).not.toMatch(/Greybox Prototype|Switch Viewer|Bot Step|Export Replay/);
+  });
+
+  it('mounts via mountReferenceDuelPrototype, preserves state on update(), and unmounts cleanly', async () => {
+    const user = userEvent.setup();
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const onExitToShelf = vi.fn();
+
+    let handle!: ReturnType<typeof mountReferenceDuelPrototype>;
+    await act(async () => {
+      handle = mountReferenceDuelPrototype(container, {
+        gameId: 'reference-duel',
+        initialSeed: 'mount-proto-seed',
+        onExitToShelf,
+      });
+    });
+
+    expect(container.textContent).toContain('参考对决');
+    const phaseNode = container.querySelector('[data-testid="prototype-phase"]');
+    expect(phaseNode?.textContent).toMatch(/掷骰/);
+
+    const exitBtn = container.querySelector('[data-testid="prototype-exit-btn"]') as HTMLButtonElement | null;
+    expect(exitBtn).not.toBeNull();
+    await user.click(exitBtn!);
+    expect(onExitToShelf).toHaveBeenCalledTimes(1);
+
+    const rollBtn = container.querySelector('[data-testid="prototype-roll-btn"]') as HTMLButtonElement;
+    await user.click(rollBtn);
+    expect(container.querySelector('[data-testid="prototype-phase"]')?.textContent).toMatch(/主阶段/);
+
+    // Updating stringResolver in place must preserve current MAIN phase state
+    const customStrings = createStringResolver({
+      GAME_TITLE: '定制参考对决',
+      CARD_01: '自定义一号卡',
+      CARD_02: '卡牌 02',
+      CARD_03: '卡牌 03',
+      CARD_04: '卡牌 04',
+      CARD_05: '卡牌 05',
+      CARD_06: '卡牌 06',
+      TOKEN_HP: '生命',
+      TOKEN_RES: '资源',
+      TOKEN_SHD: '护盾',
+      ICON_ATK: '攻击',
+      ICON_SHD: '护盾',
+      ICON_RES: '资源',
+      ZONE_FRONTLINE: '前线区',
+      ZONE_RESERVE: '后备区',
+      DIE_1_FACE_1: '骰面 1',
+      DIE_1_FACE_2: '骰面 2',
+      DIE_1_FACE_3: '骰面 3',
+      DIE_1_FACE_4: '骰面 4',
+      DIE_1_FACE_5: '骰面 5',
+      DIE_1_FACE_6: '骰面 6',
+    });
+
+    await act(async () => {
+      handle.update({
+        gameId: 'reference-duel',
+        initialSeed: 'mount-proto-seed',
+        stringResolver: customStrings,
+        onExitToShelf,
+      });
+    });
+
+    expect(container.querySelector('[data-testid="prototype-phase"]')?.textContent).toMatch(/主阶段/);
+    expect(container.textContent).toContain('定制参考对决');
+    expect(container.querySelector('[data-testid="prototype-rules-summary"]')?.textContent).toContain('自定义一号卡');
+
+    await act(async () => {
+      handle.unmount();
+    });
+    expect(container.innerHTML).toBe('');
+    container.remove();
   });
 });

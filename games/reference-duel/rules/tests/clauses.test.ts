@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import ambiguitiesJson from '../kb/ambiguities.json' with { type: 'json' };
 import clausesJson from '../kb/clauses.json' with { type: 'json' };
 import summaryJson from '../kb/public-summary.json' with { type: 'json' };
 import {
@@ -119,9 +120,15 @@ describe('Reference Duel — All 12 Rule Clauses', () => {
 
       const wrongTurn = referenceDuelDefinition.validateAction(init, { type: 'ROLL_DIE' }, 'p2');
       expect(wrongTurn).toMatchObject({ valid: false, clauseId: 'R-TURN-01' });
+      if (!wrongTurn.valid) {
+        expect(wrongTurn.reason).toMatch(/[\u4e00-\u9fff]/);
+      }
 
       const wrongPhase = referenceDuelDefinition.validateAction(init, { type: 'END_MAIN' }, 'p1');
       expect(wrongPhase).toMatchObject({ valid: false, clauseId: 'R-TURN-02' });
+      if (!wrongPhase.valid) {
+        expect(wrongPhase.reason).toMatch(/[\u4e00-\u9fff]/);
+      }
 
       const rolled = referenceDuelDefinition.applyAction(init, { type: 'ROLL_DIE' }, 'p1');
       expect(rolled.state.phase).toBe('MAIN');
@@ -463,9 +470,22 @@ describe('Reference Duel — All 12 Rule Clauses', () => {
     }
   });
 
-  it('keeps KB JSON files synchronized with TypeScript exports and validates invariants', () => {
+  it('keeps KB JSON files synchronized with TypeScript exports, uses zh-CN neutral text, and validates invariants', () => {
     expect(REFERENCE_DUEL_CLAUSES).toEqual(clausesJson);
     expect(REFERENCE_DUEL_PUBLIC_SUMMARY).toEqual(summaryJson);
+    expect(REFERENCE_DUEL_CLAUSES.clauses).toHaveLength(12);
+    expect(REFERENCE_DUEL_PUBLIC_SUMMARY.titleTemplate).toContain('规则摘要');
+    for (const clause of REFERENCE_DUEL_CLAUSES.clauses) {
+      expect(clause.ruleTemplate).toMatch(/[\u4e00-\u9fff]/);
+    }
+    for (const section of REFERENCE_DUEL_PUBLIC_SUMMARY.sections) {
+      expect(section.headingTemplate).toMatch(/[\u4e00-\u9fff]/);
+      expect(section.summaryTemplate).toMatch(/[\u4e00-\u9fff]/);
+    }
+    for (const amb of ambiguitiesJson.items) {
+      expect(amb.questionTemplate).toMatch(/[\u4e00-\u9fff]/);
+      expect(amb.resolutionTemplate).toMatch(/[\u4e00-\u9fff]/);
+    }
 
     const state = referenceDuelDefinition.createInitialState({ playerIds: ['p1', 'p2'] }, 'inv-seed');
     const brokenHand = cloneState(state);

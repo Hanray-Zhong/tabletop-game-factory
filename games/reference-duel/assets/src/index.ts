@@ -4,6 +4,7 @@ export {
   PlaceholderBoard,
   PlaceholderBoardZone,
   ReferenceDuelPlaceholderRegistry,
+  mountReferenceDuelSlotPreview,
   renderPlaceholderForSlot,
   renderReferenceDuelSlotPreview,
   type PlaceholderComponent,

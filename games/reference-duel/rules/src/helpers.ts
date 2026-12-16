@@ -113,7 +113,7 @@ export function computeOutcome(state: ReferenceDuelState): GameOutcome | null {
         status: 'draw',
         winnerId: null,
         scores,
-        reason: 'Match ended with equal HP',
+        reason: '双方生命值相同，对局平局',
         clauseId: 'R-END-02',
       };
     }
@@ -123,7 +123,7 @@ export function computeOutcome(state: ReferenceDuelState): GameOutcome | null {
       winnerId,
       winnerIds: [winnerId],
       scores,
-      reason: p1.hp <= 0 || p2.hp <= 0 ? 'Opponent HP reduced to 0' : 'Highest HP after 8 rounds',
+      reason: p1.hp <= 0 || p2.hp <= 0 ? '对手生命值归零' : '8 轮结束时生命值领先',
       clauseId: 'R-END-02',
     };
   }
@@ -141,19 +141,19 @@ export function validateCardAction(
   active: PlayerState,
 ): ValidationResult {
   if (state.phase !== 'MAIN') {
-    return { valid: false, reason: 'PLAY_CARD is only allowed in MAIN phase', clauseId: 'R-TURN-02' };
+    return { valid: false, reason: '仅可在主阶段（MAIN）执行 PLAY_CARD', clauseId: 'R-TURN-02' };
   }
   if (typeof action.cardInstanceId !== 'string' || action.cardInstanceId.length === 0) {
-    return { valid: false, reason: 'cardInstanceId must be a non-empty string', clauseId: 'R-TURN-02' };
+    return { valid: false, reason: 'cardInstanceId 必须为非空字符串', clauseId: 'R-TURN-02' };
   }
   if (!isTargetZone(action.targetZone)) {
-    return { valid: false, reason: 'Invalid targetZone', clauseId: 'R-TURN-02' };
+    return { valid: false, reason: '无效的目标区域 targetZone', clauseId: 'R-TURN-02' };
   }
   const card = active.hand.find((item) => item.instanceId === action.cardInstanceId);
   if (!card) {
     return {
       valid: false,
-      reason: `Card "${action.cardInstanceId}" is not in active player hand`,
+      reason: `卡牌“${action.cardInstanceId}”不在当前行动玩家手牌中`,
       clauseId: 'R-TURN-02',
     };
   }
@@ -161,14 +161,14 @@ export function validateCardAction(
   if (!spec.allowedZones.includes(action.targetZone)) {
     return {
       valid: false,
-      reason: `${card.cardId} cannot be played to ${action.targetZone}`,
+      reason: `${card.cardId} 无法部署或打出至 ${action.targetZone}`,
       clauseId: spec.clauseId,
     };
   }
   if (active.res < spec.cost) {
     return {
       valid: false,
-      reason: `Insufficient RES for ${card.cardId}: need ${spec.cost}, have ${active.res}`,
+      reason: `资源（RES）不足以打出 ${card.cardId}：需要 ${spec.cost}，当前 ${active.res}`,
       clauseId: 'R-TURN-02',
     };
   }

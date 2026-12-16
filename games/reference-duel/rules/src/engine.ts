@@ -100,54 +100,54 @@ export const referenceDuelDefinition: GameDefinition<
     actorId: string,
   ): ValidationResult {
     if (computeOutcome(state) !== null) {
-      return { valid: false, reason: 'Game has already ended', clauseId: 'R-END-02' };
+      return { valid: false, reason: '对局已结束', clauseId: 'R-END-02' };
     }
     const activePlayerId = getActiveId(state);
     if (actorId !== activePlayerId) {
       return {
         valid: false,
-        reason: `Not "${actorId}" turn (active: "${String(activePlayerId)}")`,
+        reason: `当前并非玩家“${actorId}”的回合（当前行动玩家：“${String(activePlayerId)}”）`,
         clauseId: state.phase === 'ROLL' ? 'R-TURN-01' : 'R-TURN-02',
       };
     }
     const active = state.players[actorId];
     if (!active) {
-      return { valid: false, reason: `Unknown player "${actorId}"`, clauseId: 'R-SETUP-01' };
+      return { valid: false, reason: `未知玩家“${actorId}”`, clauseId: 'R-SETUP-01' };
     }
     if (!action || typeof action !== 'object') {
-      return { valid: false, reason: 'Malformed action payload', clauseId: 'R-TURN-02' };
+      return { valid: false, reason: '行动载荷格式无效', clauseId: 'R-TURN-02' };
     }
 
     switch (action.type) {
       case 'ROLL_DIE':
         return state.phase === 'ROLL'
           ? { valid: true }
-          : { valid: false, reason: 'ROLL_DIE is only allowed in ROLL phase', clauseId: 'R-TURN-01' };
+          : { valid: false, reason: '仅可在掷骰阶段（ROLL）执行 ROLL_DIE', clauseId: 'R-TURN-01' };
       case 'PLAY_CARD':
         return validateCardAction(state, action, active);
       case 'DRAW_CARD':
         if (state.phase !== 'MAIN') {
-          return { valid: false, reason: 'DRAW_CARD is only allowed in MAIN phase', clauseId: 'R-TURN-02' };
+          return { valid: false, reason: '仅可在主阶段（MAIN）执行 DRAW_CARD', clauseId: 'R-TURN-02' };
         }
         if (state.drawsThisTurn >= MAX_DRAWS_PER_TURN) {
-          return { valid: false, reason: 'DRAW_CARD can only be used once per turn', clauseId: 'R-TURN-02' };
+          return { valid: false, reason: '每回合仅可执行一次 DRAW_CARD', clauseId: 'R-TURN-02' };
         }
         if (active.res < DRAW_CARD_COST) {
-          return { valid: false, reason: 'Insufficient RES to draw (need 1)', clauseId: 'R-TURN-02' };
+          return { valid: false, reason: '资源（RES）不足，摸牌需要 1 点', clauseId: 'R-TURN-02' };
         }
         if (active.hand.length >= MAX_HAND_SIZE) {
-          return { valid: false, reason: 'Hand limit (6) reached', clauseId: 'R-TURN-02' };
+          return { valid: false, reason: '已达手牌上限（6 张）', clauseId: 'R-TURN-02' };
         }
         if (active.deck.length === 0 && active.discard.length === 0) {
-          return { valid: false, reason: 'No cards left in deck or discard', clauseId: 'R-TURN-02' };
+          return { valid: false, reason: '牌库与弃牌堆均已无牌可摸', clauseId: 'R-TURN-02' };
         }
         return { valid: true };
       case 'END_MAIN':
         return state.phase === 'MAIN'
           ? { valid: true }
-          : { valid: false, reason: 'END_MAIN is only allowed in MAIN phase', clauseId: 'R-TURN-02' };
+          : { valid: false, reason: '仅可在主阶段（MAIN）执行 END_MAIN', clauseId: 'R-TURN-02' };
       default:
-        return { valid: false, reason: 'Unknown action type', clauseId: 'R-TURN-02' };
+        return { valid: false, reason: '未知行动类型', clauseId: 'R-TURN-02' };
     }
   },
 

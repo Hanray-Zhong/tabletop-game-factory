@@ -1,67 +1,67 @@
 {
   "gameId": "reference-duel",
   "schemaVersion": 1,
-  "titleTemplate": "{{GAME_TITLE}} — Rules Summary",
+  "titleTemplate": "{{GAME_TITLE}} — 规则摘要",
   "sections": [
     {
       "clauseId": "R-SETUP-01",
-      "headingTemplate": "Setup",
-      "summaryTemplate": "Each player starts with 10 {{TOKEN_HP}}, 2 {{TOKEN_RES}}, 0 {{TOKEN_SHD}}, an 18-card deck (3 each of {{CARD_01}}..{{CARD_06}}), and 3 cards in hand."
+      "headingTemplate": "开局设置",
+      "summaryTemplate": "每位玩家开局 10 {{TOKEN_HP}}、2 {{TOKEN_RES}}、0 {{TOKEN_SHD}}，18 张牌库（{{CARD_01}}..{{CARD_06}}各 3 张）及 3 张初始手牌。"
     },
     {
       "clauseId": "R-TURN-01",
-      "headingTemplate": "Roll Phase",
-      "summaryTemplate": "Roll 1d6 ({{DIE_1_FACE_1}}..{{DIE_1_FACE_6}}): 1-2 = +1 {{TOKEN_RES}}, 3-4 = +2 {{TOKEN_RES}}, 5 = +1 {{TOKEN_SHD}}, 6 = +1 {{TOKEN_RES}} & +1 {{TOKEN_SHD}}."
+      "headingTemplate": "掷骰阶段",
+      "summaryTemplate": "投掷 1d6（{{DIE_1_FACE_1}}..{{DIE_1_FACE_6}}）：1-2 = +1 {{TOKEN_RES}}，3-4 = +2 {{TOKEN_RES}}，5 = +1 {{TOKEN_SHD}}，6 = +1 {{TOKEN_RES}} 且 +1 {{TOKEN_SHD}}。"
     },
     {
       "clauseId": "R-TURN-02",
-      "headingTemplate": "Main Phase",
-      "summaryTemplate": "Play cards by paying {{TOKEN_RES}}, optionally use DRAW_CARD once per turn (1 {{TOKEN_RES}}, max hand 6, auto-reshuffle discard), or END_MAIN."
+      "headingTemplate": "主阶段",
+      "summaryTemplate": "支付{{TOKEN_RES}}打出手牌，每回合可选 1 次 DRAW_CARD（1 {{TOKEN_RES}}，手牌上限 6，牌库空时自动洗回弃牌堆），或执行 END_MAIN。"
     },
     {
       "clauseId": "R-CARD-01",
-      "headingTemplate": "{{CARD_01}} (Cost 2)",
-      "summaryTemplate": "Instant: deal 3 {{ICON_ATK}} damage ({{TOKEN_SHD}} absorbs first, then {{TOKEN_HP}})."
+      "headingTemplate": "{{CARD_01}}（费用 2）",
+      "summaryTemplate": "即时：造成 3 点{{ICON_ATK}}伤害（先扣{{TOKEN_SHD}}，再扣{{TOKEN_HP}}）。"
     },
     {
       "clauseId": "R-CARD-02",
-      "headingTemplate": "{{CARD_02}} (Cost 1)",
-      "summaryTemplate": "Instant: gain +2 {{TOKEN_SHD}} ({{ICON_SHD}})."
+      "headingTemplate": "{{CARD_02}}（费用 1）",
+      "summaryTemplate": "即时：获得 +2 {{TOKEN_SHD}}（{{ICON_SHD}}）。"
     },
     {
       "clauseId": "R-CARD-03",
-      "headingTemplate": "{{CARD_03}} (Cost 0)",
-      "summaryTemplate": "Instant: gain +1 {{TOKEN_RES}} ({{ICON_RES}})."
+      "headingTemplate": "{{CARD_03}}（费用 0）",
+      "summaryTemplate": "即时：获得 +1 {{TOKEN_RES}}（{{ICON_RES}}）。"
     },
     {
       "clauseId": "R-CARD-04",
-      "headingTemplate": "{{CARD_04}} (Cost 2)",
-      "summaryTemplate": "Deploy to {{ZONE_FRONTLINE}}: deals 1 {{ICON_ATK}} damage at the end of each of your turns."
+      "headingTemplate": "{{CARD_04}}（费用 2）",
+      "summaryTemplate": "部署至{{ZONE_FRONTLINE}}：己方回合结束时造成 1 点{{ICON_ATK}}伤害。"
     },
     {
       "clauseId": "R-CARD-05",
-      "headingTemplate": "{{CARD_05}} (Cost 2)",
-      "summaryTemplate": "Deploy to {{ZONE_RESERVE}}: grants +1 {{TOKEN_RES}} ({{ICON_RES}}) at the end of each of your turns."
+      "headingTemplate": "{{CARD_05}}（费用 2）",
+      "summaryTemplate": "部署至{{ZONE_RESERVE}}：己方回合结束时获得 +1 {{TOKEN_RES}}（{{ICON_RES}}）。"
     },
     {
       "clauseId": "R-CARD-06",
-      "headingTemplate": "{{CARD_06}} (Cost 2)",
-      "summaryTemplate": "Instant: draw up to 2 cards (up to hand limit 6)."
+      "headingTemplate": "{{CARD_06}}（费用 2）",
+      "summaryTemplate": "即时：至多抽取 2 张牌（受手牌上限 6 张限制）。"
     },
     {
       "clauseId": "R-END-01",
-      "headingTemplate": "End Phase",
-      "summaryTemplate": "Resolve {{ZONE_FRONTLINE}} damage and {{ZONE_RESERVE}} gains, then pass turn to the opponent."
+      "headingTemplate": "结束阶段",
+      "summaryTemplate": "结算{{ZONE_FRONTLINE}}伤害与{{ZONE_RESERVE}}资源收益，随后轮换至对手回合。"
     },
     {
       "clauseId": "R-END-02",
-      "headingTemplate": "Winning the Match",
-      "summaryTemplate": "Match ends immediately at 0 {{TOKEN_HP}} or after 8 full rounds. Higher {{TOKEN_HP}} wins; equal {{TOKEN_HP}} is a draw."
+      "headingTemplate": "胜负与终局",
+      "summaryTemplate": "任一方{{TOKEN_HP}}归零或满 8 轮立即结束；{{TOKEN_HP}}高者胜，相同则平局。"
     },
     {
       "clauseId": "R-VIEW-01",
-      "headingTemplate": "Hidden Information",
-      "summaryTemplate": "Opponent hands and both decks remain hidden; only hand counts and deck counts are visible."
+      "headingTemplate": "隐匿信息",
+      "summaryTemplate": "对手手牌与双方牌库顺序保持隐匿，仅公开手牌数与牌库余量。"
     }
   ]
 }

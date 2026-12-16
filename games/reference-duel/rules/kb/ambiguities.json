@@ -5,15 +5,15 @@
     {
       "ambiguityId": "AMB-01",
       "clauseId": "R-TURN-02",
-      "questionTemplate": "Can DRAW_CARD and {{CARD_03}} loop indefinitely if discard is reshuffled into deck in the same MAIN phase?",
-      "resolutionTemplate": "Limit DRAW_CARD to once per turn and set {{CARD_03}} to +1 net {{TOKEN_RES}} with {{CARD_06}} costing 2 {{TOKEN_RES}}, guaranteeing strictly decreasing turn potential and bounded turn termination.",
+      "questionTemplate": "当同一 MAIN 阶段内弃牌堆洗回牌库时，DRAW_CARD 与{{CARD_03}}是否会形成无限循环？",
+      "resolutionTemplate": "限制 DRAW_CARD 每回合仅可使用 1 次，并设定{{CARD_03}}净收益为 +1 {{TOKEN_RES}}、{{CARD_06}}费用为 2 {{TOKEN_RES}}，确保单回合势能严格递减且有限终止。",
       "status": "resolved"
     },
     {
       "ambiguityId": "AMB-02",
       "clauseId": "R-END-02",
-      "questionTemplate": "If {{CARD_01}} reduces opponent {{TOKEN_HP}} to 0 during MAIN phase, does the match end immediately or wait until END phase?",
-      "resolutionTemplate": "Match terminates immediately when either player {{TOKEN_HP}} reaches 0, clamping {{TOKEN_HP}} to 0 and setting phase to END.",
+      "questionTemplate": "若{{CARD_01}}在 MAIN 阶段将对手{{TOKEN_HP}}降至 0，对局是立即结束还是等待 END 阶段？",
+      "resolutionTemplate": "任一玩家{{TOKEN_HP}}降至 0 时立即终止对局，将{{TOKEN_HP}}钳制为 0 并把阶段置为 END。",
       "status": "resolved"
     }
   ]

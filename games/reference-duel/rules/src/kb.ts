@@ -7,25 +7,25 @@ export const REFERENCE_DUEL_CLAUSES: ClausesDocument = {
     {
       clauseId: 'R-SETUP-01',
       category: 'setup',
-      titleTemplate: 'Initial Match Setup',
+      titleTemplate: '对局初始设置',
       ruleTemplate:
-        'Two players start with 10 {{TOKEN_HP}}, 2 {{TOKEN_RES}}, and 0 {{TOKEN_SHD}}. Each player shuffles an 18-card deck (3 copies each of {{CARD_01}} through {{CARD_06}}) using the match seed and draws 3 hidden starting hand cards.',
+        '两名玩家开局各有 10 点{{TOKEN_HP}}、2 点{{TOKEN_RES}}与 0 点{{TOKEN_SHD}}。每位玩家使用对局随机种子洗混一套 18 张牌库（{{CARD_01}}至{{CARD_06}}各 3 张），并抽取 3 张暗置起始手牌。',
       testable: true,
     },
     {
       clauseId: 'R-TURN-01',
       category: 'turn',
-      titleTemplate: 'Roll Phase',
+      titleTemplate: '掷骰阶段',
       ruleTemplate:
-        'During ROLL phase, only the active player may execute ROLL_DIE, rolling a 6-sided die ({{DIE_1_FACE_1}}..{{DIE_1_FACE_6}}): 1-2 grants +1 {{TOKEN_RES}}, 3-4 grants +2 {{TOKEN_RES}}, 5 grants +1 {{TOKEN_SHD}}, 6 grants +1 {{TOKEN_RES}} and +1 {{TOKEN_SHD}}, then transitions to MAIN phase.',
+        '在 ROLL 阶段，仅当前行动玩家可执行 ROLL_DIE 投掷 1 枚六面骰（{{DIE_1_FACE_1}}..{{DIE_1_FACE_6}}）：掷出 1-2 获得 +1 {{TOKEN_RES}}，3-4 获得 +2 {{TOKEN_RES}}，5 获得 +1 {{TOKEN_SHD}}，6 获得 +1 {{TOKEN_RES}}与 +1 {{TOKEN_SHD}}，随后进入 MAIN 阶段。',
       testable: true,
     },
     {
       clauseId: 'R-TURN-02',
       category: 'turn',
-      titleTemplate: 'Main Phase Actions',
+      titleTemplate: '主阶段行动',
       ruleTemplate:
-        'During MAIN phase, the active player may PLAY_CARD(cardInstanceId, targetZone) by paying its {{TOKEN_RES}} cost, DRAW_CARD once per turn for 1 {{TOKEN_RES}} (reshuffling discard into deck when deck is empty, respecting max hand size 6), or END_MAIN to proceed to END resolution.',
+        '在 MAIN 阶段，当前行动玩家可执行 PLAY_CARD(cardInstanceId, targetZone) 支付对应{{TOKEN_RES}}费用出牌；或每回合至多执行 1 次 DRAW_CARD 花费 1 {{TOKEN_RES}}摸 1 张牌（牌库空时自动将弃牌堆洗回牌库，手牌上限为 6 张）；或执行 END_MAIN 进入结束结算。',
       testable: true,
     },
     {
@@ -33,7 +33,7 @@ export const REFERENCE_DUEL_CLAUSES: ClausesDocument = {
       category: 'card',
       titleTemplate: '{{CARD_01}}',
       ruleTemplate:
-        'Costs 2 {{TOKEN_RES}}. Instant effect: deal 3 {{ICON_ATK}} damage to the opponent (reducing opponent {{TOKEN_SHD}} before {{TOKEN_HP}}), then move to discard.',
+        '费用 2 {{TOKEN_RES}}。即时效果：对对手造成 3 点{{ICON_ATK}}伤害（先扣减对手{{TOKEN_SHD}}，再扣减{{TOKEN_HP}}），随后置入弃牌堆。',
       testable: true,
     },
     {
@@ -41,7 +41,7 @@ export const REFERENCE_DUEL_CLAUSES: ClausesDocument = {
       category: 'card',
       titleTemplate: '{{CARD_02}}',
       ruleTemplate:
-        'Costs 1 {{TOKEN_RES}}. Instant effect: gain +2 {{TOKEN_SHD}} ({{ICON_SHD}}), then move to discard.',
+        '费用 1 {{TOKEN_RES}}。即时效果：获得 +2 {{TOKEN_SHD}}（{{ICON_SHD}}），随后置入弃牌堆。',
       testable: true,
     },
     {
@@ -49,7 +49,7 @@ export const REFERENCE_DUEL_CLAUSES: ClausesDocument = {
       category: 'card',
       titleTemplate: '{{CARD_03}}',
       ruleTemplate:
-        'Costs 0 {{TOKEN_RES}}. Instant effect: gain +1 {{TOKEN_RES}} ({{ICON_RES}}), then move to discard.',
+        '费用 0 {{TOKEN_RES}}。即时效果：获得 +1 {{TOKEN_RES}}（{{ICON_RES}}），随后置入弃牌堆。',
       testable: true,
     },
     {
@@ -57,7 +57,7 @@ export const REFERENCE_DUEL_CLAUSES: ClausesDocument = {
       category: 'card',
       titleTemplate: '{{CARD_04}}',
       ruleTemplate:
-        'Costs 2 {{TOKEN_RES}}. Permanent unit deployed exclusively to {{ZONE_FRONTLINE}}. At owner END phase, deals 1 {{ICON_ATK}} damage to the opponent.',
+        '费用 2 {{TOKEN_RES}}。常驻单位，仅可部署至{{ZONE_FRONTLINE}}。在己方回合结束阶段，对对手造成 1 点{{ICON_ATK}}伤害。',
       testable: true,
     },
     {
@@ -65,7 +65,7 @@ export const REFERENCE_DUEL_CLAUSES: ClausesDocument = {
       category: 'card',
       titleTemplate: '{{CARD_05}}',
       ruleTemplate:
-        'Costs 2 {{TOKEN_RES}}. Permanent unit deployed exclusively to {{ZONE_RESERVE}}. At owner END phase, grants +1 {{TOKEN_RES}} ({{ICON_RES}}) to the owner.',
+        '费用 2 {{TOKEN_RES}}。常驻单位，仅可部署至{{ZONE_RESERVE}}。在己方回合结束阶段，为己方提供 +1 {{TOKEN_RES}}（{{ICON_RES}}）。',
       testable: true,
     },
     {
@@ -73,31 +73,31 @@ export const REFERENCE_DUEL_CLAUSES: ClausesDocument = {
       category: 'card',
       titleTemplate: '{{CARD_06}}',
       ruleTemplate:
-        'Costs 2 {{TOKEN_RES}}. Instant effect: draw up to 2 cards (reshuffling discard when deck is empty and stopping at hand limit 6), then move to discard.',
+        '费用 2 {{TOKEN_RES}}。即时效果：至多抽取 2 张牌（牌库空时洗回弃牌堆，受手牌上限 6 张限制），随后置入弃牌堆。',
       testable: true,
     },
     {
       clauseId: 'R-END-01',
       category: 'end',
-      titleTemplate: 'End Phase Resolution & Turn Handoff',
+      titleTemplate: '结束阶段结算与回合轮换',
       ruleTemplate:
-        'In END phase, resolve active player {{ZONE_FRONTLINE}} cards (1 {{ICON_ATK}} each: opponent {{TOKEN_SHD}} absorbs before {{TOKEN_HP}}) and {{ZONE_RESERVE}} cards (+1 {{TOKEN_RES}} each), then advance turn to the other player (or increment round after player 2).',
+        '在 END 阶段，结算当前行动玩家{{ZONE_FRONTLINE}}单位（每张造成 1 点{{ICON_ATK}}伤害：对手{{TOKEN_SHD}}先于{{TOKEN_HP}}吸收）与{{ZONE_RESERVE}}单位（每张提供 +1 {{TOKEN_RES}}），随后轮换至另一名玩家行动（2 号玩家结束后轮次 +1）。',
       testable: true,
     },
     {
       clauseId: 'R-END-02',
       category: 'end',
-      titleTemplate: 'Victory & Draw Termination',
+      titleTemplate: '胜负判定与终局',
       ruleTemplate:
-        'The match terminates immediately when either player {{TOKEN_HP}} reaches 0 or upon completion of 8 full rounds. Higher remaining {{TOKEN_HP}} wins; tied {{TOKEN_HP}} results in a draw. No actions are permitted after termination.',
+        '当任一玩家{{TOKEN_HP}}降至 0 或完成全部 8 个完整轮次时，对局立即结束。剩余{{TOKEN_HP}}较高者获胜；{{TOKEN_HP}}相同时判定为平局。终局后禁止一切行动。',
       testable: true,
     },
     {
       clauseId: 'R-VIEW-01',
       category: 'view',
-      titleTemplate: 'Hidden Information Projection',
+      titleTemplate: '隐匿信息视角裁剪',
       ruleTemplate:
-        'projectPlayerView(state, viewerId) must hide opponent hand card instanceIds (exposing only opponentHandCount) and both players deck orders (exposing only deckCount). Unknown or spectator viewerIds must receive neither player hand.',
+        'projectPlayerView(state, viewerId) 必须隐藏对手手牌的 instanceId（仅暴露 opponentHandCount）以及双方牌库顺序（仅暴露 deckCount）。未知视角或观战者均不得获取任何一方手牌。',
       testable: true,
     },
   ],
@@ -106,76 +106,76 @@ export const REFERENCE_DUEL_CLAUSES: ClausesDocument = {
 export const REFERENCE_DUEL_PUBLIC_SUMMARY: PublicSummaryDocument = {
   gameId: 'reference-duel',
   schemaVersion: 1,
-  titleTemplate: '{{GAME_TITLE}} — Rules Summary',
+  titleTemplate: '{{GAME_TITLE}} — 规则摘要',
   sections: [
     {
       clauseId: 'R-SETUP-01',
-      headingTemplate: 'Setup',
+      headingTemplate: '开局设置',
       summaryTemplate:
-        'Each player starts with 10 {{TOKEN_HP}}, 2 {{TOKEN_RES}}, 0 {{TOKEN_SHD}}, an 18-card deck (3 each of {{CARD_01}}..{{CARD_06}}), and 3 cards in hand.',
+        '每位玩家开局 10 {{TOKEN_HP}}、2 {{TOKEN_RES}}、0 {{TOKEN_SHD}}，18 张牌库（{{CARD_01}}..{{CARD_06}}各 3 张）及 3 张初始手牌。',
     },
     {
       clauseId: 'R-TURN-01',
-      headingTemplate: 'Roll Phase',
+      headingTemplate: '掷骰阶段',
       summaryTemplate:
-        'Roll 1d6 ({{DIE_1_FACE_1}}..{{DIE_1_FACE_6}}): 1-2 = +1 {{TOKEN_RES}}, 3-4 = +2 {{TOKEN_RES}}, 5 = +1 {{TOKEN_SHD}}, 6 = +1 {{TOKEN_RES}} & +1 {{TOKEN_SHD}}.',
+        '投掷 1d6（{{DIE_1_FACE_1}}..{{DIE_1_FACE_6}}）：1-2 = +1 {{TOKEN_RES}}，3-4 = +2 {{TOKEN_RES}}，5 = +1 {{TOKEN_SHD}}，6 = +1 {{TOKEN_RES}} 且 +1 {{TOKEN_SHD}}。',
     },
     {
       clauseId: 'R-TURN-02',
-      headingTemplate: 'Main Phase',
+      headingTemplate: '主阶段',
       summaryTemplate:
-        'Play cards by paying {{TOKEN_RES}}, optionally use DRAW_CARD once per turn (1 {{TOKEN_RES}}, max hand 6, auto-reshuffle discard), or END_MAIN.',
+        '支付{{TOKEN_RES}}打出手牌，每回合可选 1 次 DRAW_CARD（1 {{TOKEN_RES}}，手牌上限 6，牌库空时自动洗回弃牌堆），或执行 END_MAIN。',
     },
     {
       clauseId: 'R-CARD-01',
-      headingTemplate: '{{CARD_01}} (Cost 2)',
+      headingTemplate: '{{CARD_01}}（费用 2）',
       summaryTemplate:
-        'Instant: deal 3 {{ICON_ATK}} damage ({{TOKEN_SHD}} absorbs first, then {{TOKEN_HP}}).',
+        '即时：造成 3 点{{ICON_ATK}}伤害（先扣{{TOKEN_SHD}}，再扣{{TOKEN_HP}}）。',
     },
     {
       clauseId: 'R-CARD-02',
-      headingTemplate: '{{CARD_02}} (Cost 1)',
-      summaryTemplate: 'Instant: gain +2 {{TOKEN_SHD}} ({{ICON_SHD}}).',
+      headingTemplate: '{{CARD_02}}（费用 1）',
+      summaryTemplate: '即时：获得 +2 {{TOKEN_SHD}}（{{ICON_SHD}}）。',
     },
     {
       clauseId: 'R-CARD-03',
-      headingTemplate: '{{CARD_03}} (Cost 0)',
-      summaryTemplate: 'Instant: gain +1 {{TOKEN_RES}} ({{ICON_RES}}).',
+      headingTemplate: '{{CARD_03}}（费用 0）',
+      summaryTemplate: '即时：获得 +1 {{TOKEN_RES}}（{{ICON_RES}}）。',
     },
     {
       clauseId: 'R-CARD-04',
-      headingTemplate: '{{CARD_04}} (Cost 2)',
+      headingTemplate: '{{CARD_04}}（费用 2）',
       summaryTemplate:
-        'Deploy to {{ZONE_FRONTLINE}}: deals 1 {{ICON_ATK}} damage at the end of each of your turns.',
+        '部署至{{ZONE_FRONTLINE}}：己方回合结束时造成 1 点{{ICON_ATK}}伤害。',
     },
     {
       clauseId: 'R-CARD-05',
-      headingTemplate: '{{CARD_05}} (Cost 2)',
+      headingTemplate: '{{CARD_05}}（费用 2）',
       summaryTemplate:
-        'Deploy to {{ZONE_RESERVE}}: grants +1 {{TOKEN_RES}} ({{ICON_RES}}) at the end of each of your turns.',
+        '部署至{{ZONE_RESERVE}}：己方回合结束时获得 +1 {{TOKEN_RES}}（{{ICON_RES}}）。',
     },
     {
       clauseId: 'R-CARD-06',
-      headingTemplate: '{{CARD_06}} (Cost 2)',
-      summaryTemplate: 'Instant: draw up to 2 cards (up to hand limit 6).',
+      headingTemplate: '{{CARD_06}}（费用 2）',
+      summaryTemplate: '即时：至多抽取 2 张牌（受手牌上限 6 张限制）。',
     },
     {
       clauseId: 'R-END-01',
-      headingTemplate: 'End Phase',
+      headingTemplate: '结束阶段',
       summaryTemplate:
-        'Resolve {{ZONE_FRONTLINE}} damage and {{ZONE_RESERVE}} gains, then pass turn to the opponent.',
+        '结算{{ZONE_FRONTLINE}}伤害与{{ZONE_RESERVE}}资源收益，随后轮换至对手回合。',
     },
     {
       clauseId: 'R-END-02',
-      headingTemplate: 'Winning the Match',
+      headingTemplate: '胜负与终局',
       summaryTemplate:
-        'Match ends immediately at 0 {{TOKEN_HP}} or after 8 full rounds. Higher {{TOKEN_HP}} wins; equal {{TOKEN_HP}} is a draw.',
+        '任一方{{TOKEN_HP}}归零或满 8 轮立即结束；{{TOKEN_HP}}高者胜，相同则平局。',
     },
     {
       clauseId: 'R-VIEW-01',
-      headingTemplate: 'Hidden Information',
+      headingTemplate: '隐匿信息',
       summaryTemplate:
-        'Opponent hands and both decks remain hidden; only hand counts and deck counts are visible.',
+        '对手手牌与双方牌库顺序保持隐匿，仅公开手牌数与牌库余量。',
     },
   ],
 };
