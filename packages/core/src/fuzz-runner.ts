@@ -2,7 +2,7 @@ import type { BotStrategy } from './bot.js';
 import { computeStateHash } from './hash.js';
 import { createPrng } from './prng.js';
 import { exportReplaySnapshot, verifyReplay, type ReplayActionEntry } from './replay.js';
-import type { GameAction, GameConfig, GameDefinition } from './types.js';
+import { resolveActivePlayerIds, type GameAction, type GameConfig, type GameDefinition } from './types.js';
 
 export type FuzzFailureKind =
   | 'exception'
@@ -105,12 +105,18 @@ export function runSingleFuzzGame<TState, TAction extends GameAction, TView>(
       break;
     }
 
-    const activeCall = guard(step, 'getActivePlayerId threw', () => def.getActivePlayerId(state));
+    const activeCall = guard(step, 'resolveActivePlayerIds threw', () =>
+      resolveActivePlayerIds(def, state),
+    );
     if (!activeCall.ok) return activeCall.result;
-    const activePlayerId = activeCall.value;
-    if (activePlayerId === null) {
-      return fail(gameIndex, seed, step, 'deadlock', 'getActivePlayerId returned null while unresolved');
+    const activeIds = activeCall.value;
+    if (activeIds.length === 0) {
+      return fail(gameIndex, seed, step, 'deadlock', 'resolveActivePlayerIds returned empty while unresolved');
     }
+    const activePlayerId =
+      activeIds.length === 1
+        ? (activeIds[0] as string)
+        : (activeIds[botPrng.nextInt(0, activeIds.length - 1)] as string);
 
     const turnCall = guard(step, 'View/legalActions threw', () => ({
       view: def.projectPlayerView(state, activePlayerId),

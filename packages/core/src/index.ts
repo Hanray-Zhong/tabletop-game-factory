@@ -1,11 +1,12 @@
-export type {
-  ApplyResult,
-  DomainEvent,
-  GameAction,
-  GameConfig,
-  GameDefinition,
-  GameOutcome,
-  ValidationResult,
+export {
+  resolveActivePlayerIds,
+  type ApplyResult,
+  type DomainEvent,
+  type GameAction,
+  type GameConfig,
+  type GameDefinition,
+  type GameOutcome,
+  type ValidationResult,
 } from './types.js';
 
 export { createPrng, fnv1a32, type SeededPrng } from './prng.js';
