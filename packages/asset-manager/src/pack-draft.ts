@@ -54,7 +54,8 @@ function extensionForMime(mimeType: DraftSlotEntry['mimeType']): string {
 export function packToDraftEntries(pack: TgpPackData): Record<string, DraftSlotEntry> {
   const entries: Record<string, DraftSlotEntry> = {};
   for (const [slotId, image] of Object.entries(pack.images)) {
-    const crop = cropMetaToAdjustment(image.cropMeta);
+    const isBakedRaster = image.mimeType !== 'image/svg+xml';
+    const crop = isBakedRaster ? { ...DEFAULT_CROP } : cropMetaToAdjustment(image.cropMeta);
     const copy = copyUint8Array(image.bytes);
     entries[slotId] = {
       slotId,
@@ -64,12 +65,43 @@ export function packToDraftEntries(pack: TgpPackData): Record<string, DraftSlotE
       sourceMimeType: image.mimeType,
       crop,
       cropMeta: image.cropMeta ?? computeCropMeta(crop),
+      needsCropFlush: false,
       ...(image.renderMode && image.renderMode !== pack.manifest.defaultRenderMode
         ? { renderMode: image.renderMode }
         : {}),
     };
   }
   return entries;
+}
+
+export async function flushDraftEntriesNormalization(
+  slots: readonly AssetSlotSpec[],
+  entries: Record<string, DraftSlotEntry>,
+  cropRevisions: Record<string, number>,
+): Promise<Record<string, DraftSlotEntry>> {
+  const slotById = new Map(slots.map((slot) => [slot.slotId, slot]));
+  const result: Record<string, DraftSlotEntry> = { ...entries };
+  for (const [slotId, entry] of Object.entries(entries)) {
+    if (!entry.needsCropFlush) continue;
+    const slot = slotById.get(slotId);
+    if (!slot) continue;
+    const targetRev = cropRevisions[slotId] ?? 0;
+    cropRevisions[slotId] = targetRev + 1;
+    const normalized = await normalizeImageForSlot(
+      entry.sourceBytes,
+      entry.sourceMimeType,
+      slot.aspectRatio,
+      entry.crop,
+    );
+    result[slotId] = {
+      ...entry,
+      bytes: normalized.bytes,
+      mimeType: normalized.mimeType,
+      cropMeta: normalized.cropMeta,
+      needsCropFlush: false,
+    };
+  }
+  return result;
 }
 
 export function buildEphemeralPreviewPack(
@@ -168,6 +200,7 @@ export async function createDraftEntryFromFile(
     sourceMimeType,
     crop,
     cropMeta: normalized.cropMeta,
+    needsCropFlush: false,
     ...(existingRenderMode ? { renderMode: existingRenderMode } : {}),
   };
 }

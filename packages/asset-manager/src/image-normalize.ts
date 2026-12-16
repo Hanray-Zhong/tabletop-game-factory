@@ -13,6 +13,19 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
+function formatTransformPct(value: number): string {
+  const rounded = Number(value.toFixed(4));
+  return `${Math.abs(rounded) < 1e-6 ? 0 : rounded}%`;
+}
+
+export function computePreviewTransform(crop: CropAdjustment): string {
+  const zoom = clamp(crop.zoom, 1, 3);
+  const maxShift = (1 - 1 / zoom) * 100;
+  const tx = formatTransformPct(-clamp(crop.offsetX, -0.5, 0.5) * maxShift);
+  const ty = formatTransformPct(-clamp(crop.offsetY, -0.5, 0.5) * maxShift);
+  return `scale(${zoom}) translate(${tx}, ${ty})`;
+}
+
 export function copyUint8Array(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
   const copy = new Uint8Array(new ArrayBuffer(bytes.byteLength));
   copy.set(bytes);
@@ -69,16 +82,20 @@ export function cropMetaToAdjustment(cropMeta?: CropMeta): CropAdjustment {
   return { zoom, offsetX, offsetY };
 }
 
-export async function readFileAsBytes(file: File): Promise<Uint8Array> {
-  if (typeof file.arrayBuffer === 'function') {
-    return new Uint8Array(await file.arrayBuffer());
+export async function readBlobAsBytes(blob: Blob, label = 'blob'): Promise<Uint8Array> {
+  if (typeof blob.arrayBuffer === 'function') {
+    return new Uint8Array(await blob.arrayBuffer());
   }
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(new Uint8Array(reader.result as ArrayBuffer));
-    reader.onerror = () => reject(reader.error ?? new Error(`Failed to read file "${file.name}"`));
-    reader.readAsArrayBuffer(file);
+    reader.onerror = () => reject(reader.error ?? new Error(`Failed to read ${label}`));
+    reader.readAsArrayBuffer(blob);
   });
+}
+
+export async function readFileAsBytes(file: File): Promise<Uint8Array> {
+  return readBlobAsBytes(file, `file "${file.name}"`);
 }
 
 export function inferMimeTypeFromFile(file: File): string {
@@ -150,7 +167,7 @@ async function renderCanvasCrop(
       canvas.toBlob((result) => resolve(result), 'image/webp', 0.92);
     });
     if (!outBlob) return null;
-    const outBytes = new Uint8Array(await outBlob.arrayBuffer());
+    const outBytes = await readBlobAsBytes(outBlob, 'canvas output');
     return {
       bytes: outBytes,
       mimeType: outBlob.type === 'image/png' ? 'image/png' : 'image/webp',

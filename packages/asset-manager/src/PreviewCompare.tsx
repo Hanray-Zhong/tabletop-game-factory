@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   createAssetResolver,
   createStringResolver,
@@ -26,6 +26,12 @@ export interface PreviewCompareProps {
   isDraftDirty: boolean;
 }
 
+interface ResolvedPreviewPair {
+  slotId: string;
+  placeholderAsset: ResolvedAsset;
+  packedAsset: ResolvedAsset;
+}
+
 export const PreviewCompare: React.FC<PreviewCompareProps> = ({
   game,
   selectedSlotId,
@@ -37,14 +43,25 @@ export const PreviewCompare: React.FC<PreviewCompareProps> = ({
     [game.slots.slots, selectedSlotId],
   );
 
-  const placeholderResolver = useMemo(() => createAssetResolver(game.slots, null), [game.slots]);
-  const packedResolver = useMemo(
-    () => createAssetResolver(game.slots, previewPack),
-    [game.slots, previewPack],
-  );
+  const [resolvedPair, setResolvedPair] = useState<ResolvedPreviewPair | null>(null);
 
-  useEffect(() => () => placeholderResolver.dispose(), [placeholderResolver]);
-  useEffect(() => () => packedResolver.dispose(), [packedResolver]);
+  useEffect(() => {
+    if (!targetSlot) {
+      setResolvedPair(null);
+      return undefined;
+    }
+    const placeholderResolver = createAssetResolver(game.slots, null);
+    const packedResolver = createAssetResolver(game.slots, previewPack);
+    setResolvedPair({
+      slotId: targetSlot.slotId,
+      placeholderAsset: placeholderResolver.resolve(targetSlot.slotId),
+      packedAsset: packedResolver.resolve(targetSlot.slotId),
+    });
+    return () => {
+      placeholderResolver.dispose();
+      packedResolver.dispose();
+    };
+  }, [game.slots, previewPack, targetSlot]);
 
   const placeholderStrings = useMemo(
     () => createStringResolver(game.slots.defaultStrings),
@@ -63,8 +80,10 @@ export const PreviewCompare: React.FC<PreviewCompareProps> = ({
     );
   }
 
-  const placeholderAsset = placeholderResolver.resolve(targetSlot.slotId);
-  const packedAsset = packedResolver.resolve(targetSlot.slotId);
+  const fallbackPlaceholder: ResolvedAsset = { mode: 'placeholder', slot: targetSlot };
+  const matchesCurrent = resolvedPair?.slotId === targetSlot.slotId;
+  const placeholderAsset = matchesCurrent ? resolvedPair.placeholderAsset : fallbackPlaceholder;
+  const packedAsset = matchesCurrent ? resolvedPair.packedAsset : fallbackPlaceholder;
   const packedModeLabel =
     packedAsset.mode === 'placeholder' ? 'placeholder fallback' : packedAsset.renderMode;
 

@@ -17,6 +17,7 @@ import {
   buildEncodedPackArchive,
   buildEphemeralPreviewPack,
   createDraftEntryFromFile,
+  flushDraftEntriesNormalization,
   matchBatchFilesToSlots,
   packToDraftEntries,
   triggerArchiveDownload,
@@ -40,6 +41,8 @@ export function useAssetManagerState(params: {
     () => games.find((g) => g.gameId === selectedGameId) ?? games[0] ?? null,
     [games, selectedGameId],
   );
+  const activeGameId = currentGame?.gameId ?? '';
+
   const [selectedSlotId, setSelectedSlotId] = useState<string | null>(
     currentGame?.slots.slots[0]?.slotId ?? null,
   );
@@ -54,15 +57,33 @@ export function useAssetManagerState(params: {
   const [draftDirty, setDraftDirty] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  const currentGameRef = useRef(currentGame);
+  currentGameRef.current = currentGame;
+  const activeGameIdRef = useRef(activeGameId);
+  activeGameIdRef.current = activeGameId;
   const draftDirtyRef = useRef(draftDirty);
   draftDirtyRef.current = draftDirty;
+  const draftEntriesRef = useRef(draftEntries);
+  draftEntriesRef.current = draftEntries;
   const cropRevisionRef = useRef<Record<string, number>>({});
 
+  const commitDraftEntries = useCallback(
+    (updater: (prev: Record<string, DraftSlotEntry>) => Record<string, DraftSlotEntry>) => {
+      const next = updater(draftEntriesRef.current);
+      draftEntriesRef.current = next;
+      setDraftEntries(next);
+    },
+    [],
+  );
+
   const syncFromPack = useCallback((pack: TgpPackData | null, game: AssetManagerGameEntry) => {
+    const entries = pack ? packToDraftEntries(pack) : {};
+    draftEntriesRef.current = entries;
+    setDraftEntries(entries);
     setDraftPackName(pack ? pack.manifest.name : `${game.title} Custom Pack`);
     setDraftRenderMode(pack ? pack.manifest.defaultRenderMode : 'artwork-only');
-    setDraftEntries(pack ? packToDraftEntries(pack) : {});
     setDraftStrings(pack ? { ...pack.strings } : {});
+    draftDirtyRef.current = false;
     setDraftDirty(false);
   }, []);
 
@@ -72,6 +93,7 @@ export function useAssetManagerState(params: {
         storage.listPacks(game.gameId),
         storage.getActivePack(game.gameId),
       ]);
+      if (activeGameIdRef.current !== game.gameId) return;
       setInstalledPacks(packs);
       setActivePack(loadedActive);
       if (forceSyncDraft || !draftDirtyRef.current) syncFromPack(loadedActive, game);
@@ -80,27 +102,28 @@ export function useAssetManagerState(params: {
   );
 
   useEffect(() => {
-    if (!currentGame) return;
+    const targetGame = currentGameRef.current;
+    if (!targetGame || !activeGameId) return;
     let cancelled = false;
-    setSelectedSlotId(currentGame.slots.slots[0]?.slotId ?? null);
+    setSelectedSlotId(targetGame.slots.slots[0]?.slotId ?? null);
     setErrorMessage(null);
-    setDraftDirty(false);
     draftDirtyRef.current = false;
+    setDraftDirty(false);
 
     void (async () => {
       const [packs, loadedActive] = await Promise.all([
-        storage.listPacks(currentGame.gameId),
-        storage.getActivePack(currentGame.gameId),
+        storage.listPacks(activeGameId),
+        storage.getActivePack(activeGameId),
       ]);
-      if (cancelled) return;
+      if (cancelled || activeGameIdRef.current !== activeGameId) return;
       setInstalledPacks(packs);
       setActivePack(loadedActive);
-      if (!draftDirtyRef.current) syncFromPack(loadedActive, currentGame);
+      if (!draftDirtyRef.current) syncFromPack(loadedActive, currentGameRef.current ?? targetGame);
     })();
     return () => {
       cancelled = true;
     };
-  }, [currentGame, storage, syncFromPack]);
+  }, [activeGameId, storage, syncFromPack]);
 
   const draftStringResolver = useMemo(
     () =>
@@ -121,13 +144,7 @@ export function useAssetManagerState(params: {
   const previewPack = useMemo(() => {
     if (!currentGame) return null;
     if (!draftDirty) return activePack;
-    return buildEphemeralPreviewPack(
-      currentGame,
-      draftPackName,
-      draftRenderMode,
-      draftEntries,
-      draftStrings,
-    );
+    return buildEphemeralPreviewPack(currentGame, draftPackName, draftRenderMode, draftEntries, draftStrings);
   }, [activePack, currentGame, draftDirty, draftEntries, draftPackName, draftRenderMode, draftStrings]);
 
   const handleSelectGame = (gameId: string): void => {
@@ -136,10 +153,11 @@ export function useAssetManagerState(params: {
     setSelectedSlotId(nextGame?.slots.slots[0]?.slotId ?? null);
     setInstalledPacks([]);
     setActivePack(null);
+    draftEntriesRef.current = {};
     setDraftEntries({});
     setDraftStrings({});
-    setDraftDirty(false);
     draftDirtyRef.current = false;
+    setDraftDirty(false);
     setErrorMessage(null);
   };
 
@@ -154,54 +172,61 @@ export function useAssetManagerState(params: {
 
   const handleUploadSlotImage = (slotId: string, file: File): Promise<void> =>
     runPackAction(async () => {
-      const slot = currentGame?.slots.slots.find((item) => item.slotId === slotId);
+      const slot = currentGameRef.current?.slots.slots.find((item) => item.slotId === slotId);
       if (!slot) return;
-      const existingMode = Object.hasOwn(draftEntries, slotId)
-        ? draftEntries[slotId]?.renderMode
+      const existingMode = Object.hasOwn(draftEntriesRef.current, slotId)
+        ? draftEntriesRef.current[slotId]?.renderMode
         : undefined;
       const entry = await createDraftEntryFromFile(slot, file, existingMode);
-      setDraftEntries((prev) => ({ ...prev, [slot.slotId]: entry }));
+      commitDraftEntries((prev) => ({ ...prev, [slot.slotId]: entry }));
       setDraftDirty(true);
     }, 'Failed to load slot artwork');
 
   const handleBatchUpload = async (fileList: FileList): Promise<void> => {
-    if (!currentGame) return;
-    const { boundEntries, unmatched, firstMatchedId } = await matchBatchFilesToSlots(
-      currentGame.slots.slots,
-      fileList,
-      draftEntries,
-    );
-    if (Object.keys(boundEntries).length > 0) {
-      setDraftEntries((prev) => ({ ...prev, ...boundEntries }));
-      setDraftDirty(true);
+    const game = currentGameRef.current;
+    if (!game) return;
+    try {
+      const { boundEntries, unmatched, firstMatchedId } = await matchBatchFilesToSlots(
+        game.slots.slots,
+        fileList,
+        draftEntriesRef.current,
+      );
+      if (Object.keys(boundEntries).length > 0) {
+        commitDraftEntries((prev) => ({ ...prev, ...boundEntries }));
+        setDraftDirty(true);
+      }
+      if (firstMatchedId) setSelectedSlotId(firstMatchedId);
+      setErrorMessage(unmatched.length > 0 ? `Unmatched files (no matching slotId): ${unmatched.join(', ')}` : null);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Failed to read uploaded artwork');
     }
-    if (firstMatchedId) setSelectedSlotId(firstMatchedId);
-    setErrorMessage(unmatched.length > 0 ? `Unmatched files (no matching slotId): ${unmatched.join(', ')}` : null);
   };
 
   const handleChangeCrop = (slotId: string, crop: CropAdjustment): void => {
-    const slot = currentGame?.slots.slots.find((item) => item.slotId === slotId);
-    const current = Object.hasOwn(draftEntries, slotId) ? draftEntries[slotId] : undefined;
+    const slot = currentGameRef.current?.slots.slots.find((item) => item.slotId === slotId);
+    const current = Object.hasOwn(draftEntriesRef.current, slotId) ? draftEntriesRef.current[slotId] : undefined;
     if (!slot || !current) return;
     const cropMeta = computeCropMeta(crop);
-    setDraftEntries((prev) => {
+    commitDraftEntries((prev) => {
       const target = prev[slotId];
-      return target ? { ...prev, [slotId]: { ...target, crop, cropMeta } } : prev;
+      return target ? { ...prev, [slotId]: { ...target, crop, cropMeta, needsCropFlush: true } } : prev;
     });
     setDraftDirty(true);
     const nextRev = (cropRevisionRef.current[slotId] ?? 0) + 1;
     cropRevisionRef.current[slotId] = nextRev;
     void normalizeImageForSlot(current.sourceBytes, current.sourceMimeType, slot.aspectRatio, crop).then((res) => {
       if (cropRevisionRef.current[slotId] !== nextRev) return;
-      setDraftEntries((prev) => {
+      commitDraftEntries((prev) => {
         const target = prev[slotId];
-        return target ? { ...prev, [slotId]: { ...target, bytes: res.bytes, mimeType: res.mimeType } } : prev;
+        return target
+          ? { ...prev, [slotId]: { ...target, bytes: res.bytes, mimeType: res.mimeType, needsCropFlush: false } }
+          : prev;
       });
     });
   };
 
   const handleChangeSlotRenderMode = (slotId: string, mode: RenderMode | undefined): void => {
-    setDraftEntries((prev) => {
+    commitDraftEntries((prev) => {
       const target = prev[slotId];
       if (!target) return prev;
       const updated: DraftSlotEntry = { ...target };
@@ -213,7 +238,7 @@ export function useAssetManagerState(params: {
   };
 
   const handleClearSlotImage = (slotId: string): void => {
-    setDraftEntries((prev) => {
+    commitDraftEntries((prev) => {
       const next = { ...prev };
       delete next[slotId];
       return next;
@@ -231,64 +256,76 @@ export function useAssetManagerState(params: {
     setDraftDirty(true);
   };
 
+  const prepareEncodedArchive = async (
+    game: AssetManagerGameEntry,
+  ): Promise<{ packId: string; bytes: Uint8Array }> => {
+    const flushed = await flushDraftEntriesNormalization(
+      game.slots.slots,
+      draftEntriesRef.current,
+      cropRevisionRef.current,
+    );
+    commitDraftEntries((prev) => {
+      const merged = { ...prev };
+      for (const [slotId, entry] of Object.entries(flushed)) {
+        if (Object.hasOwn(prev, slotId) && prev[slotId]?.crop === entry.crop) merged[slotId] = entry;
+      }
+      return merged;
+    });
+    return buildEncodedPackArchive({
+      game,
+      packName: draftPackName,
+      defaultRenderMode: draftRenderMode,
+      entries: flushed,
+      strings: draftStrings,
+      activePack,
+    });
+  };
+
   const handleActivatePack = (): Promise<void> =>
     runPackAction(async () => {
-      if (!currentGame) return;
-      const { bytes } = await buildEncodedPackArchive({
-        game: currentGame,
-        packName: draftPackName,
-        defaultRenderMode: draftRenderMode,
-        entries: draftEntries,
-        strings: draftStrings,
-        activePack,
-      });
-      const summary = await storage.importPack(bytes, currentGame.gameId, currentGame.slots.schemaVersion, {
-        activate: true,
-      });
-      await reloadStorageState(currentGame, true);
-      onPackActivated?.(currentGame.gameId, summary.packId);
+      const game = currentGameRef.current;
+      if (!game) return;
+      const { bytes } = await prepareEncodedArchive(game);
+      const summary = await storage.importPack(bytes, game.gameId, game.slots.schemaVersion, { activate: true });
+      await reloadStorageState(game, true);
+      onPackActivated?.(game.gameId, summary.packId);
     }, 'Failed to activate resource pack');
 
   const handleExportTgp = (): Promise<void> =>
     runPackAction(async () => {
-      if (!currentGame) return;
-      const { packId, bytes } = await buildEncodedPackArchive({
-        game: currentGame,
-        packName: draftPackName,
-        defaultRenderMode: draftRenderMode,
-        entries: draftEntries,
-        strings: draftStrings,
-        activePack,
-      });
+      const game = currentGameRef.current;
+      if (!game) return;
+      const { packId, bytes } = await prepareEncodedArchive(game);
       triggerArchiveDownload(packId, bytes);
     }, 'Failed to export .tgp archive');
 
   const handleImportTgp = (file: File): Promise<void> =>
     runPackAction(async () => {
-      if (!currentGame) return;
+      const game = currentGameRef.current;
+      if (!game) return;
       const bytes = await readFileAsBytes(file);
-      const summary = await storage.importPack(bytes, currentGame.gameId, currentGame.slots.schemaVersion, {
-        activate: true,
-      });
-      await reloadStorageState(currentGame, true);
-      onPackActivated?.(currentGame.gameId, summary.packId);
+      const summary = await storage.importPack(bytes, game.gameId, game.slots.schemaVersion, { activate: true });
+      await reloadStorageState(game, true);
+      onPackActivated?.(game.gameId, summary.packId);
     }, 'Invalid .tgp pack');
 
   const handleSelectPack = (packId: string): Promise<void> =>
     runPackAction(async () => {
-      if (!currentGame) return;
-      await storage.setActivePack(currentGame.gameId, packId);
-      await reloadStorageState(currentGame, true);
-      onPackActivated?.(currentGame.gameId, packId);
+      const game = currentGameRef.current;
+      if (!game) return;
+      await storage.setActivePack(game.gameId, packId);
+      await reloadStorageState(game, true);
+      onPackActivated?.(game.gameId, packId);
     }, 'Failed to switch active pack');
 
   const handleUninstallActivePack = (): Promise<void> =>
     runPackAction(async () => {
-      if (!currentGame) return;
-      if (activePack) await storage.deletePack(currentGame.gameId, activePack.manifest.packId);
-      else await storage.setActivePack(currentGame.gameId, null);
-      await reloadStorageState(currentGame, true);
-      onPackActivated?.(currentGame.gameId, null);
+      const game = currentGameRef.current;
+      if (!game) return;
+      if (activePack) await storage.deletePack(game.gameId, activePack.manifest.packId);
+      else await storage.setActivePack(game.gameId, null);
+      await reloadStorageState(game, true);
+      onPackActivated?.(game.gameId, null);
     }, 'Failed to uninstall active pack');
 
   return {

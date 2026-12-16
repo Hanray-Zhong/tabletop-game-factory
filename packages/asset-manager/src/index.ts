@@ -15,6 +15,7 @@ export {
 } from './CropAlignEditor.js';
 export {
   computeCropMeta,
+  computePreviewTransform,
   cropMetaToAdjustment,
   DEFAULT_CROP,
   normalizeImageForSlot,

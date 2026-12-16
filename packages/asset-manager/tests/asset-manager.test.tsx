@@ -1,8 +1,10 @@
+import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {
   createMemoryPackStorage,
+  createTgpPackData,
   decodeAndVerifyTgpPack,
   encodeTgpPack,
   generateMockPacks,
@@ -14,7 +16,7 @@ import {
   renderReferenceDuelSlotPreview,
 } from '@game/reference-duel-assets';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AssetManagerPage, type AssetManagerGameEntry } from '../src/index.js';
+import { AssetManagerPage, PreviewCompare, type AssetManagerGameEntry } from '../src/index.js';
 
 const SECOND_GAME_SLOTS: GameSlotsManifest = validateSlotsManifest({
   gameId: 'grid-skirmish',
@@ -370,5 +372,278 @@ describe('@factory/asset-manager AssetManagerPage', () => {
     expect(
       screen.getByTestId('am-preview-packed').querySelector('[data-render-mode="placeholder"]'),
     ).not.toBeNull();
+  });
+
+  it('resets draft zoom to 1 for reloaded baked raster .tgp while restoring SVG crop and exact CSS translate math', async () => {
+    const user = userEvent.setup();
+    const storage = createMemoryPackStorage();
+
+    // Pre-seed a pack containing a baked PNG (cropMeta.scale = 1.5) and an unbaked SVG (cropMeta.scale = 2)
+    const bakedPack = await createTgpPackData({
+      packId: 'baked-raster-pack',
+      gameId: 'reference-duel',
+      schemaVersion: 1,
+      name: 'Baked Raster Pack',
+      version: '1.0.0',
+      defaultRenderMode: 'artwork-only',
+      entries: [
+        {
+          slotId: 'CARD_01',
+          mimeType: 'image/png',
+          bytes: new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]),
+          cropMeta: { x: 0.1667, y: 0.1667, width: 0.6667, height: 0.6667, scale: 1.5 },
+        },
+        {
+          slotId: 'CARD_02',
+          mimeType: 'image/svg+xml',
+          bytes: new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"></svg>'),
+          cropMeta: { x: 0.5, y: 0.25, width: 0.5, height: 0.5, scale: 2 },
+        },
+      ],
+    });
+    await storage.importPack(encodeTgpPack(bakedPack), 'reference-duel', 1, { activate: true });
+
+    render(
+      <AssetManagerPage
+        games={SAMPLE_GAMES}
+        initialGameId="reference-duel"
+        storage={storage}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('am-active-pack')).toHaveTextContent('Baked Raster Pack');
+    });
+
+    // Important #1: baked PNG resets draft zoom to 1 (prevents double-zooming already cropped raster bytes)
+    const cropEditor = screen.getByTestId('am-crop-editor');
+    expect(screen.getByTestId('am-crop-zoom')).toHaveValue('1');
+    const card1Img = within(cropEditor).getByRole('img', { name: 'CARD_01' });
+    expect(card1Img.style.transform).toBe('scale(1) translate(0%, 0%)');
+
+    // Important #2: changing offsetX/offsetY at zoom=1 keeps 0% translation; zoom=2 & offsetX=0.5 produces scale(2) translate(-25%, 0%)
+    fireEvent.change(screen.getByTestId('am-crop-offset-x'), { target: { value: '0.4' } });
+    fireEvent.change(screen.getByTestId('am-crop-offset-y'), { target: { value: '-0.3' } });
+    expect(within(cropEditor).getByRole('img', { name: 'CARD_01' }).style.transform).toBe(
+      'scale(1) translate(0%, 0%)',
+    );
+
+    fireEvent.change(screen.getByTestId('am-crop-zoom'), { target: { value: '2' } });
+    fireEvent.change(screen.getByTestId('am-crop-offset-x'), { target: { value: '0.5' } });
+    fireEvent.change(screen.getByTestId('am-crop-offset-y'), { target: { value: '0' } });
+    expect(within(cropEditor).getByRole('img', { name: 'CARD_01' }).style.transform).toBe(
+      'scale(2) translate(-25%, 0%)',
+    );
+
+    // SVG entry restores non-default crop adjustment cleanly
+    await user.click(screen.getByTestId('am-slot-item-CARD_02'));
+    expect(screen.getByTestId('am-crop-zoom')).toHaveValue('2');
+    expect(within(cropEditor).getByRole('img', { name: 'CARD_02' }).style.transform).toBe(
+      'scale(2) translate(-25%, 0%)',
+    );
+  });
+
+  it('flushes pending async Canvas crops before activation and ignores stale out-of-order completions', async () => {
+    const user = userEvent.setup();
+    const storage = createMemoryPackStorage();
+
+    // Stub Canvas 2D + Image + URL.createObjectURL to simulate controllable async toBlob completions
+    let blobCallIndex = 0;
+    const pendingBlobs: Array<(bytes: Uint8Array<ArrayBuffer>) => void> = [];
+    const originalImage = globalThis.Image;
+    const originalGetContext = HTMLCanvasElement.prototype.getContext;
+    const originalToBlob = HTMLCanvasElement.prototype.toBlob;
+    const originalCreateUrl = Object.getOwnPropertyDescriptor(URL, 'createObjectURL');
+    const originalRevokeUrl = Object.getOwnPropertyDescriptor(URL, 'revokeObjectURL');
+
+    class MockImage {
+      naturalWidth = 400;
+      naturalHeight = 560;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_value: string) {
+        queueMicrotask(() => {
+          this.onload?.();
+        });
+      }
+    }
+
+    Object.defineProperty(globalThis, 'Image', { value: MockImage, configurable: true });
+    Object.defineProperty(URL, 'createObjectURL', {
+      value: vi.fn(() => 'blob:canvas-input'),
+      configurable: true,
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', {
+      value: vi.fn(),
+      configurable: true,
+    });
+    HTMLCanvasElement.prototype.getContext = vi.fn(() => ({
+      clearRect: vi.fn(),
+      drawImage: vi.fn(),
+    })) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.toBlob = vi.fn(function (
+      this: HTMLCanvasElement,
+      callback: BlobCallback,
+    ) {
+      const idx = ++blobCallIndex;
+      if (idx === 1) {
+        // Initial upload normalization completes immediately
+        callback(new Blob([new Uint8Array([10, 10, 10])], { type: 'image/webp' }));
+        return;
+      }
+      pendingBlobs.push((bytes) => {
+        callback(new Blob([bytes], { type: 'image/webp' }));
+      });
+    });
+
+    try {
+      render(
+        <AssetManagerPage
+          games={SAMPLE_GAMES}
+          initialGameId="reference-duel"
+          storage={storage}
+        />,
+      );
+
+      await user.upload(screen.getByTestId('am-slot-upload'), createTinyPngFile('card_01.png'));
+      await waitFor(() => expect(blobCallIndex).toBe(1));
+
+      // Trigger slow crop #1 (zoom = 1.5), then fast crop #2 (zoom = 2.0)
+      fireEvent.change(screen.getByTestId('am-crop-zoom'), { target: { value: '1.5' } });
+      fireEvent.change(screen.getByTestId('am-crop-zoom'), { target: { value: '2' } });
+      await waitFor(() => expect(pendingBlobs.length).toBe(2));
+
+      // Resolve crop #2 first, then resolve stale crop #1 out of order
+      pendingBlobs[1]!(new Uint8Array([20, 20, 20]));
+      pendingBlobs[0]!(new Uint8Array([15, 15, 15]));
+      await new Promise((r) => setTimeout(r, 10));
+
+      // Trigger crop #3 (zoom = 2.5) and click Activate immediately before toBlob resolves!
+      fireEvent.change(screen.getByTestId('am-crop-zoom'), { target: { value: '2.5' } });
+      await waitFor(() => expect(pendingBlobs.length).toBe(3));
+
+      const activatePromise = user.click(screen.getByTestId('am-activate-btn'));
+      // Resolve crop #3 AND flushDraftNormalization's deterministic normalization call
+      await waitFor(() => expect(pendingBlobs.length).toBeGreaterThanOrEqual(4));
+      for (let i = 2; i < pendingBlobs.length; i += 1) {
+        pendingBlobs[i]!(new Uint8Array([25, 25, 25]));
+      }
+      await activatePromise;
+
+      await waitFor(async () => {
+        const active = await storage.getActivePack('reference-duel');
+        expect(active).not.toBeNull();
+        expect(active?.images.CARD_01?.cropMeta?.scale).toBeCloseTo(2.5, 2);
+        expect(Array.from(active?.images.CARD_01?.bytes ?? [])).toEqual([25, 25, 25]);
+      });
+    } finally {
+      Object.defineProperty(globalThis, 'Image', { value: originalImage, configurable: true });
+      HTMLCanvasElement.prototype.getContext = originalGetContext;
+      HTMLCanvasElement.prototype.toBlob = originalToBlob;
+      if (originalCreateUrl) Object.defineProperty(URL, 'createObjectURL', originalCreateUrl);
+      else Reflect.deleteProperty(URL, 'createObjectURL');
+      if (originalRevokeUrl) Object.defineProperty(URL, 'revokeObjectURL', originalRevokeUrl);
+      else Reflect.deleteProperty(URL, 'revokeObjectURL');
+    }
+  });
+
+  it('keeps PreviewCompare ObjectURLs live under React.StrictMode and preserves dirty draft on games prop re-render + catches batch read errors', async () => {
+    const user = userEvent.setup();
+    const storage = createMemoryPackStorage();
+    const mocks = await generateMockPacks(REFERENCE_DUEL_SLOTS);
+    await storage.importPack(mocks.artworkOnly, 'reference-duel', 1, { activate: true });
+
+    const originalCreate = Object.getOwnPropertyDescriptor(URL, 'createObjectURL');
+    const originalRevoke = Object.getOwnPropertyDescriptor(URL, 'revokeObjectURL');
+    let nextUrlId = 0;
+    const liveUrls = new Set<string>();
+    Object.defineProperty(URL, 'createObjectURL', {
+      value: vi.fn(() => {
+        const url = `blob:strict-${++nextUrlId}`;
+        liveUrls.add(url);
+        return url;
+      }),
+      configurable: true,
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', {
+      value: vi.fn((url: string) => {
+        liveUrls.delete(url);
+      }),
+      configurable: true,
+    });
+
+    try {
+      // Directly mount PreviewCompare under StrictMode with a non-null pack so initial double-invoke exercises mount -> dispose -> remount
+      const decodedPack = await decodeAndVerifyTgpPack(mocks.artworkOnly, 'reference-duel', 1);
+      const { unmount: unmountPreview } = render(
+        <React.StrictMode>
+          <PreviewCompare
+            game={SAMPLE_GAMES[0]!}
+            selectedSlotId="CARD_01"
+            previewPack={decodedPack}
+            isDraftDirty={false}
+          />
+        </React.StrictMode>,
+      );
+
+      await waitFor(() => {
+        const img = screen.getByTestId('am-preview-packed').querySelector('img');
+        expect(img).not.toBeNull();
+        expect(liveUrls.has(img!.getAttribute('src') ?? '')).toBe(true);
+      });
+      unmountPreview();
+
+      const { rerender } = render(
+        <React.StrictMode>
+          <AssetManagerPage
+            games={SAMPLE_GAMES.map((g) => ({ ...g }))}
+            initialGameId="reference-duel"
+            storage={storage}
+          />
+        </React.StrictMode>,
+      );
+
+      await waitFor(() => {
+        const img = screen.getByTestId('am-preview-packed').querySelector('img');
+        expect(img).not.toBeNull();
+        expect(liveUrls.has(img!.getAttribute('src') ?? '')).toBe(true);
+      });
+
+      // Important #5a: selecting slot + editing draft survives re-render with fresh games array reference
+      await user.click(screen.getByTestId('am-slot-item-CARD_02'));
+      expect(screen.getByTestId('am-slot-item-CARD_02')).toHaveAttribute('aria-pressed', 'true');
+      const card2Input = screen.getByTestId('am-string-input-CARD_02');
+      await user.clear(card2Input);
+      await user.type(card2Input, 'Unsaved Shield Override');
+
+      rerender(
+        <React.StrictMode>
+          <AssetManagerPage
+            games={SAMPLE_GAMES.map((g) => ({ ...g }))}
+            initialGameId="reference-duel"
+            storage={storage}
+          />
+        </React.StrictMode>,
+      );
+
+      expect(screen.getByTestId('am-slot-item-CARD_02')).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByTestId('am-string-input-CARD_02')).toHaveValue('Unsaved Shield Override');
+
+      // Important #5b: failing File read in am-batch-upload surfaces cleanly in am-error-banner
+      const failingFile = createTinyPngFile('CARD_03.png');
+      Object.defineProperty(failingFile, 'arrayBuffer', {
+        value: vi.fn().mockRejectedValue(new Error('Corrupt file stream')),
+      });
+      await user.upload(screen.getByTestId('am-batch-upload'), failingFile);
+
+      await waitFor(() => {
+        expect(screen.getByTestId('am-error-banner')).toHaveTextContent('Corrupt file stream');
+      });
+    } finally {
+      if (originalCreate) Object.defineProperty(URL, 'createObjectURL', originalCreate);
+      else Reflect.deleteProperty(URL, 'createObjectURL');
+      if (originalRevoke) Object.defineProperty(URL, 'revokeObjectURL', originalRevoke);
+      else Reflect.deleteProperty(URL, 'revokeObjectURL');
+    }
   });
 });

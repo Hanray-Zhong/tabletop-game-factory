@@ -8,6 +8,7 @@ import type {
 } from '@factory/asset-kit';
 import {
   bytesToDataUrl,
+  computePreviewTransform,
   createBytesBlob,
   DEFAULT_CROP,
   type CropAdjustment,
@@ -21,6 +22,7 @@ export interface DraftSlotEntry {
   sourceMimeType: string;
   crop: CropAdjustment;
   cropMeta: CropMeta;
+  needsCropFlush?: boolean;
   renderMode?: RenderMode;
 }
 
@@ -175,7 +177,7 @@ export const CropAlignEditor: React.FC<CropAlignEditorProps> = ({
               width: '100%',
               height: '100%',
               objectFit: 'cover',
-              transform: `scale(${crop.zoom}) translate(${-crop.offsetX * 50}%, ${-crop.offsetY * 50}%)`,
+              transform: computePreviewTransform(crop),
               transformOrigin: 'center center',
             }}
           />
