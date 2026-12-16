@@ -207,12 +207,16 @@ export async function buildEncodedPackArchive(params: {
     strings: params.strings,
     entries: Object.values(params.entries).map((entry) => {
       const slot = slotById.get(entry.slotId);
-      const targetPath = resolveTargetPathForSlot(slot, entry.slotId, entry.mimeType);
+      const mimeType =
+        slot && isNon2dAssetType(slot.assetType)
+          ? validateNon2dMime(slot, entry.mimeType)
+          : entry.mimeType;
+      const targetPath = resolveTargetPathForSlot(slot, entry.slotId, mimeType);
       const non2d = slot ? isNon2dAssetType(slot.assetType) : isNon2dPath(targetPath);
       return {
         slotId: entry.slotId,
         path: targetPath,
-        mimeType: entry.mimeType,
+        mimeType,
         bytes: entry.bytes,
         ...(!non2d && entry.cropMeta ? { cropMeta: entry.cropMeta } : {}),
         ...(entry.renderMode ? { renderMode: entry.renderMode } : {}),

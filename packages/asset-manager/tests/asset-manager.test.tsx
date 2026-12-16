@@ -1259,13 +1259,17 @@ describe('@factory/asset-manager AssetManagerPage', () => {
 
     await user.upload(flexUpload, new File([externalUriGltfBytes], 'MODEL_FLEX.gltf', { type: '' }));
     await waitFor(() => {
-      expect(screen.getByTestId('am-error-banner')).toBeInTheDocument();
+      expect(screen.getByTestId('am-error-banner')).toHaveTextContent(
+        /MODEL_FLEX\.gltf.*external URI/i,
+      );
     });
     expect(screen.getByTestId('am-slot-group-model-3d')).toHaveTextContent(/0\s*\/\s*2/);
 
     await user.upload(flexUpload, new File([corruptGlbBytes], 'MODEL_FLEX.glb', { type: '' }));
     await waitFor(() => {
-      expect(screen.getByTestId('am-error-banner')).toBeInTheDocument();
+      expect(screen.getByTestId('am-error-banner')).toHaveTextContent(
+        /MODEL_FLEX\.glb.*truncated/i,
+      );
     });
     expect(screen.getByTestId('am-slot-group-model-3d')).toHaveTextContent(/0\s*\/\s*2/);
 
@@ -1343,7 +1347,9 @@ describe('@factory/asset-manager AssetManagerPage', () => {
       createArchiveFile('bad-format.tgp', gltfForGlbOnlyPack),
     );
     await waitFor(() => {
-      expect(screen.getByTestId('am-error-banner')).toHaveTextContent(/MODEL_GLB_ONLY/);
+      expect(screen.getByTestId('am-error-banner')).toHaveTextContent(
+        /MODEL_GLB_ONLY.*仅支持.*glb/,
+      );
     });
     expect((await storage.getActivePack('strict-3d-game'))?.images.MODEL_FLEX?.mimeType).toBe(
       'model/gltf+json',
@@ -1373,7 +1379,9 @@ describe('@factory/asset-manager AssetManagerPage', () => {
       createArchiveFile('bad-2d-in-3d.tgp', pngMappedTo3dPack),
     );
     await waitFor(() => {
-      expect(screen.getByTestId('am-error-banner')).toHaveTextContent(/MODEL_GLB_ONLY/);
+      expect(screen.getByTestId('am-error-banner')).toHaveTextContent(
+        /不兼容.*images\/MODEL_GLB_ONLY\.png/,
+      );
     });
     expect((await storage.getActivePack('strict-3d-game'))?.images.MODEL_GLB_ONLY?.mimeType).toBe(
       'model/gltf-binary',
