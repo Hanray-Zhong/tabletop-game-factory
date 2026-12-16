@@ -19,14 +19,22 @@ export const LobbyPage: React.FC<LobbyPageProps> = ({ storage, packRefreshKey })
       const next: Record<string, StoredPackSummary | null> = {};
       await Promise.all(
         PORTAL_GAMES.map(async (game) => {
-          const packs = await storage.listPacks(game.gameId);
-          next[game.gameId] = packs.find((p) => p.active) ?? null;
+          try {
+            const packs = await storage.listPacks(game.gameId);
+            next[game.gameId] = packs.find((p) => p.active) ?? null;
+          } catch {
+            next[game.gameId] = null;
+          }
         }),
       );
       if (!cancelled) {
         setActivePackByGame(next);
       }
-    })();
+    })().catch(() => {
+      if (!cancelled) {
+        setActivePackByGame({});
+      }
+    });
     return () => {
       cancelled = true;
     };

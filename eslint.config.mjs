@@ -1,5 +1,18 @@
 import tseslint from 'typescript-eslint';
 
+const STATIC_ASSET_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'pdf'];
+const STATIC_ASSET_PATTERNS = STATIC_ASSET_EXTENSIONS.flatMap((ext) => [
+  `*.${ext}`,
+  `**/*.${ext}`,
+  `*.${ext}?*`,
+  `**/*.${ext}?*`,
+]);
+const STATIC_ASSET_RESTRICTION = {
+  group: STATIC_ASSET_PATTERNS,
+  message:
+    'Direct static image/PDF imports are forbidden; resolve assets through @factory/asset-manager.',
+};
+
 export default tseslint.config(
   {
     ignores: [
@@ -12,6 +25,17 @@ export default tseslint.config(
     ],
   },
   ...tseslint.configs.recommended,
+  {
+    files: ['packages/*/src/**/*.{ts,tsx}', 'games/*/*/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [STATIC_ASSET_RESTRICTION],
+        },
+      ],
+    },
+  },
   {
     files: ['games/*/rules/**/*.{ts,tsx}'],
     rules: {
@@ -41,6 +65,7 @@ export default tseslint.config(
               group: ['react/*', 'react-dom/*', '@factory/asset-manager/*', '@factory/portal/*'],
               message: 'Rules layer must remain pure and cannot import UI, asset, or portal subpaths.',
             },
+            STATIC_ASSET_RESTRICTION,
           ],
         },
       ],
@@ -68,27 +93,16 @@ export default tseslint.config(
           ],
           patterns: [
             {
-              group: ['**/rules/kb/**', '**/rules/kb/*', 'games/*/rules/kb/**'],
+              group: [
+                '**/rules/kb',
+                '**/rules/kb/*',
+                '**/rules/kb/**',
+                'games/*/rules/kb',
+                'games/*/rules/kb/**',
+              ],
               message: 'App and prototype layers must not import private rules/kb files.',
             },
-            {
-              group: [
-                '*.png',
-                '*.jpg',
-                '*.jpeg',
-                '*.webp',
-                '*.gif',
-                '*.pdf',
-                '**/*.png',
-                '**/*.jpg',
-                '**/*.jpeg',
-                '**/*.webp',
-                '**/*.gif',
-                '**/*.pdf',
-              ],
-              message:
-                'Direct static image/PDF imports are forbidden; resolve assets through @factory/asset-manager.',
-            },
+            STATIC_ASSET_RESTRICTION,
           ],
         },
       ],

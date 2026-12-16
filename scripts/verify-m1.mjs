@@ -1,7 +1,17 @@
 import { spawn } from 'node:child_process';
+import path from 'node:path';
 import process from 'node:process';
+import { fileURLToPath } from 'node:url';
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const GRACEFUL_CLEANUP_TIMEOUT_MS = 4_000;
 
 const STAGES = [
+  {
+    name: 'build',
+    command: 'pnpm',
+    args: ['--config.verify-deps-before-run=false', 'build'],
+  },
   {
     name: 'typecheck',
     command: 'pnpm',
@@ -9,28 +19,23 @@ const STAGES = [
   },
   {
     name: 'lint',
-    command: './node_modules/.bin/eslint',
+    command: path.join(REPO_ROOT, 'node_modules/.bin/eslint'),
     args: ['--max-warnings', '0', '.'],
   },
   {
     name: 'clause-coverage',
     command: 'node',
-    args: ['scripts/check-clause-coverage.mjs', 'reference-duel'],
+    args: [path.join(REPO_ROOT, 'scripts/check-clause-coverage.mjs'), 'reference-duel'],
   },
   {
     name: 'vitest',
-    command: './node_modules/.bin/vitest',
+    command: path.join(REPO_ROOT, 'node_modules/.bin/vitest'),
     args: ['run', '--maxWorkers=1'],
     env: { TMPDIR: '/tmp' },
   },
   {
-    name: 'build',
-    command: 'pnpm',
-    args: ['--config.verify-deps-before-run=false', 'build'],
-  },
-  {
     name: 'playwright',
-    command: './node_modules/.bin/playwright',
+    command: path.join(REPO_ROOT, 'node_modules/.bin/playwright'),
     args: ['test'],
   },
 ];
@@ -65,7 +70,7 @@ async function cleanupActiveChild(signal = 'SIGTERM') {
     const timer = setTimeout(() => {
       terminateProcessGroup(child, 'SIGKILL');
       resolve();
-    }, 2_000);
+    }, GRACEFUL_CLEANUP_TIMEOUT_MS);
     child.once('exit', () => {
       clearTimeout(timer);
       resolve();
@@ -79,6 +84,7 @@ function runStage(stage) {
     console.log(`\n[verify:m1] >>> Running stage "${stage.name}": ${stage.command} ${stage.args.join(' ')}`);
 
     const child = spawn(stage.command, stage.args, {
+      cwd: REPO_ROOT,
       stdio: ['ignore', 'inherit', 'inherit'],
       detached: true,
       env: {

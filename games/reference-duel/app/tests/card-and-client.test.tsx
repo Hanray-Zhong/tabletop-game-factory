@@ -642,4 +642,31 @@ describe('@game/reference-duel-app CardView & GameClient', () => {
       Object.defineProperty(globalThis, 'WebSocket', { value: originalWs, configurable: true });
     }
   });
+
+  it('renders DiceTray effects and Draw Card label from StringResolver token overrides without hardcoded RES/SHD', () => {
+    const assetResolver = trackResolver(createAssetResolver(REFERENCE_DUEL_SLOTS, null));
+    const stringResolver = createStringResolver(REFERENCE_DUEL_SLOTS.defaultStrings, {
+      TOKEN_RES: 'Energy',
+      TOKEN_SHD: 'Guard',
+    });
+
+    render(
+      <ReferenceDuelApp
+        mode="solo"
+        assetResolver={assetResolver}
+        stringResolver={stringResolver}
+        onOpenAssetManager={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId('game-draw-btn')).toHaveTextContent('Draw Card (1 Energy)');
+    const tray = screen.getByTestId('dice-tray');
+    expect(screen.getByTestId('dice-face-chip-DIE_1_FACE_1')).toHaveTextContent('+1 Energy');
+    expect(screen.getByTestId('dice-face-chip-DIE_1_FACE_3')).toHaveTextContent('+2 Energy');
+    expect(screen.getByTestId('dice-face-chip-DIE_1_FACE_5')).toHaveTextContent('+1 Guard');
+    expect(screen.getByTestId('dice-face-chip-DIE_1_FACE_6')).toHaveTextContent(
+      '+1 Energy, +1 Guard',
+    );
+    expect(tray.textContent).not.toMatch(/\b(RES|SHD)\b/);
+  });
 });

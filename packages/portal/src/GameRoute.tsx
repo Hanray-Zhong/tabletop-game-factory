@@ -8,29 +8,35 @@ import {
 } from '@factory/asset-kit';
 import { AssetManagerPage } from '@factory/asset-manager';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { ASSET_MANAGER_GAMES, getPortalGame } from './game-registry.js';
+import { ASSET_MANAGER_GAMES, getPortalGame, type PortalGameEntry } from './game-registry.js';
 
 export interface GameRouteProps {
   storage: PackStorage;
   packRefreshKey: number;
   onPackChanged: (gameId: string, packId: string | null) => void;
+  resolveGame?: (gameId: string | undefined) => PortalGameEntry | null;
 }
 
 export const GameRoute: React.FC<GameRouteProps> = ({
   storage,
   packRefreshKey,
   onPackChanged,
+  resolveGame = getPortalGame,
 }) => {
   const { gameId } = useParams<{ gameId: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
-  const game = getPortalGame(gameId);
+  const game = resolveGame(gameId);
 
   const mode: 'solo' | 'online' = searchParams.get('mode') === 'online' ? 'online' : 'solo';
   const roomCode = searchParams.get('room') ?? undefined;
   const nickname = searchParams.get('nickname') ?? undefined;
 
   const [activePack, setActivePack] = useState<TgpPackData | null>(null);
-  const [activeResolver, setActiveResolver] = useState<AssetResolver | null>(null);
+  const [activeResolverState, setActiveResolverState] = useState<{
+    gameId: string;
+    schemaVersion: number;
+    resolver: AssetResolver;
+  } | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
 
   const fallbackPlaceholderResolver = useMemo(
@@ -44,35 +50,64 @@ export const GameRoute: React.FC<GameRouteProps> = ({
       return undefined;
     }
     let cancelled = false;
-    void storage.getActivePack(game.gameId).then((pack) => {
-      if (!cancelled) {
-        setActivePack(pack);
-      }
-    });
+    setActivePack((prev) =>
+      prev &&
+      prev.manifest.gameId === game.gameId &&
+      prev.manifest.schemaVersion === game.slots.schemaVersion
+        ? prev
+        : null,
+    );
+    void storage
+      .getActivePack(game.gameId)
+      .then((pack) => {
+        if (!cancelled) {
+          setActivePack(pack);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setActivePack(null);
+        }
+      });
     return () => {
       cancelled = true;
     };
   }, [game, storage, packRefreshKey]);
 
+  const matchedPack = useMemo(
+    () =>
+      game &&
+      activePack &&
+      activePack.manifest.gameId === game.gameId &&
+      activePack.manifest.schemaVersion === game.slots.schemaVersion
+        ? activePack
+        : null,
+    [game, activePack],
+  );
+
   // Strict React 19 <StrictMode> lifecycle: create & dispose AssetResolver inside useEffect.
   useEffect(() => {
     if (!game) {
-      setActiveResolver(null);
+      setActiveResolverState(null);
       return undefined;
     }
-    const resolver = createAssetResolver(game.slots, activePack);
-    setActiveResolver(resolver);
+    const resolver = createAssetResolver(game.slots, matchedPack);
+    setActiveResolverState({
+      gameId: game.gameId,
+      schemaVersion: game.slots.schemaVersion,
+      resolver,
+    });
     return () => {
       resolver.dispose();
     };
-  }, [game, activePack]);
+  }, [game, matchedPack]);
 
   const stringResolver = useMemo(
     () =>
       game
-        ? createStringResolver(game.slots.defaultStrings, activePack?.strings)
+        ? createStringResolver(game.slots.defaultStrings, matchedPack?.strings)
         : createStringResolver({}),
-    [game, activePack],
+    [game, matchedPack],
   );
 
   const handleRoomCodeChange = useCallback(
@@ -124,7 +159,13 @@ export const GameRoute: React.FC<GameRouteProps> = ({
   }
 
   const AppComponent = game.AppComponent;
-  const resolvedAssetResolver = activeResolver ?? fallbackPlaceholderResolver!;
+  const matchedResolver =
+    activeResolverState &&
+    activeResolverState.gameId === game.gameId &&
+    activeResolverState.schemaVersion === game.slots.schemaVersion
+      ? activeResolverState.resolver
+      : null;
+  const resolvedAssetResolver = matchedResolver ?? fallbackPlaceholderResolver!;
 
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-5">

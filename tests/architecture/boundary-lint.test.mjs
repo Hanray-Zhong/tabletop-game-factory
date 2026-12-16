@@ -3,6 +3,14 @@ import { ESLint } from 'eslint';
 
 const createEslint = () => new ESLint({ overrideConfigFile: 'eslint.config.mjs' });
 
+function expectRestrictedImport(result, context) {
+  expect(result.errorCount, `${context}: expected at least one lint error`).toBeGreaterThan(0);
+  expect(
+    result.messages.some((m) => m.ruleId === 'no-restricted-imports'),
+    `${context}: expected no-restricted-imports rule violation, got ${JSON.stringify(result.messages)}`,
+  ).toBe(true);
+}
+
 describe('Three-layer ESLint boundary rules', () => {
   it('rejects React import inside a game rules layer', async () => {
     const eslint = createEslint();
@@ -10,7 +18,7 @@ describe('Three-layer ESLint boundary rules', () => {
       `import React from 'react';\nexport const x = React;\n`,
       { filePath: 'games/sample/rules/src/engine.ts' },
     );
-    expect(result.errorCount).toBeGreaterThan(0);
+    expectRestrictedImport(result, 'react in rules layer');
   });
 
   it('rejects react-dom, @factory/asset-manager, and @factory/portal inside a game rules layer', async () => {
@@ -20,17 +28,17 @@ describe('Three-layer ESLint boundary rules', () => {
         `import mod from '${pkg}';\nexport const x = mod;\n`,
         { filePath: 'games/sample/rules/src/index.ts' },
       );
-      expect(result.errorCount, `expected ${pkg} to be rejected in rules layer`).toBeGreaterThan(0);
+      expectRestrictedImport(result, `${pkg} in rules layer`);
     }
   });
 
-  it('rejects raw static image and pdf imports inside a game app layer', async () => {
+  it('rejects raw static image and pdf imports (including Vite query suffixes) inside a game app layer', async () => {
     const eslint = createEslint();
     const [result] = await eslint.lintText(
       `import img from './card.png';\nexport const x = img;\n`,
       { filePath: 'games/sample/app/src/CardView.tsx' },
     );
-    expect(result.errorCount).toBeGreaterThan(0);
+    expectRestrictedImport(result, './card.png in app layer');
 
     for (const assetPath of [
       '../assets/bg.jpg',
@@ -38,16 +46,19 @@ describe('Three-layer ESLint boundary rules', () => {
       '@/assets/hero.webp',
       './anim.gif',
       './rulebook.pdf',
+      './card.png?url',
+      '../assets/manual.pdf?raw',
+      './sprite.webp?inline',
     ]) {
       const [assetResult] = await eslint.lintText(
         `import asset from '${assetPath}';\nexport const x = asset;\n`,
         { filePath: 'games/sample/app/src/Panel.tsx' },
       );
-      expect(assetResult.errorCount, `expected ${assetPath} to be rejected in app layer`).toBeGreaterThan(0);
+      expectRestrictedImport(assetResult, `${assetPath} in app layer`);
     }
   });
 
-  it('rejects static image/pdf, node:fs, and rules/kb imports inside game app and prototype layers', async () => {
+  it('rejects static image/pdf, node:fs, and rules/kb (bare and subpaths) inside game app and prototype layers', async () => {
     const eslint = createEslint();
     const targets = [
       'games/sample/app/src/Screen.tsx',
@@ -55,9 +66,12 @@ describe('Three-layer ESLint boundary rules', () => {
     ];
     const forbiddenImports = [
       'node:fs',
+      '../../rules/kb',
       '../../rules/kb/manual.json',
+      'games/sample/rules/kb',
       'games/sample/rules/kb/chunks.json',
       './sprite.png',
+      './card.png?url',
     ];
 
     for (const filePath of targets) {
@@ -66,8 +80,26 @@ describe('Three-layer ESLint boundary rules', () => {
           `import item from '${spec}';\nexport const x = item;\n`,
           { filePath },
         );
-        expect(result.errorCount, `expected ${spec} to be rejected in ${filePath}`).toBeGreaterThan(0);
+        expectRestrictedImport(result, `${spec} in ${filePath}`);
       }
+    }
+  });
+
+  it('rejects static image/pdf imports across packages/*/src/** and games/*/*/** (portal, assets, rules)', async () => {
+    const eslint = createEslint();
+    const targets = [
+      ['packages/portal/src/foo.tsx', './logo.png'],
+      ['packages/asset-manager/src/bar.tsx', '../img/banner.webp?url'],
+      ['games/sample/assets/src/index.ts', './card.jpg'],
+      ['games/sample/rules/src/index.ts', './badge.png?raw'],
+    ];
+
+    for (const [filePath, spec] of targets) {
+      const [result] = await eslint.lintText(
+        `import asset from '${spec}';\nexport const x = asset;\n`,
+        { filePath },
+      );
+      expectRestrictedImport(result, `${spec} in ${filePath}`);
     }
   });
 

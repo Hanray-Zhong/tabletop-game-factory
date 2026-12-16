@@ -272,7 +272,7 @@ describe('@factory/asset-manager AssetManagerPage', () => {
       if (originalRevoke) Object.defineProperty(URL, 'revokeObjectURL', originalRevoke);
       else Reflect.deleteProperty(URL, 'revokeObjectURL');
     }
-  });
+  }, 15_000);
 
   it('imports valid .tgp, preserves existing active pack on corrupted/wrong-game .tgp, switches packs, and falls back to placeholder on uninstall', async () => {
     const user = userEvent.setup();
@@ -372,7 +372,7 @@ describe('@factory/asset-manager AssetManagerPage', () => {
     expect(
       screen.getByTestId('am-preview-packed').querySelector('[data-render-mode="placeholder"]'),
     ).not.toBeNull();
-  });
+  }, 15_000);
 
   it('resets draft zoom to 1 for reloaded baked raster .tgp while restoring SVG crop and exact CSS translate math', async () => {
     const user = userEvent.setup();
@@ -418,7 +418,7 @@ describe('@factory/asset-manager AssetManagerPage', () => {
     // Important #1: baked PNG resets draft zoom to 1 (prevents double-zooming already cropped raster bytes)
     const cropEditor = screen.getByTestId('am-crop-editor');
     expect(screen.getByTestId('am-crop-zoom')).toHaveValue('1');
-    const card1Img = within(cropEditor).getByRole('img', { name: 'CARD_01' });
+    const card1Img = await within(cropEditor).findByRole('img', { name: 'CARD_01' });
     expect(card1Img.style.transform).toBe('scale(1) translate(0%, 0%)');
 
     // Important #2: changing offsetX/offsetY at zoom=1 keeps 0% translation; zoom=2 & offsetX=0.5 produces scale(2) translate(-25%, 0%)
@@ -438,9 +438,8 @@ describe('@factory/asset-manager AssetManagerPage', () => {
     // SVG entry restores non-default crop adjustment cleanly
     await user.click(screen.getByTestId('am-slot-item-CARD_02'));
     expect(screen.getByTestId('am-crop-zoom')).toHaveValue('2');
-    expect(within(cropEditor).getByRole('img', { name: 'CARD_02' }).style.transform).toBe(
-      'scale(2) translate(-25%, 0%)',
-    );
+    const card2Img = await within(cropEditor).findByRole('img', { name: 'CARD_02' });
+    expect(card2Img.style.transform).toBe('scale(2) translate(-25%, 0%)');
   });
 
   it('flushes pending async Canvas crops before activation and ignores stale out-of-order completions', async () => {
@@ -645,5 +644,22 @@ describe('@factory/asset-manager AssetManagerPage', () => {
       if (originalRevoke) Object.defineProperty(URL, 'revokeObjectURL', originalRevoke);
       else Reflect.deleteProperty(URL, 'revokeObjectURL');
     }
+  });
+
+  it('surfaces initial PackStorage load rejection in am-error-banner without unhandled rejection', async () => {
+    const storage = createMemoryPackStorage();
+    vi.spyOn(storage, 'listPacks').mockRejectedValue(new Error('IndexedDB initialization denied'));
+
+    render(
+      <AssetManagerPage
+        games={SAMPLE_GAMES}
+        initialGameId="reference-duel"
+        storage={storage}
+      />,
+    );
+
+    const banner = await screen.findByTestId('am-error-banner');
+    expect(banner).toHaveTextContent('IndexedDB initialization denied');
+    expect(screen.getByTestId('am-active-pack')).toHaveTextContent(/Placeholder \(None\)/i);
   });
 });

@@ -349,7 +349,7 @@ export const ReferenceDuelApp: React.FC<ReferenceDuelAppProps> = ({
               onClick={() => sendAction({ type: 'DRAW_CARD' })}
               className="rounded-lg border border-sky-500/50 bg-sky-950/60 px-3 py-1.5 font-semibold text-sky-200 hover:bg-sky-900 disabled:cursor-not-allowed disabled:border-slate-800 disabled:bg-slate-900 disabled:text-slate-500"
             >
-              Draw Card (1 RES)
+              {stringResolver.formatRaw('Draw Card (1 {{TOKEN_RES}})')}
             </button>
             <button
               type="button"

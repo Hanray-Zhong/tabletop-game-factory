@@ -1,8 +1,12 @@
 import fs from 'node:fs';
 
-const GIT_ADD_SEGMENT_RE = /(?:^|\s)git(?:\s+-C\s+\S+|\s+--git-dir(?:=|\s+)\S+|\s+--work-tree(?:=|\s+)\S+)*\s+add\b/;
+const GIT_PRE_FLAG_RE =
+  '(?:\\s+(?:-C\\s+\\S+|-c\\s+(?:"[^"]*"|\'[^\']*\'|\\S+)|--no-pager|--paginate|-p|--bare|--git-dir(?:=|\\s+)\\S+|--work-tree(?:=|\\s+)\\S+))';
+const GIT_ADD_SEGMENT_RE = new RegExp(
+  `(?:^|\\s)(?:\\S*\\/)?git${GIT_PRE_FLAG_RE}*\\s+add\\b`,
+);
 const FORBIDDEN_STAGE_PATTERNS = [
-  { label: 'inputs/', re: /(?:^|[\s'"=/])inputs(?:\/|$)/ },
+  { label: 'inputs/', re: /(?:^|[\s'"=/])inputs(?:\/|\s|['"]|$)/ },
   { label: '*.local.*', re: /[a-zA-Z0-9_.*-]*\.local\.[a-zA-Z0-9_-]+/ },
   { label: '*.sqlite', re: /\.sqlite\b/i },
 ];

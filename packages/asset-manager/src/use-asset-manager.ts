@@ -111,14 +111,23 @@ export function useAssetManagerState(params: {
     setDraftDirty(false);
 
     void (async () => {
-      const [packs, loadedActive] = await Promise.all([
-        storage.listPacks(activeGameId),
-        storage.getActivePack(activeGameId),
-      ]);
-      if (cancelled || activeGameIdRef.current !== activeGameId) return;
-      setInstalledPacks(packs);
-      setActivePack(loadedActive);
-      if (!draftDirtyRef.current) syncFromPack(loadedActive, currentGameRef.current ?? targetGame);
+      try {
+        const [packs, loadedActive] = await Promise.all([
+          storage.listPacks(activeGameId),
+          storage.getActivePack(activeGameId),
+        ]);
+        if (cancelled || activeGameIdRef.current !== activeGameId) return;
+        setInstalledPacks(packs);
+        setActivePack(loadedActive);
+        if (!draftDirtyRef.current) syncFromPack(loadedActive, currentGameRef.current ?? targetGame);
+      } catch (err) {
+        if (cancelled || activeGameIdRef.current !== activeGameId) return;
+        setInstalledPacks([]);
+        setActivePack(null);
+        setErrorMessage(
+          err instanceof Error ? err.message : 'Failed to load resource packs from storage',
+        );
+      }
     })();
     return () => {
       cancelled = true;

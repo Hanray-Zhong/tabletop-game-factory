@@ -3,13 +3,13 @@ import type { AssetResolver, StringResolver } from '@factory/asset-kit';
 import type { DieFaceId } from '@game/reference-duel-rules';
 import { SlotGraphic } from './asset-helpers.js';
 
-const DIE_FACES: ReadonlyArray<{ id: DieFaceId; bonus: string }> = [
-  { id: 'DIE_1_FACE_1', bonus: '+1 RES' },
-  { id: 'DIE_1_FACE_2', bonus: '+1 RES' },
-  { id: 'DIE_1_FACE_3', bonus: '+2 RES' },
-  { id: 'DIE_1_FACE_4', bonus: '+2 RES' },
-  { id: 'DIE_1_FACE_5', bonus: '+1 SHD' },
-  { id: 'DIE_1_FACE_6', bonus: '+1 RES/+1 SHD' },
+const DIE_FACE_IDS: readonly DieFaceId[] = [
+  'DIE_1_FACE_1',
+  'DIE_1_FACE_2',
+  'DIE_1_FACE_3',
+  'DIE_1_FACE_4',
+  'DIE_1_FACE_5',
+  'DIE_1_FACE_6',
 ];
 
 export interface DiceTrayProps {
@@ -65,24 +65,31 @@ export const DiceTray: React.FC<DiceTrayProps> = ({
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        {DIE_FACES.map((face) => (
-          <div
-            key={face.id}
-            className={`flex items-center gap-1 rounded border px-1.5 py-1 text-[11px] ${
-              lastDieFace === face.id
-                ? 'border-amber-400 bg-amber-500/15 text-amber-200'
-                : 'border-slate-800 bg-slate-950/60 text-slate-400'
-            }`}
-          >
-            <SlotGraphic
-              slotId={face.id}
-              assetResolver={assetResolver}
-              stringResolver={stringResolver}
-              sizePx={20}
-            />
-            <span>{face.bonus}</span>
-          </div>
-        ))}
+        {DIE_FACE_IDS.map((faceId) => {
+          const resolvedFace = assetResolver.resolve(faceId);
+          const effectText = stringResolver.formatRaw(
+            resolvedFace.slot.placeholder.descriptionTemplate ?? '',
+          );
+          return (
+            <div
+              key={faceId}
+              data-testid={`dice-face-chip-${faceId}`}
+              className={`flex items-center gap-1 rounded border px-1.5 py-1 text-[11px] ${
+                lastDieFace === faceId
+                  ? 'border-amber-400 bg-amber-500/15 text-amber-200'
+                  : 'border-slate-800 bg-slate-950/60 text-slate-400'
+              }`}
+            >
+              <SlotGraphic
+                slotId={faceId}
+                assetResolver={assetResolver}
+                stringResolver={stringResolver}
+                sizePx={20}
+              />
+              <span>{effectText}</span>
+            </div>
+          );
+        })}
       </div>
     </section>
   );

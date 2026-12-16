@@ -231,6 +231,9 @@ describe('Antigravity native harness hooks', () => {
   it('denies staging inputs/, *.local.*, or *.sqlite via git add and allows safe commands', () => {
     for (const cmd of [
       'git add inputs/game1/rulebook.pdf',
+      'git add inputs README.md',
+      'git -c color.ui=false add inputs/a.pdf',
+      '/opt/homebrew/bin/git --no-pager -C /repo add inputs',
       'git add games/demo/rules/kb/de-theme-map.local.json',
       'git add games/demo/rules/kb/index.local.sqlite',
       'git status && git add inputs/demo/cards.png',
@@ -242,7 +245,12 @@ describe('Antigravity native harness hooks', () => {
       expect(out.decision, `expected deny for ${cmd}`).toBe('deny');
     }
 
-    for (const cmd of ['git add packages/core/src/index.ts', 'pnpm test', 'git status --short']) {
+    for (const cmd of [
+      'git add packages/core/src/index.ts',
+      'git -c color.ui=false add packages/core/src/index.ts',
+      'pnpm test',
+      'git status --short',
+    ]) {
       const out = runHook('.agents/hooks/git-guard.mjs', {
         hookEventName: 'PreToolUse',
         toolCall: { name: 'run_command', args: { CommandLine: cmd } },
@@ -290,8 +298,39 @@ describe('Antigravity native harness hooks', () => {
         `11111 node ${workspace}/node_modules/.bin/vitest run`,
         '22222 node /other/repo/packages/server/dist/index.js',
       ].join('\n'),
+      () => null,
     );
     expect(nonMatchingOut).toEqual({ decision: 'allow' });
+
+    const relativeMatchOut = evaluateStopPayload(
+      { hookEventName: 'Stop', continuationActive: false, cwd: workspace },
+      '77777 node packages/server/dist/cli.js\n',
+      (pid) => (pid === 77777 ? workspace : null),
+    );
+    expect(relativeMatchOut.decision).toBe('continue');
+    expect(relativeMatchOut.reason).toContain('PID 77777');
+
+    const relativeSubdirViteOut = evaluateStopPayload(
+      { hookEventName: 'Stop', continuationActive: false, cwd: workspace },
+      '88888 /opt/homebrew/bin/node ./node_modules/.bin/vite --port 4173\n',
+      (pid) => (pid === 88888 ? `${workspace}/packages/portal` : null),
+    );
+    expect(relativeSubdirViteOut.decision).toBe('continue');
+    expect(relativeSubdirViteOut.reason).toContain('PID 88888');
+
+    const relativeOtherRepoOut = evaluateStopPayload(
+      { hookEventName: 'Stop', continuationActive: false, cwd: workspace },
+      '99999 node packages/server/dist/cli.js\n',
+      () => '/other/repo',
+    );
+    expect(relativeOtherRepoOut).toEqual({ decision: 'allow' });
+
+    const relativeUnresolvedOut = evaluateStopPayload(
+      { hookEventName: 'Stop', continuationActive: false, cwd: workspace },
+      '99998 node packages/server/dist/cli.js\n',
+      () => null,
+    );
+    expect(relativeUnresolvedOut).toEqual({ decision: 'allow' });
 
     // Full CLI invocation with a temporary stubbed `ps` binary on PATH
     const tmpBin = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-ps-stub-'));

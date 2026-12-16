@@ -2,11 +2,23 @@ import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { createMemoryPackStorage, generateMockPacks } from '@factory/asset-kit';
-import { REFERENCE_DUEL_SLOTS } from '@game/reference-duel-assets';
-import { MemoryRouter } from 'react-router-dom';
+import {
+  createMemoryPackStorage,
+  generateMockPacks,
+  validateSlotsManifest,
+  type PackStorage,
+} from '@factory/asset-kit';
+import {
+  REFERENCE_DUEL_SLOTS,
+  renderReferenceDuelSlotPreview,
+} from '@game/reference-duel-assets';
+import { ReferenceDuelPrototype } from '@game/reference-duel-prototype';
+import { REFERENCE_DUEL_PUBLIC_SUMMARY } from '@game/reference-duel-rules';
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../src/App.js';
+import { GameRoute } from '../src/GameRoute.js';
+import { getPortalGame, type PortalGameEntry } from '../src/game-registry.js';
 
 function createArchiveFile(filename: string, bytes: Uint8Array): File {
   const copy = new Uint8Array(bytes.byteLength);
@@ -102,5 +114,130 @@ describe('@factory/portal Single-Origin SPA', () => {
       if (originalRevoke) Object.defineProperty(URL, 'revokeObjectURL', originalRevoke);
       else Reflect.deleteProperty(URL, 'revokeObjectURL');
     }
+  });
+
+  it('switches across games on GameRoute without GAME_ID_MISMATCH crash and falls back cleanly on rejected storage calls', async () => {
+    const user = userEvent.setup();
+    const storage = createMemoryPackStorage();
+    const refMocks = await generateMockPacks(REFERENCE_DUEL_SLOTS);
+    await storage.importPack(refMocks.artworkOnly, 'reference-duel', 1, { activate: true });
+
+    const secondGameSlots = validateSlotsManifest({
+      gameId: 'second-game',
+      schemaVersion: 2,
+      defaultStrings: {
+        SECOND_ONLY_SLOT: 'Second Game Relic',
+      },
+      slots: [
+        {
+          slotId: 'SECOND_ONLY_SLOT',
+          assetType: 'card',
+          aspectRatio: 0.714,
+          allowedRenderModes: ['artwork-only'],
+          placeholder: { label: 'Second Relic', colorGroup: 'emerald', symbol: 'SR' },
+        },
+      ],
+    });
+    const secondMocks = await generateMockPacks(secondGameSlots);
+    await storage.importPack(secondMocks.artworkOnly, 'second-game', 2, { activate: true });
+
+    const secondGameEntry: PortalGameEntry = {
+      gameId: 'second-game',
+      title: 'Second Game',
+      subtitle: 'Second test game',
+      playerRange: '2 Players',
+      slots: secondGameSlots,
+      publicSummary: REFERENCE_DUEL_PUBLIC_SUMMARY,
+      renderPreview: renderReferenceDuelSlotPreview,
+      PrototypeComponent: ReferenceDuelPrototype,
+      AppComponent: ({ assetResolver, stringResolver }) => {
+        const resolved = assetResolver.resolve('SECOND_ONLY_SLOT');
+        return (
+          <div data-testid="second-game-app">
+            <span data-testid="second-game-pack">{assetResolver.getActivePackMeta()?.packId ?? 'placeholder'}</span>
+            <span data-testid="second-game-mode">{resolved.mode}</span>
+            <span data-testid="second-game-label">{stringResolver.resolve('SECOND_ONLY_SLOT')}</span>
+          </div>
+        );
+      },
+    };
+
+    const resolveGame = (id: string | undefined): PortalGameEntry | null =>
+      id === 'second-game' ? secondGameEntry : getPortalGame(id);
+
+    render(
+      <MemoryRouter initialEntries={['/games/reference-duel']}>
+        <div>
+          <Link to="/games/second-game" data-testid="switch-to-second-game">
+            Go Second
+          </Link>
+          <Link to="/games/reference-duel" data-testid="switch-to-ref-duel">
+            Go Ref Duel
+          </Link>
+          <Routes>
+            <Route
+              path="/games/:gameId"
+              element={
+                <GameRoute
+                  storage={storage}
+                  packRefreshKey={0}
+                  onPackChanged={vi.fn()}
+                  resolveGame={resolveGame}
+                />
+              }
+            />
+          </Routes>
+        </div>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('game-active-pack-badge')).toHaveTextContent(
+        'mock-reference-duel-artwork-only',
+      );
+    });
+
+    // Switch immediately to second-game while reference-duel pack was active: no GAME_ID_MISMATCH or Unknown slot
+    await user.click(screen.getByTestId('switch-to-second-game'));
+    expect(screen.getByTestId('second-game-app')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByTestId('second-game-pack')).toHaveTextContent('mock-second-game-artwork-only');
+    });
+    expect(screen.getByTestId('second-game-label')).toHaveTextContent('[MOCK] Second Game Relic');
+
+    // Switch back to reference-duel cleanly
+    await user.click(screen.getByTestId('switch-to-ref-duel'));
+    await waitFor(() => {
+      expect(screen.getByTestId('game-active-pack-badge')).toHaveTextContent(
+        'mock-reference-duel-artwork-only',
+      );
+    });
+    cleanup();
+
+    // Verify rejected storage.listPacks / storage.getActivePack fall back cleanly to placeholder
+    const failingStorage: PackStorage = {
+      importPack: vi.fn().mockRejectedValue(new Error('IDB offline')),
+      listPacks: vi.fn().mockRejectedValue(new Error('IDB offline')),
+      getActivePack: vi.fn().mockRejectedValue(new Error('IDB offline')),
+      getActivePackId: vi.fn().mockRejectedValue(new Error('IDB offline')),
+      setActivePack: vi.fn().mockRejectedValue(new Error('IDB offline')),
+      deletePack: vi.fn().mockRejectedValue(new Error('IDB offline')),
+    };
+
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <App storage={failingStorage} />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('lobby-game-reference-duel')).toHaveTextContent(/Placeholder \(None\)/i);
+    });
+
+    await user.click(screen.getByTestId('lobby-play-solo-reference-duel'));
+    expect(screen.getByTestId('reference-duel-app')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByTestId('game-active-pack-badge')).toHaveTextContent(/Placeholder/i);
+    });
   });
 });

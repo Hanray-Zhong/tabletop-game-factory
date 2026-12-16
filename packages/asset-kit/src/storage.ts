@@ -201,6 +201,9 @@ export function createIdbPackStorage(dbName = 'factory-asset-packs'): PackStorag
             db.createObjectStore('activePacks', { keyPath: 'gameId' });
           }
         },
+      }).catch((err) => {
+        dbPromise = null;
+        throw err;
       });
     }
     return dbPromise;

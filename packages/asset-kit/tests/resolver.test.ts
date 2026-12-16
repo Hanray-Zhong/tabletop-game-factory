@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto';
+import { deleteDB, openDB } from 'idb';
 import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -130,6 +131,21 @@ describe('PackStorage & AssetResolver (Review Focus #1)', () => {
   it('preserves active pack on invalid import and isolates namespaces in IndexedDB storage', async () => {
     const dbName = `test-asset-kit-${Math.random().toString(36).slice(2)}`;
     await runStorageContractSuite(() => createIdbPackStorage(dbName));
+  });
+
+  it('recovers and retries IndexedDB openDB after a transient open rejection', async () => {
+    const dbName = `test-asset-kit-retry-${Math.random().toString(36).slice(2)}`;
+    const higherVersionDb = await openDB(dbName, 2);
+    higherVersionDb.close();
+
+    const storage = createIdbPackStorage(dbName);
+    await expect(storage.listPacks('reference-duel')).rejects.toThrow(/version/i);
+
+    // Clear the conflicting v2 database so the next openDB(dbName, 1) attempt can succeed
+    await deleteDB(dbName);
+
+    // Must retry openDB rather than staying permanently bricked on the cached rejection
+    await expect(storage.listPacks('reference-duel')).resolves.toEqual([]);
   });
 
   it('falls back cleanly to placeholders on partial50 pack and revokes URLs on dispose()', async () => {
