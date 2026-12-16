@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   createStringResolver,
+  isNon2dAssetType,
   type PackStorage,
   type RenderMode,
   type StoredPackSummary,
@@ -13,6 +14,7 @@ import {
   readFileAsBytes,
   type CropAdjustment,
 } from './image-normalize.js';
+import { assetManagerI18n } from './locales/zh-CN.js';
 import {
   buildEncodedPackArchive,
   buildEphemeralPreviewPack,
@@ -23,6 +25,12 @@ import {
   triggerArchiveDownload,
 } from './pack-draft.js';
 import type { AssetManagerGameEntry } from './PreviewCompare.js';
+
+function defaultPackTitle(game: AssetManagerGameEntry | null): string {
+  return game
+    ? assetManagerI18n.t('defaultPackName', { title: game.title })
+    : assetManagerI18n.t('defaultPackNameFallback');
+}
 
 export function useAssetManagerState(params: {
   games: AssetManagerGameEntry[];
@@ -48,9 +56,7 @@ export function useAssetManagerState(params: {
   );
   const [installedPacks, setInstalledPacks] = useState<StoredPackSummary[]>([]);
   const [activePack, setActivePack] = useState<TgpPackData | null>(null);
-  const [draftPackName, setDraftPackName] = useState<string>(
-    currentGame ? `${currentGame.title} Custom Pack` : 'Custom Pack',
-  );
+  const [draftPackName, setDraftPackName] = useState<string>(() => defaultPackTitle(currentGame));
   const [draftRenderMode, setDraftRenderMode] = useState<RenderMode>('artwork-only');
   const [draftEntries, setDraftEntries] = useState<Record<string, DraftSlotEntry>>({});
   const [draftStrings, setDraftStrings] = useState<Record<string, string>>({});
@@ -77,10 +83,10 @@ export function useAssetManagerState(params: {
   );
 
   const syncFromPack = useCallback((pack: TgpPackData | null, game: AssetManagerGameEntry) => {
-    const entries = pack ? packToDraftEntries(pack) : {};
+    const entries = pack ? packToDraftEntries(pack, game.slots.slots) : {};
     draftEntriesRef.current = entries;
     setDraftEntries(entries);
-    setDraftPackName(pack ? pack.manifest.name : `${game.title} Custom Pack`);
+    setDraftPackName(pack ? pack.manifest.name : defaultPackTitle(game));
     setDraftRenderMode(pack ? pack.manifest.defaultRenderMode : 'artwork-only');
     setDraftStrings(pack ? { ...pack.strings } : {});
     draftDirtyRef.current = false;
@@ -125,7 +131,7 @@ export function useAssetManagerState(params: {
         setInstalledPacks([]);
         setActivePack(null);
         setErrorMessage(
-          err instanceof Error ? err.message : 'Failed to load resource packs from storage',
+          err instanceof Error ? err.message : assetManagerI18n.t('errLoadStorage'),
         );
       }
     })();
@@ -179,7 +185,7 @@ export function useAssetManagerState(params: {
     }
   };
 
-  const handleUploadSlotImage = (slotId: string, file: File): Promise<void> =>
+  const handleUploadSlotAsset = (slotId: string, file: File): Promise<void> =>
     runPackAction(async () => {
       const slot = currentGameRef.current?.slots.slots.find((item) => item.slotId === slotId);
       if (!slot) return;
@@ -189,7 +195,7 @@ export function useAssetManagerState(params: {
       const entry = await createDraftEntryFromFile(slot, file, existingMode);
       commitDraftEntries((prev) => ({ ...prev, [slot.slotId]: entry }));
       setDraftDirty(true);
-    }, 'Failed to load slot artwork');
+    }, assetManagerI18n.t('errLoadSlotAsset'));
 
   const handleBatchUpload = async (fileList: FileList): Promise<void> => {
     const game = currentGameRef.current;
@@ -205,16 +211,20 @@ export function useAssetManagerState(params: {
         setDraftDirty(true);
       }
       if (firstMatchedId) setSelectedSlotId(firstMatchedId);
-      setErrorMessage(unmatched.length > 0 ? `Unmatched files (no matching slotId): ${unmatched.join(', ')}` : null);
+      setErrorMessage(
+        unmatched.length > 0
+          ? assetManagerI18n.t('errBatchUnmatched', { files: unmatched.join(', ') })
+          : null,
+      );
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : 'Failed to read uploaded artwork');
+      setErrorMessage(err instanceof Error ? err.message : assetManagerI18n.t('errBatchUpload'));
     }
   };
 
   const handleChangeCrop = (slotId: string, crop: CropAdjustment): void => {
     const slot = currentGameRef.current?.slots.slots.find((item) => item.slotId === slotId);
     const current = Object.hasOwn(draftEntriesRef.current, slotId) ? draftEntriesRef.current[slotId] : undefined;
-    if (!slot || !current) return;
+    if (!slot || !current || isNon2dAssetType(slot.assetType)) return;
     const cropMeta = computeCropMeta(crop);
     commitDraftEntries((prev) => {
       const target = prev[slotId];
@@ -246,7 +256,7 @@ export function useAssetManagerState(params: {
     setDraftDirty(true);
   };
 
-  const handleClearSlotImage = (slotId: string): void => {
+  const handleClearSlotAsset = (slotId: string): void => {
     commitDraftEntries((prev) => {
       const next = { ...prev };
       delete next[slotId];
@@ -298,7 +308,7 @@ export function useAssetManagerState(params: {
       const summary = await storage.importPack(bytes, game.gameId, game.slots.schemaVersion, { activate: true });
       await reloadStorageState(game, true);
       onPackActivated?.(game.gameId, summary.packId);
-    }, 'Failed to activate resource pack');
+    }, assetManagerI18n.t('errActivatePack'));
 
   const handleExportTgp = (): Promise<void> =>
     runPackAction(async () => {
@@ -306,7 +316,7 @@ export function useAssetManagerState(params: {
       if (!game) return;
       const { packId, bytes } = await prepareEncodedArchive(game);
       triggerArchiveDownload(packId, bytes);
-    }, 'Failed to export .tgp archive');
+    }, assetManagerI18n.t('errExportPack'));
 
   const handleImportTgp = (file: File): Promise<void> =>
     runPackAction(async () => {
@@ -316,7 +326,7 @@ export function useAssetManagerState(params: {
       const summary = await storage.importPack(bytes, game.gameId, game.slots.schemaVersion, { activate: true });
       await reloadStorageState(game, true);
       onPackActivated?.(game.gameId, summary.packId);
-    }, 'Invalid .tgp pack');
+    }, assetManagerI18n.t('errImportPack'));
 
   const handleSelectPack = (packId: string): Promise<void> =>
     runPackAction(async () => {
@@ -325,7 +335,7 @@ export function useAssetManagerState(params: {
       await storage.setActivePack(game.gameId, packId);
       await reloadStorageState(game, true);
       onPackActivated?.(game.gameId, packId);
-    }, 'Failed to switch active pack');
+    }, assetManagerI18n.t('errSelectPack'));
 
   const handleUninstallActivePack = (): Promise<void> =>
     runPackAction(async () => {
@@ -335,14 +345,14 @@ export function useAssetManagerState(params: {
       else await storage.setActivePack(game.gameId, null);
       await reloadStorageState(game, true);
       onPackActivated?.(game.gameId, null);
-    }, 'Failed to uninstall active pack');
+    }, assetManagerI18n.t('errUninstallPack'));
 
   return {
     currentGame, selectedSlotId, setSelectedSlotId, handleSelectGame, installedPacks, activePack,
     draftPackName, setDraftPackName, draftRenderMode, setDraftRenderMode, draftEntries, draftStrings,
-    setDraftStrings, draftDirty, setDraftDirty, errorMessage, draftStringResolver, boundSlotIds,
-    slotRenderModes, previewPack, handleUploadSlotImage, handleBatchUpload, handleChangeCrop,
-    handleChangeSlotRenderMode, handleClearSlotImage, handleChangeStringOverride, handleActivatePack,
-    handleExportTgp, handleImportTgp, handleSelectPack, handleUninstallActivePack,
+    setDraftStrings, draftDirty, setDraftDirty, errorMessage, setErrorMessage, draftStringResolver,
+    boundSlotIds, slotRenderModes, previewPack, handleUploadSlotAsset, handleBatchUpload,
+    handleChangeCrop, handleChangeSlotRenderMode, handleClearSlotAsset, handleChangeStringOverride,
+    handleActivatePack, handleExportTgp, handleImportTgp, handleSelectPack, handleUninstallActivePack,
   };
 }

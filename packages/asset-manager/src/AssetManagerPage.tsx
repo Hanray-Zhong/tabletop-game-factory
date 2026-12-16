@@ -1,6 +1,9 @@
 import React from 'react';
-import type { PackStorage } from '@factory/asset-kit';
+import { isNon2dAssetType, type PackStorage } from '@factory/asset-kit';
 import { CropAlignEditor } from './CropAlignEditor.js';
+import { LocalDirectoryBar } from './LocalDirectoryBar.js';
+import { assetManagerI18n } from './locales/zh-CN.js';
+import { Model3dSlotPanel } from './Model3dSlotPanel.js';
 import { PackToolbar } from './PackToolbar.js';
 import { PreviewCompare, type AssetManagerGameEntry } from './PreviewCompare.js';
 import { SlotList } from './SlotList.js';
@@ -12,6 +15,10 @@ export interface AssetManagerPageProps {
   initialGameId?: string;
   storage: PackStorage;
   onPackActivated?: (gameId: string, packId: string | null) => void;
+  localPacksDir?: string | null;
+  isAuthenticated?: boolean;
+  onSaveLocalPacksDir?: (dirPath: string) => Promise<void>;
+  onRequestLogin?: () => void;
 }
 
 export const AssetManagerPage: React.FC<AssetManagerPageProps> = ({
@@ -19,12 +26,16 @@ export const AssetManagerPage: React.FC<AssetManagerPageProps> = ({
   initialGameId,
   storage,
   onPackActivated,
+  localPacksDir,
+  isAuthenticated,
+  onSaveLocalPacksDir,
+  onRequestLogin,
 }) => {
   const state = useAssetManagerState({ games, initialGameId, storage, onPackActivated });
   const { currentGame } = state;
 
   if (!currentGame) {
-    return <div style={{ padding: '16px' }}>No games registered for Asset Manager.</div>;
+    return <div style={{ padding: '16px' }}>{assetManagerI18n.t('noGamesRegistered')}</div>;
   }
 
   const selectedSlot =
@@ -35,6 +46,7 @@ export const AssetManagerPage: React.FC<AssetManagerPageProps> = ({
     selectedSlot && Object.hasOwn(state.draftEntries, selectedSlot.slotId)
       ? state.draftEntries[selectedSlot.slotId] ?? null
       : null;
+  const isNon2dSelected = selectedSlot !== null && isNon2dAssetType(selectedSlot.assetType);
 
   return (
     <div
@@ -48,6 +60,14 @@ export const AssetManagerPage: React.FC<AssetManagerPageProps> = ({
         gap: '14px',
       }}
     >
+      <LocalDirectoryBar
+        localPacksDir={localPacksDir}
+        isAuthenticated={isAuthenticated}
+        onSaveLocalPacksDir={onSaveLocalPacksDir}
+        onRequestLogin={onRequestLogin}
+        onReportError={state.setErrorMessage}
+      />
+
       <PackToolbar
         games={games}
         currentGame={currentGame}
@@ -97,16 +117,27 @@ export const AssetManagerPage: React.FC<AssetManagerPageProps> = ({
             previewPack={state.previewPack}
             isDraftDirty={state.draftDirty}
           />
-          <CropAlignEditor
-            slot={selectedSlot}
-            entry={selectedEntry}
-            defaultRenderMode={state.draftRenderMode}
-            strings={state.draftStringResolver}
-            onUploadSlotImage={(slotId, file) => void state.handleUploadSlotImage(slotId, file)}
-            onChangeCrop={state.handleChangeCrop}
-            onChangeSlotRenderMode={state.handleChangeSlotRenderMode}
-            onClearSlotImage={state.handleClearSlotImage}
-          />
+          {isNon2dSelected ? (
+            <Model3dSlotPanel
+              slot={selectedSlot}
+              entry={selectedEntry}
+              defaultRenderMode={state.draftRenderMode}
+              onUploadSlotAsset={(slotId, file) => void state.handleUploadSlotAsset(slotId, file)}
+              onChangeSlotRenderMode={state.handleChangeSlotRenderMode}
+              onClearSlotAsset={state.handleClearSlotAsset}
+            />
+          ) : (
+            <CropAlignEditor
+              slot={selectedSlot}
+              entry={selectedEntry}
+              defaultRenderMode={state.draftRenderMode}
+              strings={state.draftStringResolver}
+              onUploadSlotImage={(slotId, file) => void state.handleUploadSlotAsset(slotId, file)}
+              onChangeCrop={state.handleChangeCrop}
+              onChangeSlotRenderMode={state.handleChangeSlotRenderMode}
+              onClearSlotImage={state.handleClearSlotAsset}
+            />
+          )}
           <StringsEditor
             defaultStrings={currentGame.slots.defaultStrings}
             overrides={state.draftStrings}

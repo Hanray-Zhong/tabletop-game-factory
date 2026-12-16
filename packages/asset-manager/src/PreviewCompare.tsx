@@ -1,22 +1,26 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import {
   createAssetResolver,
   createStringResolver,
+  isNon2dAssetType,
+  type AssetResolver,
+  type AssetSlotSpec,
   type GameSlotsManifest,
-  type ResolvedAsset,
+  type MountedHandle,
+  type SlotPreviewContext,
   type StringResolver,
   type TgpPackData,
 } from '@factory/asset-kit';
+import { assetManagerI18n, getRenderModeLabel } from './locales/zh-CN.js';
 
 export interface AssetManagerGameEntry {
   gameId: string;
   title: string;
   slots: GameSlotsManifest;
-  renderPreview: (
-    slotId: string,
-    resolved: ResolvedAsset,
-    strings: StringResolver,
-  ) => React.ReactNode;
+  mountSlotPreview: (
+    container: HTMLElement,
+    ctx: SlotPreviewContext,
+  ) => MountedHandle<SlotPreviewContext>;
 }
 
 export interface PreviewCompareProps {
@@ -26,10 +30,130 @@ export interface PreviewCompareProps {
   isDraftDirty: boolean;
 }
 
-interface ResolvedPreviewPair {
+interface SlotPreviewPaneProps {
+  testId: string;
+  title: string;
+  titleColor: string;
+  gameId: string;
+  slots: GameSlotsManifest;
   slotId: string;
-  placeholderAsset: ResolvedAsset;
-  packedAsset: ResolvedAsset;
+  pack: TgpPackData | null;
+  strings: StringResolver;
+  mountSlotPreview: AssetManagerGameEntry['mountSlotPreview'];
+}
+
+const SlotPreviewPane: React.FC<SlotPreviewPaneProps> = ({
+  testId,
+  title,
+  titleColor,
+  gameId,
+  slots,
+  slotId,
+  pack,
+  strings,
+  mountSlotPreview,
+}) => {
+  const hostContainerRef = useRef<HTMLDivElement | null>(null);
+  const handleRef = useRef<MountedHandle<SlotPreviewContext> | null>(null);
+  const resolverRef = useRef<AssetResolver | null>(null);
+  const resolverInputsRef = useRef<{ slots: GameSlotsManifest; pack: TgpPackData | null } | null>(
+    null,
+  );
+  const justMountedRef = useRef<boolean>(false);
+  const latestInputsRef = useRef({ gameId, slots, slotId, pack, strings });
+  latestInputsRef.current = { gameId, slots, slotId, pack, strings };
+
+  useEffect(() => {
+    const host = hostContainerRef.current;
+    if (!host) return undefined;
+    const inputs = latestInputsRef.current;
+    const childHost = document.createElement('div');
+    host.appendChild(childHost);
+
+    const resolver = createAssetResolver(inputs.slots, inputs.pack);
+    resolverRef.current = resolver;
+    resolverInputsRef.current = { slots: inputs.slots, pack: inputs.pack };
+
+    const handle = mountSlotPreview(childHost, {
+      gameId: inputs.gameId,
+      slotId: inputs.slotId,
+      resolved: resolver.resolve(inputs.slotId),
+      strings: inputs.strings,
+    });
+    handleRef.current = handle;
+    justMountedRef.current = true;
+
+    return () => {
+      handle.unmount();
+      childHost.remove();
+      resolverRef.current?.dispose();
+      resolverRef.current = null;
+      resolverInputsRef.current = null;
+      handleRef.current = null;
+      justMountedRef.current = false;
+    };
+  }, [gameId, mountSlotPreview]);
+
+  useEffect(() => {
+    if (justMountedRef.current) {
+      justMountedRef.current = false;
+      return;
+    }
+    const handle = handleRef.current;
+    if (!handle) return;
+
+    const prev = resolverInputsRef.current;
+    let activeResolver = resolverRef.current;
+    let oldResolverToDispose: AssetResolver | null = null;
+    if (!activeResolver || !prev || prev.slots !== slots || prev.pack !== pack) {
+      oldResolverToDispose = activeResolver;
+      activeResolver = createAssetResolver(slots, pack);
+      resolverRef.current = activeResolver;
+      resolverInputsRef.current = { slots, pack };
+    }
+
+    handle.update({
+      gameId: latestInputsRef.current.gameId,
+      slotId,
+      resolved: activeResolver.resolve(slotId),
+      strings,
+    });
+    oldResolverToDispose?.dispose();
+  }, [slots, slotId, pack, strings]);
+
+  return (
+    <div
+      style={{
+        border: '1px solid #1e293b',
+        borderRadius: '8px',
+        padding: '10px',
+        backgroundColor: '#111827',
+      }}
+    >
+      <div style={{ fontSize: '12px', fontWeight: 700, color: titleColor, marginBottom: '8px' }}>
+        {title}
+      </div>
+      <div ref={hostContainerRef} data-testid={testId} style={{ maxWidth: '240px' }} />
+    </div>
+  );
+};
+
+function computePackedModeLabel(slot: AssetSlotSpec, previewPack: TgpPackData | null): string {
+  if (!previewPack) return assetManagerI18n.t('previewModePlaceholderFallback');
+  const asset = Object.hasOwn(previewPack.images, slot.slotId)
+    ? previewPack.images[slot.slotId]
+    : undefined;
+  const mapping = Object.hasOwn(previewPack.manifest.slotMappings, slot.slotId)
+    ? previewPack.manifest.slotMappings[slot.slotId]
+    : undefined;
+  if (!asset || !mapping) return assetManagerI18n.t('previewModePlaceholderFallback');
+  if (isNon2dAssetType(slot.assetType)) return assetManagerI18n.t('previewModeRawAsset');
+  const preferred =
+    mapping.renderMode ?? asset.renderMode ?? previewPack.manifest.defaultRenderMode;
+  const effective = slot.allowedRenderModes.includes(preferred)
+    ? preferred
+    : (slot.allowedRenderModes[0] ?? 'artwork-only');
+  return getRenderModeLabel(effective);
 }
 
 export const PreviewCompare: React.FC<PreviewCompareProps> = ({
@@ -39,29 +163,12 @@ export const PreviewCompare: React.FC<PreviewCompareProps> = ({
   isDraftDirty,
 }) => {
   const targetSlot = useMemo(
-    () => game.slots.slots.find((slot) => slot.slotId === selectedSlotId) ?? game.slots.slots[0] ?? null,
+    () =>
+      game.slots.slots.find((slot) => slot.slotId === selectedSlotId) ??
+      game.slots.slots[0] ??
+      null,
     [game.slots.slots, selectedSlotId],
   );
-
-  const [resolvedPair, setResolvedPair] = useState<ResolvedPreviewPair | null>(null);
-
-  useEffect(() => {
-    if (!targetSlot) {
-      setResolvedPair(null);
-      return undefined;
-    }
-    const placeholderResolver = createAssetResolver(game.slots, null);
-    const packedResolver = createAssetResolver(game.slots, previewPack);
-    setResolvedPair({
-      slotId: targetSlot.slotId,
-      placeholderAsset: placeholderResolver.resolve(targetSlot.slotId),
-      packedAsset: packedResolver.resolve(targetSlot.slotId),
-    });
-    return () => {
-      placeholderResolver.dispose();
-      packedResolver.dispose();
-    };
-  }, [game.slots, previewPack, targetSlot]);
 
   const placeholderStrings = useMemo(
     () => createStringResolver(game.slots.defaultStrings),
@@ -75,17 +182,12 @@ export const PreviewCompare: React.FC<PreviewCompareProps> = ({
   if (!targetSlot) {
     return (
       <section style={{ padding: '12px', color: '#94a3b8' }}>
-        No slots declared for this game.
+        {assetManagerI18n.t('previewNoSlots')}
       </section>
     );
   }
 
-  const fallbackPlaceholder: ResolvedAsset = { mode: 'placeholder', slot: targetSlot };
-  const matchesCurrent = resolvedPair?.slotId === targetSlot.slotId;
-  const placeholderAsset = matchesCurrent ? resolvedPair.placeholderAsset : fallbackPlaceholder;
-  const packedAsset = matchesCurrent ? resolvedPair.packedAsset : fallbackPlaceholder;
-  const packedModeLabel =
-    packedAsset.mode === 'placeholder' ? 'placeholder fallback' : packedAsset.renderMode;
+  const packedModeLabel = computePackedModeLabel(targetSlot, previewPack);
 
   return (
     <section
@@ -102,10 +204,12 @@ export const PreviewCompare: React.FC<PreviewCompareProps> = ({
     >
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <h3 style={{ margin: 0, fontSize: '15px' }}>
-          Side-by-Side Preview: {targetSlot.slotId}
+          {assetManagerI18n.t('previewHeading', { slotId: targetSlot.slotId })}
         </h3>
         <span style={{ fontSize: '12px', color: '#94a3b8' }}>
-          {isDraftDirty ? 'Live Draft Preview' : 'Stored Active State'}
+          {isDraftDirty
+            ? assetManagerI18n.t('previewStatusDraft')
+            : assetManagerI18n.t('previewStatusActive')}
         </span>
       </div>
 
@@ -117,37 +221,29 @@ export const PreviewCompare: React.FC<PreviewCompareProps> = ({
           alignItems: 'start',
         }}
       >
-        <div
-          style={{
-            border: '1px solid #1e293b',
-            borderRadius: '8px',
-            padding: '10px',
-            backgroundColor: '#111827',
-          }}
-        >
-          <div style={{ fontSize: '12px', fontWeight: 700, color: '#94a3b8', marginBottom: '8px' }}>
-            Placeholder Baseline
-          </div>
-          <div data-testid="am-preview-placeholder" style={{ maxWidth: '240px' }}>
-            {game.renderPreview(targetSlot.slotId, placeholderAsset, placeholderStrings)}
-          </div>
-        </div>
+        <SlotPreviewPane
+          testId="am-preview-placeholder"
+          title={assetManagerI18n.t('previewPlaceholderTitle')}
+          titleColor="#94a3b8"
+          gameId={game.gameId}
+          slots={game.slots}
+          slotId={targetSlot.slotId}
+          pack={null}
+          strings={placeholderStrings}
+          mountSlotPreview={game.mountSlotPreview}
+        />
 
-        <div
-          style={{
-            border: '1px solid #1e293b',
-            borderRadius: '8px',
-            padding: '10px',
-            backgroundColor: '#111827',
-          }}
-        >
-          <div style={{ fontSize: '12px', fontWeight: 700, color: '#38bdf8', marginBottom: '8px' }}>
-            Resource Pack ({packedModeLabel})
-          </div>
-          <div data-testid="am-preview-packed" style={{ maxWidth: '240px' }}>
-            {game.renderPreview(targetSlot.slotId, packedAsset, packedStrings)}
-          </div>
-        </div>
+        <SlotPreviewPane
+          testId="am-preview-packed"
+          title={assetManagerI18n.t('previewPackedTitle', { mode: packedModeLabel })}
+          titleColor="#38bdf8"
+          gameId={game.gameId}
+          slots={game.slots}
+          slotId={targetSlot.slotId}
+          pack={previewPack}
+          strings={packedStrings}
+          mountSlotPreview={game.mountSlotPreview}
+        />
       </div>
     </section>
   );

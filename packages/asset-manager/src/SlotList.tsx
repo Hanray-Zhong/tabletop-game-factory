@@ -1,12 +1,18 @@
 import React from 'react';
 import {
   ASSET_TYPES,
+  isNon2dAssetType,
   type AssetSlotSpec,
   type AssetType,
   type GameSlotsManifest,
   type RenderMode,
   type StringResolver,
 } from '@factory/asset-kit';
+import {
+  assetManagerI18n,
+  getAssetTypeLabel,
+  getRenderModeLabel,
+} from './locales/zh-CN.js';
 
 export interface SlotListProps {
   slots: GameSlotsManifest;
@@ -18,6 +24,9 @@ export interface SlotListProps {
   onSelectSlot: (slotId: string) => void;
   onBatchUpload: (files: FileList) => void;
 }
+
+const BATCH_ACCEPT =
+  '.png,.webp,.svg,.jpg,.jpeg,.glb,.gltf,.hdr,.exr,image/*,model/gltf-binary,model/gltf+json';
 
 function groupSlotsByType(
   slotSpecs: readonly AssetSlotSpec[],
@@ -85,7 +94,7 @@ export const SlotList: React.FC<SlotListProps> = ({
     >
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <h3 style={{ margin: 0, fontSize: '14px' }}>
-          Slots ({totalBound} / {slots.slots.length} bound)
+          {assetManagerI18n.t('slotsHeading', { bound: totalBound, total: slots.slots.length })}
         </h3>
       </div>
 
@@ -101,11 +110,11 @@ export const SlotList: React.FC<SlotListProps> = ({
           padding: '8px',
         }}
       >
-        <span>Batch Upload (matches filename stem to slotId)</span>
+        <span>{assetManagerI18n.t('batchUploadLabel')}</span>
         <input
           type="file"
           multiple
-          accept="image/*"
+          accept={BATCH_ACCEPT}
           data-testid="am-batch-upload"
           onChange={(event) => {
             if (event.currentTarget.files && event.currentTarget.files.length > 0) {
@@ -141,7 +150,7 @@ export const SlotList: React.FC<SlotListProps> = ({
                   color: '#93c5fd',
                 }}
               >
-                <span>{assetType}</span>
+                <span>{getAssetTypeLabel(assetType)}</span>
                 <span>
                   {boundInGroup} / {items.length}
                 </span>
@@ -156,6 +165,9 @@ export const SlotList: React.FC<SlotListProps> = ({
                     : undefined;
                   const effectiveMode = effectiveModeForSlot(slot, overrideMode, defaultRenderMode);
                   const displayLabel = strings.getRaw(slot.slotId) ?? slot.placeholder.label;
+                  const boundStatusText = isNon2dAssetType(slot.assetType)
+                    ? assetManagerI18n.t('slotStatusBoundNon2d')
+                    : getRenderModeLabel(effectiveMode);
 
                   return (
                     <button
@@ -187,10 +199,14 @@ export const SlotList: React.FC<SlotListProps> = ({
                       </span>
                       <span style={{ display: 'flex', gap: '4px', flexShrink: 0, fontSize: '11px' }}>
                         {slot.hotspots && slot.hotspots.length > 0 ? (
-                          <span style={{ color: '#fbbf24' }}>[{slot.hotspots.length}h]</span>
+                          <span style={{ color: '#fbbf24' }}>
+                            {assetManagerI18n.t('slotHotspotsBadge', {
+                              count: slot.hotspots.length,
+                            })}
+                          </span>
                         ) : null}
                         <span style={{ color: isBound ? '#34d399' : '#64748b' }}>
-                          {isBound ? effectiveMode : 'placeholder'}
+                          {isBound ? boundStatusText : assetManagerI18n.t('slotStatusPlaceholder')}
                         </span>
                       </span>
                     </button>

@@ -13,6 +13,11 @@ import {
   DEFAULT_CROP,
   type CropAdjustment,
 } from './image-normalize.js';
+import {
+  assetManagerI18n,
+  getAssetTypeLabel,
+  getRenderModeLabel,
+} from './locales/zh-CN.js';
 
 export interface DraftSlotEntry {
   slotId: string;
@@ -21,7 +26,7 @@ export interface DraftSlotEntry {
   sourceBytes: Uint8Array;
   sourceMimeType: string;
   crop: CropAdjustment;
-  cropMeta: CropMeta;
+  cropMeta?: CropMeta;
   needsCropFlush?: boolean;
   renderMode?: RenderMode;
 }
@@ -77,7 +82,7 @@ export const CropAlignEditor: React.FC<CropAlignEditorProps> = ({
   if (!slot) {
     return (
       <section data-testid="am-crop-editor" style={{ padding: '12px', color: '#94a3b8' }}>
-        Select a slot from the list to inspect or edit artwork.
+        {assetManagerI18n.t('cropEmptyHint')}
       </section>
     );
   }
@@ -85,6 +90,7 @@ export const CropAlignEditor: React.FC<CropAlignEditorProps> = ({
   const crop = entry?.crop ?? DEFAULT_CROP;
   const allowModeOverride = slot.allowedRenderModes.length > 1;
   const hasHotspots = Boolean(slot.hotspots && slot.hotspots.length > 0);
+  const allowedModeLabels = slot.allowedRenderModes.map((mode) => getRenderModeLabel(mode)).join('、');
 
   return (
     <section
@@ -103,22 +109,28 @@ export const CropAlignEditor: React.FC<CropAlignEditorProps> = ({
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
         <div>
           <h3 style={{ margin: 0, fontSize: '15px' }}>
-            {slot.slotId} ({slot.assetType})
+            {assetManagerI18n.t('slotHeader', {
+              slotId: slot.slotId,
+              assetType: getAssetTypeLabel(slot.assetType),
+            })}
           </h3>
           <div style={{ fontSize: '12px', color: '#94a3b8' }}>
-            Aspect Ratio: {slot.aspectRatio} | Allowed: {slot.allowedRenderModes.join(', ')}
+            {assetManagerI18n.t('cropAspectInfo', {
+              aspectRatio: slot.aspectRatio,
+              modes: allowedModeLabels,
+            })}
           </div>
         </div>
         {entry ? (
           <button type="button" onClick={() => onClearSlotImage(slot.slotId)} style={{ fontSize: '12px' }}>
-            Clear Binding
+            {assetManagerI18n.t('clearBindingBtn')}
           </button>
         ) : null}
       </div>
 
       <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', alignItems: 'center' }}>
         <label style={{ fontSize: '12px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
-          <span>Upload Artwork for {slot.slotId}</span>
+          <span>{assetManagerI18n.t('uploadSlotImageLabel', { slotId: slot.slotId })}</span>
           <input
             type="file"
             accept="image/*"
@@ -133,7 +145,7 @@ export const CropAlignEditor: React.FC<CropAlignEditorProps> = ({
 
         {allowModeOverride ? (
           <label style={{ fontSize: '12px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
-            <span>Slot Render Mode Override</span>
+            <span>{assetManagerI18n.t('slotRenderModeOverrideLabel')}</span>
             <select
               data-testid="am-slot-render-mode-select"
               value={entry?.renderMode ?? ''}
@@ -143,10 +155,14 @@ export const CropAlignEditor: React.FC<CropAlignEditorProps> = ({
                 onChangeSlotRenderMode(slot.slotId, val === '' ? undefined : (val as RenderMode));
               }}
             >
-              <option value="">Follow pack default ({defaultRenderMode})</option>
+              <option value="">
+                {assetManagerI18n.t('slotRenderModeFollowDefault', {
+                  defaultMode: getRenderModeLabel(defaultRenderMode),
+                })}
+              </option>
               {slot.allowedRenderModes.map((mode) => (
                 <option key={mode} value={mode}>
-                  {mode}
+                  {getRenderModeLabel(mode)}
                 </option>
               ))}
             </select>
@@ -182,7 +198,9 @@ export const CropAlignEditor: React.FC<CropAlignEditorProps> = ({
             }}
           />
         ) : (
-          <span style={{ fontSize: '12px', color: '#94a3b8' }}>No artwork bound (placeholder)</span>
+          <span style={{ fontSize: '12px', color: '#94a3b8' }}>
+            {assetManagerI18n.t('cropNoArtwork')}
+          </span>
         )}
 
         {slot.safeArea ? (
@@ -230,7 +248,7 @@ export const CropAlignEditor: React.FC<CropAlignEditorProps> = ({
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '8px' }}>
         <label style={{ fontSize: '12px', display: 'flex', flexDirection: 'column', gap: '2px' }}>
-          <span>Zoom ({crop.zoom.toFixed(2)}x)</span>
+          <span>{assetManagerI18n.t('cropZoomLabel', { zoom: crop.zoom.toFixed(2) })}</span>
           <input
             type="range"
             min="1"
@@ -244,7 +262,7 @@ export const CropAlignEditor: React.FC<CropAlignEditorProps> = ({
         </label>
 
         <label style={{ fontSize: '12px', display: 'flex', flexDirection: 'column', gap: '2px' }}>
-          <span>Offset X ({crop.offsetX.toFixed(2)})</span>
+          <span>{assetManagerI18n.t('cropOffsetXLabel', { offsetX: crop.offsetX.toFixed(2) })}</span>
           <input
             type="range"
             min="-0.5"
@@ -260,7 +278,7 @@ export const CropAlignEditor: React.FC<CropAlignEditorProps> = ({
         </label>
 
         <label style={{ fontSize: '12px', display: 'flex', flexDirection: 'column', gap: '2px' }}>
-          <span>Offset Y ({crop.offsetY.toFixed(2)})</span>
+          <span>{assetManagerI18n.t('cropOffsetYLabel', { offsetY: crop.offsetY.toFixed(2) })}</span>
           <input
             type="range"
             min="-0.5"

@@ -1,5 +1,6 @@
 import React from 'react';
 import type { RenderMode, StoredPackSummary, TgpPackData } from '@factory/asset-kit';
+import { assetManagerI18n, getRenderModeLabel } from './locales/zh-CN.js';
 import type { AssetManagerGameEntry } from './PreviewCompare.js';
 
 export interface PackToolbarProps {
@@ -50,7 +51,7 @@ export const PackToolbar: React.FC<PackToolbarProps> = ({
   <header style={headerCardStyle}>
     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-        <h2 style={{ margin: 0, fontSize: '18px' }}>Same-Origin Asset Manager</h2>
+        <h2 style={{ margin: 0, fontSize: '18px' }}>{assetManagerI18n.t('toolbarTitle')}</h2>
         <select
           data-testid="am-game-select"
           value={currentGame.gameId}
@@ -65,14 +66,18 @@ export const PackToolbar: React.FC<PackToolbarProps> = ({
       </div>
       <div data-testid="am-active-pack" style={{ fontSize: '13px', color: '#38bdf8' }}>
         {activePack
-          ? `Active: ${activePack.manifest.name} (${activePack.manifest.packId}) · ${activePack.manifest.defaultRenderMode}`
-          : 'Placeholder (None)'}
+          ? assetManagerI18n.t('activePackSummary', {
+              name: activePack.manifest.name,
+              packId: activePack.manifest.packId,
+              renderMode: getRenderModeLabel(activePack.manifest.defaultRenderMode),
+            })
+          : assetManagerI18n.t('activePackPlaceholder')}
       </div>
     </div>
 
     <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'flex-end' }}>
       <label style={{ fontSize: '12px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
-        <span>Pack Name</span>
+        <span>{assetManagerI18n.t('packNameLabel')}</span>
         <input
           type="text"
           data-testid="am-pack-name-input"
@@ -82,22 +87,22 @@ export const PackToolbar: React.FC<PackToolbarProps> = ({
       </label>
 
       <label style={{ fontSize: '12px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
-        <span>Default Render Mode</span>
+        <span>{assetManagerI18n.t('defaultRenderModeLabel')}</span>
         <select
           data-testid="am-render-mode-select"
           value={draftRenderMode}
           onChange={(event) => onChangeRenderMode(event.currentTarget.value as RenderMode)}
         >
-          <option value="artwork-only">artwork-only</option>
-          <option value="full-card">full-card</option>
+          <option value="artwork-only">{getRenderModeLabel('artwork-only')}</option>
+          <option value="full-card">{getRenderModeLabel('full-card')}</option>
         </select>
       </label>
 
       <button type="button" data-testid="am-activate-btn" onClick={onActivatePack}>
-        Install &amp; Activate in Browser
+        {assetManagerI18n.t('activatePackBtn')}
       </button>
       <button type="button" data-testid="am-export-tgp" onClick={onExportTgp}>
-        Export .tgp
+        {assetManagerI18n.t('exportTgpBtn')}
       </button>
       <button
         type="button"
@@ -105,11 +110,11 @@ export const PackToolbar: React.FC<PackToolbarProps> = ({
         disabled={!activePack}
         onClick={onUninstallActivePack}
       >
-        Uninstall Active Pack
+        {assetManagerI18n.t('uninstallActiveBtn')}
       </button>
 
       <label style={{ fontSize: '12px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
-        <span>Import .tgp Archive</span>
+        <span>{assetManagerI18n.t('importTgpLabel')}</span>
         <input
           type="file"
           accept=".tgp,.zip"
@@ -142,7 +147,9 @@ export const PackToolbar: React.FC<PackToolbarProps> = ({
 
     {installedPacks.length > 0 ? (
       <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
-        <span style={{ fontSize: '12px', color: '#94a3b8' }}>Installed Packs:</span>
+        <span style={{ fontSize: '12px', color: '#94a3b8' }}>
+          {assetManagerI18n.t('installedPacksLabel')}
+        </span>
         <ul style={{ display: 'flex', gap: '8px', listStyle: 'none', margin: 0, padding: 0, flexWrap: 'wrap' }}>
           {installedPacks.map((pack) => (
             <li
@@ -160,14 +167,19 @@ export const PackToolbar: React.FC<PackToolbarProps> = ({
               }}
             >
               <span>
-                {pack.name} ({pack.slotCount})
+                {assetManagerI18n.t('installedPackItem', {
+                  name: pack.name,
+                  slotCount: pack.slotCount,
+                })}
               </span>
               <button
                 type="button"
                 data-testid={`am-select-pack-${pack.packId}`}
                 onClick={() => onSelectPack(pack.packId)}
               >
-                {pack.active ? 'Active' : 'Activate'}
+                {pack.active
+                  ? assetManagerI18n.t('packActiveBtn')
+                  : assetManagerI18n.t('packSelectBtn')}
               </button>
             </li>
           ))}

@@ -6,7 +6,7 @@ import {
 } from '@game/reference-duel-app';
 import {
   REFERENCE_DUEL_SLOTS,
-  renderReferenceDuelSlotPreview,
+  mountReferenceDuelSlotPreview,
 } from '@game/reference-duel-assets';
 import { ReferenceDuelPrototype } from '@game/reference-duel-prototype';
 import {
@@ -30,7 +30,7 @@ export const PORTAL_GAMES: readonly PortalGameEntry[] = [
     playerRange: '2 Players',
     slots: REFERENCE_DUEL_SLOTS,
     publicSummary: REFERENCE_DUEL_PUBLIC_SUMMARY,
-    renderPreview: renderReferenceDuelSlotPreview,
+    mountSlotPreview: mountReferenceDuelSlotPreview,
     PrototypeComponent: ReferenceDuelPrototype,
     AppComponent: ReferenceDuelApp,
   },
@@ -40,7 +40,7 @@ export const ASSET_MANAGER_GAMES: AssetManagerGameEntry[] = PORTAL_GAMES.map((ga
   gameId: game.gameId,
   title: game.title,
   slots: game.slots,
-  renderPreview: game.renderPreview,
+  mountSlotPreview: game.mountSlotPreview,
 }));
 
 export function getPortalGame(gameId: string | undefined): PortalGameEntry | null {

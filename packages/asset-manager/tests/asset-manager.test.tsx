@@ -3,6 +3,7 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {
+  ASSET_TYPES,
   createMemoryPackStorage,
   createTgpPackData,
   decodeAndVerifyTgpPack,
@@ -10,13 +11,75 @@ import {
   generateMockPacks,
   validateSlotsManifest,
   type GameSlotsManifest,
+  type MountedHandle,
+  type SlotPreviewContext,
 } from '@factory/asset-kit';
 import {
   REFERENCE_DUEL_SLOTS,
-  renderReferenceDuelSlotPreview,
+  mountReferenceDuelSlotPreview,
 } from '@game/reference-duel-assets';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AssetManagerPage, PreviewCompare, type AssetManagerGameEntry } from '../src/index.js';
+import {
+  ASSET_TYPE_LABELS,
+  AssetManagerPage,
+  PreviewCompare,
+  type AssetManagerGameEntry,
+} from '../src/index.js';
+
+const textEncoder = new TextEncoder();
+
+function mountSimpleTextSlotPreview(
+  container: HTMLElement,
+  initialCtx: SlotPreviewContext,
+): MountedHandle<SlotPreviewContext> {
+  const node = document.createElement('div');
+  const apply = (ctx: SlotPreviewContext) => {
+    node.setAttribute('data-slot-id', ctx.resolved.slot.slotId);
+    node.setAttribute(
+      'data-render-mode',
+      ctx.resolved.mode === 'placeholder' ? 'placeholder' : ctx.resolved.renderMode,
+    );
+    node.textContent = ctx.strings.getRaw(ctx.resolved.slot.slotId) ?? ctx.resolved.slot.placeholder.label;
+  };
+  apply(initialCtx);
+  container.appendChild(node);
+  return {
+    update(nextCtx) {
+      apply(nextCtx);
+    },
+    unmount() {
+      node.remove();
+    },
+  };
+}
+
+function buildValidGlbWithPayload(binPayload: Uint8Array): Uint8Array {
+  const jsonBytes = textEncoder.encode(
+    JSON.stringify({
+      asset: { version: '2.0' },
+      buffers: [{ byteLength: binPayload.byteLength }],
+    }),
+  );
+  const paddedJsonLen = Math.ceil(jsonBytes.byteLength / 4) * 4;
+  const paddedBinLen = Math.ceil(binPayload.byteLength / 4) * 4;
+  const totalLen = 12 + 8 + paddedJsonLen + 8 + paddedBinLen;
+  const out = new Uint8Array(totalLen);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, 0x46546c67, true);
+  view.setUint32(4, 2, true);
+  view.setUint32(8, totalLen, true);
+  view.setUint32(12, paddedJsonLen, true);
+  view.setUint32(16, 0x4e4f534a, true);
+  out.set(jsonBytes, 20);
+  for (let i = jsonBytes.byteLength; i < paddedJsonLen; i += 1) {
+    out[20 + i] = 0x20;
+  }
+  const binHeaderOffset = 20 + paddedJsonLen;
+  view.setUint32(binHeaderOffset, paddedBinLen, true);
+  view.setUint32(binHeaderOffset + 4, 0x004e4942, true);
+  out.set(binPayload, binHeaderOffset + 8);
+  return out;
+}
 
 const SECOND_GAME_SLOTS: GameSlotsManifest = validateSlotsManifest({
   gameId: 'grid-skirmish',
@@ -54,22 +117,15 @@ const SECOND_GAME_SLOTS: GameSlotsManifest = validateSlotsManifest({
 const SAMPLE_GAMES: AssetManagerGameEntry[] = [
   {
     gameId: REFERENCE_DUEL_SLOTS.gameId,
-    title: 'Reference Duel',
+    title: '参考对决',
     slots: REFERENCE_DUEL_SLOTS,
-    renderPreview: renderReferenceDuelSlotPreview,
+    mountSlotPreview: mountReferenceDuelSlotPreview,
   },
   {
     gameId: SECOND_GAME_SLOTS.gameId,
-    title: 'Grid Skirmish',
+    title: '棋盘遭遇战',
     slots: SECOND_GAME_SLOTS,
-    renderPreview: (_slotId, resolved, strings) => (
-      <div
-        data-slot-id={resolved.slot.slotId}
-        data-render-mode={resolved.mode === 'placeholder' ? 'placeholder' : resolved.renderMode}
-      >
-        {strings.getRaw(resolved.slot.slotId) ?? resolved.slot.placeholder.label}
-      </div>
-    ),
+    mountSlotPreview: mountSimpleTextSlotPreview,
   },
 ];
 
@@ -108,7 +164,7 @@ describe('@factory/asset-manager AssetManagerPage', () => {
     );
 
     expect(screen.getByTestId('am-game-select')).toHaveValue('reference-duel');
-    expect(screen.getByTestId('am-active-pack')).toHaveTextContent(/Placeholder \(None\)/i);
+    expect(screen.getByTestId('am-active-pack')).toHaveTextContent(/占位/);
 
     for (const assetType of [
       'card',
@@ -190,13 +246,18 @@ describe('@factory/asset-manager AssetManagerPage', () => {
     // Live PreviewCompare shows placeholder on left and packed full-card on right
     const placeholderSide = screen.getByTestId('am-preview-placeholder');
     const packedSide = screen.getByTestId('am-preview-packed');
-    expect(placeholderSide).toHaveTextContent('Card 01: Direct Strike');
+    await waitFor(() => {
+      expect(placeholderSide).toHaveTextContent('卡牌 01');
+    });
+    expect(placeholderSide).toHaveTextContent('费用 2 资源：造成 3 点攻击伤害');
     expect(placeholderSide.querySelector('[data-render-mode="placeholder"]')).not.toBeNull();
 
-    const packedCard = packedSide.querySelector('[data-slot-id="CARD_01"]');
-    expect(packedCard).not.toBeNull();
-    expect(packedCard?.getAttribute('data-render-mode')).toBe('full-card');
-    expect(packedCard?.getAttribute('aria-label')).toContain('Fire Strike <3> & "Power"');
+    await waitFor(() => {
+      const packedCard = packedSide.querySelector('[data-slot-id="CARD_01"]');
+      expect(packedCard).not.toBeNull();
+      expect(packedCard?.getAttribute('data-render-mode')).toBe('full-card');
+      expect(packedCard?.getAttribute('aria-label')).toContain('Fire Strike <3> & "Power"');
+    });
     expect(packedSide.innerHTML).not.toContain('&amp;lt;');
 
     // Switch back to artwork-only and verify live preview reflects artwork-only + plain text
@@ -219,8 +280,8 @@ describe('@factory/asset-manager AssetManagerPage', () => {
     await user.upload(slotUploadInput, createTinySvgFile('board_art.svg', 'Main Board Art'));
 
     const hotspotOverlay = await screen.findByTestId('am-hotspot-overlay');
-    expect(hotspotOverlay).toHaveTextContent(/Frontline Zone/);
-    expect(hotspotOverlay).toHaveTextContent(/Reserve Zone/);
+    expect(hotspotOverlay).toHaveTextContent(/前线区/);
+    expect(hotspotOverlay).toHaveTextContent(/后备区/);
 
     // 5. Name pack and click one-click direct install & activate
     const packNameInput = screen.getByTestId('am-pack-name-input');
@@ -261,9 +322,9 @@ describe('@factory/asset-manager AssetManagerPage', () => {
 
     try {
       await user.click(screen.getByTestId('am-export-tgp'));
-      expect(createUrlMock).toHaveBeenCalledTimes(1);
-      expect(anchorClickSpy).toHaveBeenCalledTimes(1);
       await waitFor(() => {
+        expect(createUrlMock).toHaveBeenCalledTimes(1);
+        expect(anchorClickSpy).toHaveBeenCalledTimes(1);
         expect(revokeUrlMock).toHaveBeenCalledWith('blob:mock-export-url');
       });
     } finally {
@@ -362,16 +423,18 @@ describe('@factory/asset-manager AssetManagerPage', () => {
       screen.getByTestId('am-preview-packed').querySelector('[data-render-mode="artwork-only"]'),
     ).not.toBeNull();
 
-    // 6. Uninstall active pack -> storage activePack is null, UI shows Placeholder (None), callback fired
+    // 6. Uninstall active pack -> storage activePack is null, UI shows 占位状态, callback fired
     await user.click(screen.getByTestId('am-uninstall-btn'));
     await waitFor(async () => {
       expect(await storage.getActivePack('reference-duel')).toBeNull();
     });
-    expect(screen.getByTestId('am-active-pack')).toHaveTextContent(/Placeholder \(None\)/i);
+    expect(screen.getByTestId('am-active-pack')).toHaveTextContent(/占位/);
     expect(onPackActivated).toHaveBeenLastCalledWith('reference-duel', null);
-    expect(
-      screen.getByTestId('am-preview-packed').querySelector('[data-render-mode="placeholder"]'),
-    ).not.toBeNull();
+    await waitFor(() => {
+      expect(
+        screen.getByTestId('am-preview-packed').querySelector('[data-render-mode="placeholder"]'),
+      ).not.toBeNull();
+    });
   }, 15_000);
 
   it('resets draft zoom to 1 for reloaded baked raster .tgp while restoring SVG crop and exact CSS translate math', async () => {
@@ -660,6 +723,413 @@ describe('@factory/asset-manager AssetManagerPage', () => {
 
     const banner = await screen.findByTestId('am-error-banner');
     expect(banner).toHaveTextContent('IndexedDB initialization denied');
-    expect(screen.getByTestId('am-active-pack')).toHaveTextContent(/Placeholder \(None\)/i);
+    expect(screen.getByTestId('am-active-pack')).toHaveTextContent(/占位/);
+  });
+
+  it('renders 100% zh-CN UI (no language switcher) and supports S2 LocalDirectoryBar for unauthenticated and authenticated states', async () => {
+    const user = userEvent.setup();
+    const storage = createMemoryPackStorage();
+    const onRequestLogin = vi.fn();
+    const onSaveLocalPacksDir = vi.fn<(dirPath: string) => Promise<void>>(async () => {});
+
+    const { rerender } = render(
+      <AssetManagerPage
+        games={SAMPLE_GAMES}
+        initialGameId="reference-duel"
+        storage={storage}
+        isAuthenticated={false}
+        localPacksDir={null}
+        onSaveLocalPacksDir={onSaveLocalPacksDir}
+        onRequestLogin={onRequestLogin}
+      />,
+    );
+
+    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('同源资源包管理器');
+    expect(screen.getByTestId('am-activate-btn')).toHaveTextContent('保存并激活资源包');
+    expect(screen.getByTestId('am-export-tgp')).toHaveTextContent('导出 .tgp 资源包');
+    expect(screen.queryByRole('button', { name: /English|中文切换|Language/i })).toBeNull();
+
+    // Unauthenticated state: shows login prompt + button, hides dir input
+    expect(screen.getByTestId('am-local-dir-status')).toHaveTextContent(
+      '请先登录账号以配置本地资源目录',
+    );
+    expect(screen.queryByTestId('am-local-dir-input')).toBeNull();
+    await user.click(screen.getByTestId('am-request-login-btn'));
+    expect(onRequestLogin).toHaveBeenCalledTimes(1);
+
+    // Authenticated without dir: shows unset status + input & save button
+    rerender(
+      <AssetManagerPage
+        games={SAMPLE_GAMES}
+        initialGameId="reference-duel"
+        storage={storage}
+        isAuthenticated={true}
+        localPacksDir={null}
+        onSaveLocalPacksDir={onSaveLocalPacksDir}
+        onRequestLogin={onRequestLogin}
+      />,
+    );
+    expect(screen.getByTestId('am-local-dir-status')).toHaveTextContent('未配置本地资源目录');
+
+    await user.type(screen.getByTestId('am-local-dir-input'), '/tmp/factory-packs');
+    await user.click(screen.getByTestId('am-local-dir-save'));
+    await waitFor(() => {
+      expect(onSaveLocalPacksDir).toHaveBeenCalledWith('/tmp/factory-packs');
+    });
+
+    // Save error surfaces cleanly in am-error-banner
+    onSaveLocalPacksDir.mockRejectedValueOnce(new Error('本地目录不可写'));
+    await user.click(screen.getByTestId('am-local-dir-save'));
+    await waitFor(() => {
+      expect(screen.getByTestId('am-error-banner')).toHaveTextContent('本地目录不可写');
+    });
+
+    // Configured localPacksDir displays in am-local-dir-status
+    rerender(
+      <AssetManagerPage
+        games={SAMPLE_GAMES}
+        initialGameId="reference-duel"
+        storage={storage}
+        isAuthenticated={true}
+        localPacksDir="/Users/demo/tabletop-packs"
+        onSaveLocalPacksDir={onSaveLocalPacksDir}
+      />,
+    );
+    expect(screen.getByTestId('am-local-dir-status')).toHaveTextContent('/Users/demo/tabletop-packs');
+
+    expect(Object.keys(ASSET_TYPE_LABELS).sort()).toEqual([...ASSET_TYPES].sort());
+    for (const label of Object.values(ASSET_TYPE_LABELS)) {
+      expect(label).toMatch(/[\u4e00-\u9fff]/);
+    }
+  });
+
+  it('preserves 100% raw bytes for model-3d, material-texture, and hdri-env slots without Canvas cropping and renders model3dMeta', async () => {
+    const user = userEvent.setup();
+    const storage = createMemoryPackStorage();
+
+    const mixed3dSlots: GameSlotsManifest = validateSlotsManifest({
+      gameId: 'tabletop-3d',
+      schemaVersion: 1,
+      defaultStrings: {
+        CARD_01: '卡牌 01',
+        MODEL_HERO: '英雄棋子',
+        TEX_WOOD: '木纹贴图',
+        ENV_STUDIO: '演播室光照',
+      },
+      slots: [
+        {
+          slotId: 'CARD_01',
+          assetType: 'card',
+          aspectRatio: 0.714,
+          allowedRenderModes: ['artwork-only', 'full-card'],
+          placeholder: { label: '卡牌 01', colorGroup: 'crimson', symbol: 'C1' },
+        },
+        {
+          slotId: 'MODEL_HERO',
+          assetType: 'model-3d',
+          aspectRatio: 1,
+          allowedRenderModes: ['artwork-only'],
+          placeholder: { label: '英雄棋子', colorGroup: 'sky', symbol: '3D' },
+          model3dMeta: {
+            boundsCm: [3.2, 3.2, 5.5],
+            upAxis: 'Y',
+            pivot: 'bottom-center',
+            allowedFormats: ['glb', 'gltf'],
+            maxTriangles: 15000,
+          },
+        },
+        {
+          slotId: 'TEX_WOOD',
+          assetType: 'material-texture',
+          aspectRatio: 1,
+          allowedRenderModes: ['artwork-only'],
+          placeholder: { label: '木纹贴图', colorGroup: 'amber', symbol: 'TX' },
+        },
+        {
+          slotId: 'ENV_STUDIO',
+          assetType: 'hdri-env',
+          aspectRatio: 2,
+          allowedRenderModes: ['artwork-only'],
+          placeholder: { label: '演播室光照', colorGroup: 'indigo', symbol: 'ENV' },
+        },
+      ],
+    });
+
+    const games3d: AssetManagerGameEntry[] = [
+      {
+        gameId: mixed3dSlots.gameId,
+        title: '立体桌游',
+        slots: mixed3dSlots,
+        mountSlotPreview: mountSimpleTextSlotPreview,
+      },
+    ];
+
+    expect(ASSET_TYPES).toHaveLength(13);
+    const getContextSpy = vi.spyOn(HTMLCanvasElement.prototype, 'getContext');
+
+    render(
+      <AssetManagerPage
+        games={games3d}
+        initialGameId="tabletop-3d"
+        storage={storage}
+      />,
+    );
+
+    expect(screen.getByTestId('am-slot-group-model-3d')).toHaveTextContent('3D 模型');
+    expect(screen.getByTestId('am-slot-group-material-texture')).toHaveTextContent('材质贴图');
+    expect(screen.getByTestId('am-slot-group-hdri-env')).toHaveTextContent('环境光照');
+
+    // Select model-3d slot -> hides 2D crop editor, renders upload + model3dMeta
+    await user.click(screen.getByTestId('am-slot-item-MODEL_HERO'));
+    expect(screen.queryByTestId('am-crop-editor')).toBeNull();
+    const modelUpload = screen.getByTestId('am-model3d-upload') as HTMLInputElement;
+    expect(modelUpload).toHaveAttribute('accept', '.glb,.gltf');
+    const metaBox = screen.getByTestId('am-model3d-meta');
+    expect(metaBox).toHaveTextContent('3.2');
+    expect(metaBox).toHaveTextContent('5.5');
+    expect(metaBox).toHaveTextContent('Y');
+    expect(metaBox).toHaveTextContent(/bottom-center/);
+    expect(metaBox).toHaveTextContent(/glb/);
+    expect(metaBox).toHaveTextContent(/gltf/);
+    expect(metaBox).toHaveTextContent('15000');
+
+    // Invalid format uploaded to model-3d slot -> rejected cleanly in am-error-banner
+    const unvalidatedUser = userEvent.setup({ applyAccept: false });
+    await unvalidatedUser.upload(modelUpload, createTinyPngFile('MODEL_HERO.png'));
+    await waitFor(() => {
+      expect(screen.getByTestId('am-error-banner')).toHaveTextContent(/MODEL_HERO/);
+    });
+
+    const rawGlbBytes = buildValidGlbWithPayload(new Uint8Array([0xde, 0xad, 0xbe, 0xef, 42, 99, 7, 13]));
+    const glbFile = new File([rawGlbBytes.slice()], 'MODEL_HERO.glb', { type: '' });
+    await user.upload(modelUpload, glbFile);
+    await waitFor(() => {
+      expect(screen.queryByTestId('am-error-banner')).toBeNull();
+      expect(screen.getByTestId('am-model3d-panel')).toHaveTextContent('model/gltf-binary');
+      expect(screen.getByTestId('am-model3d-panel')).toHaveTextContent(`${rawGlbBytes.byteLength}`);
+    });
+
+    // Select material-texture slot -> hides 2D crop editor, raw PNG bytes preserved
+    await user.click(screen.getByTestId('am-slot-item-TEX_WOOD'));
+    expect(screen.queryByTestId('am-crop-editor')).toBeNull();
+    const texUpload = screen.getByTestId('am-model3d-upload') as HTMLInputElement;
+    expect(texUpload).toHaveAttribute('accept', '.png,.webp');
+    const rawTexBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4, 5, 6, 7, 8]);
+    await user.upload(texUpload, new File([rawTexBytes.slice()], 'TEX_WOOD.png', { type: 'image/png' }));
+    await waitFor(() => {
+      expect(screen.getByTestId('am-model3d-panel')).toHaveTextContent('image/png');
+    });
+
+    // Select hdri-env slot -> hides 2D crop editor, raw .hdr bytes preserved
+    await user.click(screen.getByTestId('am-slot-item-ENV_STUDIO'));
+    expect(screen.queryByTestId('am-crop-editor')).toBeNull();
+    const envUpload = screen.getByTestId('am-model3d-upload') as HTMLInputElement;
+    expect(envUpload).toHaveAttribute('accept', '.hdr,.exr,.png,.webp');
+    const rawHdrBytes = textEncoder.encode('#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 1\nABCD');
+    await user.upload(envUpload, new File([rawHdrBytes.slice()], 'ENV_STUDIO.hdr', { type: '' }));
+    await waitFor(() => {
+      expect(screen.getByTestId('am-model3d-panel')).toHaveTextContent('image/vnd.radiance');
+    });
+
+    // Canvas 2D getContext must NEVER have been touched for non-2D slots
+    expect(getContextSpy).not.toHaveBeenCalled();
+
+    // Activate & Export .tgp, then decompress exported archive and verify exact byte-for-byte equality
+    let exportedBytes: Uint8Array | null = null;
+    const originalCreate = Object.getOwnPropertyDescriptor(URL, 'createObjectURL');
+    const originalRevoke = Object.getOwnPropertyDescriptor(URL, 'revokeObjectURL');
+    Object.defineProperty(URL, 'createObjectURL', {
+      value: vi.fn((blob: Blob) => {
+        if (blob.type === 'application/zip') {
+          const reader = new FileReader();
+          reader.onload = () => {
+            exportedBytes = new Uint8Array(reader.result as ArrayBuffer);
+          };
+          reader.readAsArrayBuffer(blob);
+        }
+        return 'blob:export-3d';
+      }),
+      configurable: true,
+    });
+    const revokeMock = vi.fn();
+    Object.defineProperty(URL, 'revokeObjectURL', { value: revokeMock, configurable: true });
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+    try {
+      await user.click(screen.getByTestId('am-activate-btn'));
+      await waitFor(async () => {
+        const active = await storage.getActivePack('tabletop-3d');
+        expect(active).not.toBeNull();
+        expect(active?.manifest.slotMappings.MODEL_HERO?.path).toBe('models/MODEL_HERO.glb');
+        expect(active?.manifest.slotMappings.TEX_WOOD?.path).toBe('textures/TEX_WOOD.png');
+        expect(active?.manifest.slotMappings.ENV_STUDIO?.path).toBe('env/ENV_STUDIO.hdr');
+      });
+
+      await user.click(screen.getByTestId('am-export-tgp'));
+      await waitFor(() => expect(exportedBytes).not.toBeNull());
+
+      const verified = await decodeAndVerifyTgpPack(exportedBytes!, 'tabletop-3d', 1);
+      expect(verified.manifest.slotMappings.MODEL_HERO?.path).toBe('models/MODEL_HERO.glb');
+      expect(verified.manifest.slotMappings.TEX_WOOD?.path).toBe('textures/TEX_WOOD.png');
+      expect(verified.manifest.slotMappings.ENV_STUDIO?.path).toBe('env/ENV_STUDIO.hdr');
+      expect(verified.images.MODEL_HERO?.mimeType).toBe('model/gltf-binary');
+      expect(verified.images.TEX_WOOD?.mimeType).toBe('image/png');
+      expect(verified.images.ENV_STUDIO?.mimeType).toBe('image/vnd.radiance');
+      expect(verified.images.MODEL_HERO?.cropMeta).toBeUndefined();
+      expect(verified.images.TEX_WOOD?.cropMeta).toBeUndefined();
+      expect(verified.images.ENV_STUDIO?.cropMeta).toBeUndefined();
+      expect(Array.from(verified.images.MODEL_HERO?.bytes ?? [])).toEqual(Array.from(rawGlbBytes));
+      expect(Array.from(verified.images.TEX_WOOD?.bytes ?? [])).toEqual(Array.from(rawTexBytes));
+      expect(Array.from(verified.images.ENV_STUDIO?.bytes ?? [])).toEqual(Array.from(rawHdrBytes));
+
+      // Batch upload also matches .glb / .webp / .exr by stem case-insensitively with raw bytes preserved
+      const batchGlbBytes = buildValidGlbWithPayload(new Uint8Array([9, 8, 7, 6, 5, 4, 3, 2]));
+      const batchExrBytes = new Uint8Array([0x76, 0x2f, 0x31, 0x01, 2, 0, 0, 0]);
+      const batchWebpBytes = new Uint8Array([0x52, 0x49, 0x46, 0x46, 12, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]);
+      await user.upload(screen.getByTestId('am-batch-upload'), [
+        new File([batchGlbBytes.slice()], 'model_hero.glb', { type: '' }),
+        new File([batchWebpBytes.slice()], 'tex_wood.webp', { type: '' }),
+        new File([batchExrBytes.slice()], 'env_studio.exr', { type: '' }),
+      ]);
+      await waitFor(() => {
+        expect(screen.getByTestId('am-slot-group-hdri-env')).toHaveTextContent(/1\s*\/\s*1/);
+      });
+      expect(getContextSpy).not.toHaveBeenCalled();
+
+      exportedBytes = null;
+      await user.click(screen.getByTestId('am-export-tgp'));
+      await waitFor(() => {
+        expect(exportedBytes).not.toBeNull();
+        expect(revokeMock).toHaveBeenCalledWith('blob:export-3d');
+      });
+      const batchVerified = await decodeAndVerifyTgpPack(exportedBytes!, 'tabletop-3d', 1);
+      expect(batchVerified.manifest.slotMappings.MODEL_HERO?.path).toBe('models/MODEL_HERO.glb');
+      expect(batchVerified.manifest.slotMappings.TEX_WOOD?.path).toBe('textures/TEX_WOOD.webp');
+      expect(batchVerified.manifest.slotMappings.ENV_STUDIO?.path).toBe('env/ENV_STUDIO.exr');
+      expect(Array.from(batchVerified.images.MODEL_HERO?.bytes ?? [])).toEqual(
+        Array.from(batchGlbBytes),
+      );
+      expect(Array.from(batchVerified.images.TEX_WOOD?.bytes ?? [])).toEqual(
+        Array.from(batchWebpBytes),
+      );
+      expect(Array.from(batchVerified.images.ENV_STUDIO?.bytes ?? [])).toEqual(
+        Array.from(batchExrBytes),
+      );
+    } finally {
+      if (originalCreate) Object.defineProperty(URL, 'createObjectURL', originalCreate);
+      else Reflect.deleteProperty(URL, 'createObjectURL');
+      if (originalRevoke) Object.defineProperty(URL, 'revokeObjectURL', originalRevoke);
+      else Reflect.deleteProperty(URL, 'revokeObjectURL');
+    }
+  });
+
+  it('updates mounted mountSlotPreview in place via handle.update without remounting and isolates adapters under React.StrictMode', async () => {
+    const user = userEvent.setup();
+    const storage = createMemoryPackStorage();
+
+    const refStats = {
+      mounts: [] as HTMLElement[],
+      updates: [] as string[],
+      unmounts: 0,
+    };
+    const secondStats = {
+      mounts: [] as HTMLElement[],
+      updates: [] as string[],
+      unmounts: 0,
+    };
+
+    const trackedGames: AssetManagerGameEntry[] = [
+      {
+        gameId: REFERENCE_DUEL_SLOTS.gameId,
+        title: '参考对决',
+        slots: REFERENCE_DUEL_SLOTS,
+        mountSlotPreview: (container, ctx) => {
+          refStats.mounts.push(container);
+          const inner = mountReferenceDuelSlotPreview(container, ctx);
+          return {
+            update(nextCtx) {
+              refStats.updates.push(nextCtx.slotId);
+              inner.update(nextCtx);
+            },
+            unmount() {
+              refStats.unmounts += 1;
+              inner.unmount();
+            },
+          };
+        },
+      },
+      {
+        gameId: SECOND_GAME_SLOTS.gameId,
+        title: '棋盘遭遇战',
+        slots: SECOND_GAME_SLOTS,
+        mountSlotPreview: (container, ctx) => {
+          secondStats.mounts.push(container);
+          const inner = mountSimpleTextSlotPreview(container, ctx);
+          return {
+            update(nextCtx) {
+              secondStats.updates.push(nextCtx.slotId);
+              inner.update(nextCtx);
+            },
+            unmount() {
+              secondStats.unmounts += 1;
+              inner.unmount();
+            },
+          };
+        },
+      },
+    ];
+
+    render(
+      <React.StrictMode>
+        <AssetManagerPage
+          games={trackedGames}
+          initialGameId="reference-duel"
+          storage={storage}
+        />
+      </React.StrictMode>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('am-preview-placeholder')).toHaveTextContent('卡牌 01');
+    });
+
+    const mountsAfterInit = refStats.mounts.length;
+    const unmountsAfterInit = refStats.unmounts;
+    expect(refStats.updates).toHaveLength(0);
+    // StrictMode mounts 2 panes (each mounted->unmounted->remounted = 4 calls, 2 unmounts)
+    expect(mountsAfterInit).toBe(4);
+    expect(unmountsAfterInit).toBe(2);
+
+    // Switching slot calls handle.update(...) on both panes WITHOUT remounting or unmounting
+    await user.click(screen.getByTestId('am-slot-item-CARD_02'));
+    await waitFor(() => {
+      expect(screen.getByTestId('am-preview-placeholder')).toHaveTextContent('卡牌 02');
+    });
+    expect(refStats.mounts.length).toBe(mountsAfterInit);
+    expect(refStats.unmounts).toBe(unmountsAfterInit);
+    expect(refStats.updates).toEqual(['CARD_02', 'CARD_02']);
+
+    // Editing string override updates packed pane via handle.update(...) WITHOUT remounting
+    const updatesBeforeType = refStats.updates.length;
+    const card2Input = screen.getByTestId('am-string-input-CARD_02');
+    await user.clear(card2Input);
+    await user.type(card2Input, '铁壁护盾');
+    await waitFor(() => {
+      expect(screen.getByTestId('am-preview-packed')).toHaveTextContent('铁壁护盾');
+    });
+    expect(refStats.mounts.length).toBe(mountsAfterInit);
+    expect(refStats.unmounts).toBe(unmountsAfterInit);
+    expect(refStats.updates.length).toBeGreaterThan(updatesBeforeType);
+
+    // Switching game unmounts previous adapter and mounts new adapter on fresh distinct child elements
+    await user.selectOptions(screen.getByTestId('am-game-select'), 'grid-skirmish');
+    await waitFor(() => {
+      expect(screen.getByTestId('am-preview-placeholder')).toHaveTextContent('Player Mat');
+    });
+    expect(refStats.unmounts).toBe(4);
+    expect(secondStats.mounts.length).toBeGreaterThanOrEqual(2);
+    for (const secondEl of secondStats.mounts) {
+      expect(refStats.mounts).not.toContain(secondEl);
+    }
   });
 });

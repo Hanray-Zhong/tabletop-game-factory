@@ -10,7 +10,7 @@ import {
 } from '@factory/asset-kit';
 import {
   REFERENCE_DUEL_SLOTS,
-  renderReferenceDuelSlotPreview,
+  mountReferenceDuelSlotPreview,
 } from '@game/reference-duel-assets';
 import { ReferenceDuelPrototype } from '@game/reference-duel-prototype';
 import { REFERENCE_DUEL_PUBLIC_SUMMARY } from '@game/reference-duel-rules';
@@ -148,7 +148,7 @@ describe('@factory/portal Single-Origin SPA', () => {
       playerRange: '2 Players',
       slots: secondGameSlots,
       publicSummary: REFERENCE_DUEL_PUBLIC_SUMMARY,
-      renderPreview: renderReferenceDuelSlotPreview,
+      mountSlotPreview: mountReferenceDuelSlotPreview,
       PrototypeComponent: ReferenceDuelPrototype,
       AppComponent: ({ assetResolver, stringResolver }) => {
         const resolved = assetResolver.resolve('SECOND_ONLY_SLOT');

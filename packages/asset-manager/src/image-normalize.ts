@@ -1,4 +1,8 @@
-import type { CropMeta, TgpImageMimeType } from '@factory/asset-kit';
+import {
+  getMimeTypeFromPath,
+  type CropMeta,
+  type TgpImageMimeType,
+} from '@factory/asset-kit';
 
 export interface CropAdjustment {
   zoom: number;
@@ -99,11 +103,15 @@ export async function readFileAsBytes(file: File): Promise<Uint8Array> {
 }
 
 export function inferMimeTypeFromFile(file: File): string {
-  if (file.type) return file.type.toLowerCase();
+  const byExtension = getMimeTypeFromPath(file.name);
+  if (byExtension) return byExtension;
   const lower = file.name.toLowerCase();
-  if (lower.endsWith('.svg')) return 'image/svg+xml';
-  if (lower.endsWith('.webp')) return 'image/webp';
   if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+  if (file.type && file.type.toLowerCase() !== 'application/octet-stream') {
+    return file.type.toLowerCase();
+  }
+  const hasDotExt = /\.[a-z0-9]+$/i.test(lower);
+  if (hasDotExt) return 'application/octet-stream';
   return 'image/png';
 }
 

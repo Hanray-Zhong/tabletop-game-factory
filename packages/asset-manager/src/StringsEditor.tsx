@@ -1,4 +1,5 @@
 import React from 'react';
+import { assetManagerI18n } from './locales/zh-CN.js';
 
 export interface StringsEditorProps {
   defaultStrings: Record<string, string>;
@@ -44,7 +45,7 @@ export const StringsEditor: React.FC<StringsEditorProps> = ({
     >
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
         <h3 style={{ margin: 0, fontSize: '15px' }}>
-          Strings Overrides ({overrideCount} active)
+          {assetManagerI18n.t('stringsHeading', { count: overrideCount })}
         </h3>
         {overrideCount > 0 ? (
           <button
@@ -52,7 +53,7 @@ export const StringsEditor: React.FC<StringsEditorProps> = ({
             onClick={onResetAll}
             style={{ fontSize: '12px', padding: '4px 8px' }}
           >
-            Reset All Strings
+            {assetManagerI18n.t('stringsResetAllBtn')}
           </button>
         ) : null}
       </div>
@@ -80,14 +81,16 @@ export const StringsEditor: React.FC<StringsEditorProps> = ({
               <div style={{ fontSize: '12px' }}>
                 <div style={{ fontWeight: 700, color: '#93c5fd' }}>{key}</div>
                 <div style={{ color: '#94a3b8', fontSize: '11px' }}>
-                  Default: {defaultText || '(custom key)'}
+                  {assetManagerI18n.t('stringsDefaultPrefix', {
+                    text: defaultText || assetManagerI18n.t('stringsCustomKeyFallback'),
+                  })}
                 </div>
               </div>
 
               <input
                 type="text"
                 data-testid={`am-string-input-${key}`}
-                aria-label={`String override for ${key}`}
+                aria-label={assetManagerI18n.t('stringsInputAriaLabel', { key })}
                 value={overrideValue}
                 placeholder={defaultText}
                 onChange={(event) => onChangeOverride(key, event.currentTarget.value)}
@@ -107,10 +110,12 @@ export const StringsEditor: React.FC<StringsEditorProps> = ({
                   onClick={() => onChangeOverride(key, '')}
                   style={{ fontSize: '11px', padding: '4px 6px' }}
                 >
-                  Clear
+                  {assetManagerI18n.t('stringsClearBtn')}
                 </button>
               ) : (
-                <span style={{ fontSize: '11px', color: '#64748b' }}>default</span>
+                <span style={{ fontSize: '11px', color: '#64748b' }}>
+                  {assetManagerI18n.t('stringsDefaultTag')}
+                </span>
               )}
             </div>
           );
