@@ -1,5 +1,11 @@
-import type { AssetSlotSpec, CropMeta, GameSlotsManifest, RenderMode } from './schema.js';
-import { TgpValidationError, type TgpImageAsset, type TgpPackData } from './tgp.js';
+import type {
+  AssetSlotSpec,
+  CropMeta,
+  GameSlotsManifest,
+  RenderMode,
+  TgpAssetMimeType,
+} from './schema.js';
+import { TgpValidationError, type TgpPackData, type TgpSlotAsset } from './tgp.js';
 
 export type ResolvedAsset =
   | {
@@ -10,6 +16,8 @@ export type ResolvedAsset =
       mode: 'pack';
       renderMode: RenderMode;
       objectUrl: string;
+      mimeType: TgpAssetMimeType;
+      bytes: Uint8Array;
       slot: AssetSlotSpec;
       cropMeta?: CropMeta;
     };
@@ -23,6 +31,11 @@ export interface AssetResolver {
   resolve(slotId: string): ResolvedAsset;
   getActivePackMeta(): ActivePackMeta | null;
   dispose(): void;
+}
+
+interface CachedSlotPayload {
+  objectUrl: string;
+  bytes: Uint8Array<ArrayBuffer>;
 }
 
 const BASE64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
@@ -50,20 +63,34 @@ function bytesToBase64(bytes: Uint8Array): string {
   return out;
 }
 
-function createAssetUrl(asset: TgpImageAsset, createdBlobUrls: string[]): string {
+function copyBytes(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
+  const copy = new Uint8Array(new ArrayBuffer(bytes.byteLength));
+  copy.set(bytes);
+  return copy;
+}
+
+function createAssetUrl(
+  bytes: Uint8Array<ArrayBuffer>,
+  mimeType: TgpAssetMimeType,
+  createdBlobUrls: string[],
+): string {
   if (
     typeof Blob !== 'undefined' &&
     typeof URL !== 'undefined' &&
     typeof URL.createObjectURL === 'function'
   ) {
-    const copy = new Uint8Array(asset.bytes.byteLength);
-    copy.set(asset.bytes);
-    const blob = new Blob([copy], { type: asset.mimeType });
+    const blob = new Blob([bytes], { type: mimeType });
     const objectUrl = URL.createObjectURL(blob);
     createdBlobUrls.push(objectUrl);
     return objectUrl;
   }
-  return `data:${asset.mimeType};base64,${bytesToBase64(asset.bytes)}`;
+  return `data:${mimeType};base64,${bytesToBase64(bytes)}`;
+}
+
+function buildCachedPayload(asset: TgpSlotAsset, createdBlobUrls: string[]): CachedSlotPayload {
+  const bytes = copyBytes(asset.bytes);
+  const objectUrl = createAssetUrl(bytes, asset.mimeType, createdBlobUrls);
+  return { objectUrl, bytes };
 }
 
 function resolveEffectiveRenderMode(
@@ -96,7 +123,7 @@ export function createAssetResolver(
   const slotMap = new Map<string, AssetSlotSpec>(
     slots.slots.map((slot) => [slot.slotId, slot]),
   );
-  const urlCache = new Map<string, string>();
+  const payloadCache = new Map<string, CachedSlotPayload>();
   const createdBlobUrls: string[] = [];
 
   const resolve = (slotId: string): ResolvedAsset => {
@@ -117,10 +144,10 @@ export function createAssetResolver(
       return { mode: 'placeholder', slot };
     }
 
-    let objectUrl = urlCache.get(slotId);
-    if (!objectUrl) {
-      objectUrl = createAssetUrl(asset, createdBlobUrls);
-      urlCache.set(slotId, objectUrl);
+    let cached = payloadCache.get(slotId);
+    if (!cached) {
+      cached = buildCachedPayload(asset, createdBlobUrls);
+      payloadCache.set(slotId, cached);
     }
 
     const renderMode = resolveEffectiveRenderMode(
@@ -133,7 +160,9 @@ export function createAssetResolver(
     return {
       mode: 'pack',
       renderMode,
-      objectUrl,
+      objectUrl: cached.objectUrl,
+      mimeType: asset.mimeType,
+      bytes: cached.bytes,
       slot,
       ...(cropMeta ? { cropMeta } : {}),
     };
@@ -154,7 +183,7 @@ export function createAssetResolver(
       }
     }
     createdBlobUrls.length = 0;
-    urlCache.clear();
+    payloadCache.clear();
   };
 
   return {

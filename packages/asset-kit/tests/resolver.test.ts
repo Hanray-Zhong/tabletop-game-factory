@@ -3,10 +3,6 @@ import { deleteDB, openDB } from 'idb';
 import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import {
-  DefaultPlaceholderCard,
-  DefaultPlaceholderDiceFace,
-  DefaultPlaceholderIcon,
-  DefaultPlaceholderToken,
   createAssetResolver,
   createIdbPackStorage,
   createMemoryPackStorage,
@@ -18,6 +14,12 @@ import {
   type GameSlotsManifest,
   type PackStorage,
 } from '../src/index.js';
+import {
+  DefaultPlaceholderCard,
+  DefaultPlaceholderDiceFace,
+  DefaultPlaceholderIcon,
+  DefaultPlaceholderToken,
+} from '../src/react.js';
 
 function createTestSlots(gameId = 'reference-duel'): GameSlotsManifest {
   return validateSlotsManifest({
@@ -173,6 +175,8 @@ describe('PackStorage & AssetResolver (Review Focus #1)', () => {
     if (hitCard.mode === 'pack') {
       expect(hitCard.renderMode).toBe('artwork-only');
       expect(hitCard.objectUrl.length).toBeGreaterThan(0);
+      expect(hitCard.mimeType).toBe('image/svg+xml');
+      expect(hitCard.bytes).toEqual(partialPack.images.CARD_01?.bytes);
     }
 
     // Missing dice-face and icon fall back to placeholder

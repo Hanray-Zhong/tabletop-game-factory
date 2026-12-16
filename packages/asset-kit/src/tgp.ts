@@ -6,7 +6,7 @@ import {
   isValidSlotId,
   type CropMeta,
   type RenderMode,
-  type TgpImageMimeType,
+  type TgpAssetMimeType,
   type TgpManifest,
   type TgpSlotMapping,
 } from './schema.js';
@@ -29,20 +29,22 @@ export class TgpValidationError extends Error {
   }
 }
 
-export interface TgpImageAsset {
+export interface TgpSlotAsset {
   slotId: string;
   path: string;
-  mimeType: TgpImageMimeType;
+  mimeType: TgpAssetMimeType;
   bytes: Uint8Array;
   sha256: string;
   renderMode?: RenderMode;
   cropMeta?: CropMeta;
 }
 
+export type TgpImageAsset = TgpSlotAsset;
+
 export interface TgpPackData {
   manifest: TgpManifest;
   strings: Record<string, string>;
-  images: Record<string, TgpImageAsset>;
+  images: Record<string, TgpSlotAsset>;
 }
 
 export interface CreateTgpPackInput {
@@ -56,7 +58,7 @@ export interface CreateTgpPackInput {
   entries: Array<{
     slotId: string;
     path?: string;
-    mimeType: TgpImageMimeType;
+    mimeType: TgpAssetMimeType;
     bytes: Uint8Array;
     renderMode?: RenderMode;
     cropMeta?: CropMeta;
@@ -66,15 +68,24 @@ export interface CreateTgpPackInput {
 const StringsJsonSchema = z.record(z.string(), z.string());
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder('utf-8', { fatal: true });
+const GLB_MAGIC_LE = 0x46546c67;
 
-function extensionForMimeType(mimeType: TgpImageMimeType): string {
+function defaultPathForEntry(slotId: string, mimeType: TgpAssetMimeType): string {
   switch (mimeType) {
     case 'image/png':
-      return 'png';
+      return `images/${slotId}.png`;
     case 'image/webp':
-      return 'webp';
+      return `images/${slotId}.webp`;
     case 'image/svg+xml':
-      return 'svg';
+      return `images/${slotId}.svg`;
+    case 'model/gltf-binary':
+      return `models/${slotId}.glb`;
+    case 'model/gltf+json':
+      return `models/${slotId}.gltf`;
+    case 'image/vnd.radiance':
+      return `env/${slotId}.hdr`;
+    case 'image/x-exr':
+      return `env/${slotId}.exr`;
   }
 }
 
@@ -93,14 +104,13 @@ export async function computeSha256Hex(bytes: Uint8Array): Promise<string> {
  */
 export async function createTgpPackData(input: CreateTgpPackInput): Promise<TgpPackData> {
   const slotMappings: Record<string, TgpSlotMapping> = {};
-  const images: Record<string, TgpImageAsset> = {};
+  const images: Record<string, TgpSlotAsset> = {};
 
   for (const entry of input.entries) {
     if (!isValidSlotId(entry.slotId)) {
       throw new TgpValidationError('MANIFEST_INVALID', `Invalid slotId "${entry.slotId}"`);
     }
-    const ext = extensionForMimeType(entry.mimeType);
-    const path = entry.path ?? `images/${entry.slotId}.${ext}`;
+    const path = entry.path ?? defaultPathForEntry(entry.slotId, entry.mimeType);
     const sha256 = await computeSha256Hex(entry.bytes);
     const bytesCopy = new Uint8Array(entry.bytes.byteLength);
     bytesCopy.set(entry.bytes);
@@ -162,7 +172,7 @@ export function encodeTgpPack(pack: TgpPackData): Uint8Array {
     if (!asset) {
       throw new TgpValidationError(
         'MISSING_IMAGE',
-        `Missing image bytes in pack.images for slot "${slotId}"`,
+        `Missing asset bytes in pack.images for slot "${slotId}"`,
       );
     }
     archiveFiles[mapping.path] = asset.bytes;
@@ -186,13 +196,83 @@ function decodeUtf8Json(bytes: Uint8Array, fileLabel: string): unknown {
   }
 }
 
+function validateEmbeddedResourceArray(
+  collection: unknown,
+  fieldLabel: string,
+  pathLabel: string,
+): void {
+  if (collection === undefined) return;
+  if (!Array.isArray(collection)) {
+    throw new TgpValidationError(
+      'MANIFEST_INVALID',
+      `glTF "${pathLabel}" has non-array "${fieldLabel}" field`,
+    );
+  }
+  for (let i = 0; i < collection.length; i += 1) {
+    const item = collection[i];
+    if (typeof item !== 'object' || item === null || Array.isArray(item)) {
+      throw new TgpValidationError(
+        'MANIFEST_INVALID',
+        `glTF "${pathLabel}" has invalid entry at ${fieldLabel}[${i}]`,
+      );
+    }
+    if (Object.hasOwn(item, 'uri')) {
+      const uri = (item as Record<string, unknown>).uri;
+      if (uri !== undefined && (typeof uri !== 'string' || !uri.startsWith('data:'))) {
+        throw new TgpValidationError(
+          'MANIFEST_INVALID',
+          `glTF "${pathLabel}" must be self-contained (external URI rejected at ${fieldLabel}[${i}].uri)`,
+        );
+      }
+    }
+  }
+}
+
+function assertValidGltfJson(bytes: Uint8Array, pathLabel: string): void {
+  const parsed = decodeUtf8Json(bytes, pathLabel);
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new TgpValidationError('MANIFEST_INVALID', `glTF "${pathLabel}" root must be a JSON object`);
+  }
+  const doc = parsed as Record<string, unknown>;
+  validateEmbeddedResourceArray(doc.buffers, 'buffers', pathLabel);
+  validateEmbeddedResourceArray(doc.images, 'images', pathLabel);
+}
+
+function assertValidGlbBinary(bytes: Uint8Array, pathLabel: string): void {
+  if (bytes.byteLength < 12) {
+    throw new TgpValidationError(
+      'MANIFEST_INVALID',
+      `GLB "${pathLabel}" is truncated (< 12 bytes header)`,
+    );
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (view.getUint32(0, true) !== GLB_MAGIC_LE) {
+    throw new TgpValidationError('MANIFEST_INVALID', `GLB "${pathLabel}" has invalid header magic`);
+  }
+}
+
+function assertValidSlotAssetContent(
+  bytes: Uint8Array,
+  mimeType: TgpAssetMimeType,
+  pathLabel: string,
+): void {
+  if (mimeType === 'model/gltf+json') {
+    assertValidGltfJson(bytes, pathLabel);
+    return;
+  }
+  if (mimeType === 'model/gltf-binary') {
+    assertValidGlbBinary(bytes, pathLabel);
+  }
+}
+
 /**
- * Decodes and verifies a .tgp ZIP archive against expected gameId, schemaVersion, and image SHA-256s.
+ * Decodes and verifies a .tgp ZIP archive against expected gameId, optional schemaVersion,
+ * SHA-256 digests, and self-contained 3D asset integrity.
  */
 export async function decodeAndVerifyTgpPack(
   bytes: Uint8Array,
   expectedGameId: string,
-  expectedSchemaVersion: number,
+  expectedSchemaVersion?: number,
 ): Promise<TgpPackData> {
   if (!(bytes instanceof Uint8Array) || bytes.byteLength < 22) {
     throw new TgpValidationError('INVALID_ZIP', 'Archive buffer is empty or truncated');
@@ -224,7 +304,7 @@ export async function decodeAndVerifyTgpPack(
     );
   }
 
-  if (manifest.schemaVersion !== expectedSchemaVersion) {
+  if (expectedSchemaVersion !== undefined && manifest.schemaVersion !== expectedSchemaVersion) {
     throw new TgpValidationError(
       'SCHEMA_MISMATCH',
       `Expected schemaVersion ${expectedSchemaVersion}, got ${manifest.schemaVersion}`,
@@ -241,17 +321,17 @@ export async function decodeAndVerifyTgpPack(
     strings = parsedStrings.data;
   }
 
-  const images: Record<string, TgpImageAsset> = {};
+  const images: Record<string, TgpSlotAsset> = {};
   for (const [slotId, mapping] of Object.entries(manifest.slotMappings)) {
-    const imageBytes = Object.hasOwn(files, mapping.path) ? files[mapping.path] : undefined;
-    if (!imageBytes) {
+    const assetBytes = Object.hasOwn(files, mapping.path) ? files[mapping.path] : undefined;
+    if (!assetBytes) {
       throw new TgpValidationError(
         'MISSING_IMAGE',
-        `Missing image at "${mapping.path}" for slot "${slotId}"`,
+        `Missing asset at "${mapping.path}" for slot "${slotId}"`,
       );
     }
 
-    const actualSha256 = await computeSha256Hex(imageBytes);
+    const actualSha256 = await computeSha256Hex(assetBytes);
     if (actualSha256 !== mapping.sha256.toLowerCase()) {
       throw new TgpValidationError(
         'CHECKSUM_MISMATCH',
@@ -263,15 +343,17 @@ export async function decodeAndVerifyTgpPack(
     if (!mimeType) {
       throw new TgpValidationError(
         'MANIFEST_INVALID',
-        `Unsupported image format at "${mapping.path}"`,
+        `Unsupported asset format at "${mapping.path}"`,
       );
     }
+
+    assertValidSlotAssetContent(assetBytes, mimeType, mapping.path);
 
     images[slotId] = {
       slotId,
       path: mapping.path,
       mimeType,
-      bytes: imageBytes,
+      bytes: assetBytes,
       sha256: actualSha256,
       ...(mapping.renderMode ? { renderMode: mapping.renderMode } : {}),
       ...(mapping.cropMeta ? { cropMeta: mapping.cropMeta } : {}),

@@ -175,7 +175,7 @@ async function createSamplePackData(overrides?: { gameId?: string; schemaVersion
 }
 
 describe('Slot schema & .tgp codec/verification (Review Focus #1)', () => {
-  it('supports all 10 asset types and validates normalized hotspots strictly in [0, 1]', () => {
+  it('supports all 13 asset types and validates normalized hotspots strictly in [0, 1]', () => {
     expect(ASSET_TYPES).toEqual([
       'card',
       'board',
@@ -187,6 +187,9 @@ describe('Slot schema & .tgp codec/verification (Review Focus #1)', () => {
       'icon',
       'marker',
       'background',
+      'model-3d',
+      'material-texture',
+      'hdri-env',
     ]);
 
     const rawManifest = buildAllTenTypeManifest();

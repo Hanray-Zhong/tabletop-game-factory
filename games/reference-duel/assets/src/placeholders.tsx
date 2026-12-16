@@ -1,15 +1,17 @@
 import type { CSSProperties, ReactNode } from 'react';
 import {
+  type AssetSlotSpec,
+  type AssetType,
+  type ResolvedAsset,
+  type StringResolver,
+} from '@factory/asset-kit';
+import {
   DefaultPlaceholderCard,
   DefaultPlaceholderDiceFace,
   DefaultPlaceholderIcon,
   DefaultPlaceholderToken,
-  type AssetSlotSpec,
-  type AssetType,
   type PlaceholderPrimitiveProps,
-  type ResolvedAsset,
-  type StringResolver,
-} from '@factory/asset-kit';
+} from '@factory/asset-kit/react';
 import { REFERENCE_DUEL_SLOTS } from './slots.js';
 
 function resolveRawLabel(slot: AssetSlotSpec, strings?: StringResolver, override?: string): string {

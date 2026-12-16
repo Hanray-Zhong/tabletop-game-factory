@@ -3,14 +3,19 @@ export {
   AssetSlotSpecSchema,
   CropMetaSchema,
   GameSlotsManifestSchema,
+  Model3dMetaSchema,
+  NON_2D_ASSET_TYPES,
   NormalizedHotspotSchema,
   RENDER_MODES,
   SlotPlaceholderMetaSchema,
   SlotSafeAreaSchema,
+  TGP_ASSET_MIME_TYPES,
   TGP_IMAGE_MIME_TYPES,
   TgpManifestSchema,
   TgpSlotMappingSchema,
   getMimeTypeFromPath,
+  isNon2dAssetType,
+  isSafeTgpAssetPath,
   isSafeTgpImagePath,
   isValidSlotId,
   validateSlotsManifest,
@@ -18,10 +23,13 @@ export {
   type AssetType,
   type CropMeta,
   type GameSlotsManifest,
+  type Model3dMeta,
+  type Non2dAssetType,
   type NormalizedHotspot,
   type RenderMode,
   type SlotPlaceholderMeta,
   type SlotSafeArea,
+  type TgpAssetMimeType,
   type TgpImageMimeType,
   type TgpManifest,
   type TgpSlotMapping,
@@ -34,6 +42,13 @@ export {
 } from './strings.js';
 
 export {
+  DEFAULT_LOCALE,
+  createI18n,
+  type I18nInstance,
+  type LocaleCode,
+} from './i18n.js';
+
+export {
   TgpValidationError,
   computeSha256Hex,
   createTgpPackData,
@@ -42,6 +57,7 @@ export {
   type CreateTgpPackInput,
   type TgpImageAsset,
   type TgpPackData,
+  type TgpSlotAsset,
   type TgpValidationErrorCode,
 } from './tgp.js';
 
@@ -52,6 +68,13 @@ export {
   type PackStorage,
   type StoredPackSummary,
 } from './storage.js';
+
+export {
+  LocalApiStorageError,
+  createLocalApiPackStorage,
+  type LocalApiPackListResponse,
+  type LocalApiPackStorageOptions,
+} from './local-api-storage.js';
 
 export {
   createAssetResolver,
@@ -66,9 +89,10 @@ export {
 } from './mock-pack.js';
 
 export {
-  DefaultPlaceholderCard,
-  DefaultPlaceholderDiceFace,
-  DefaultPlaceholderIcon,
-  DefaultPlaceholderToken,
-  type PlaceholderPrimitiveProps,
-} from './placeholder.js';
+  type FrameworkAgnosticGameAdapter,
+  type GameHostContext,
+  type GameRendererKind,
+  type MountedHandle,
+  type PrototypeHostContext,
+  type SlotPreviewContext,
+} from './host.js';

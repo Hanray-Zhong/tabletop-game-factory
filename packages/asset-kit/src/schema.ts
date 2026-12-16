@@ -11,9 +11,24 @@ export const ASSET_TYPES = [
   'icon',
   'marker',
   'background',
+  'model-3d',
+  'material-texture',
+  'hdri-env',
 ] as const;
 
 export type AssetType = (typeof ASSET_TYPES)[number];
+
+export const NON_2D_ASSET_TYPES = [
+  'model-3d',
+  'material-texture',
+  'hdri-env',
+] as const;
+
+export type Non2dAssetType = (typeof NON_2D_ASSET_TYPES)[number];
+
+export function isNon2dAssetType(type: AssetType): type is Non2dAssetType {
+  return (NON_2D_ASSET_TYPES as readonly string[]).includes(type);
+}
 
 export const RENDER_MODES = ['full-card', 'artwork-only'] as const;
 
@@ -23,23 +38,44 @@ export const TGP_IMAGE_MIME_TYPES = ['image/png', 'image/webp', 'image/svg+xml']
 
 export type TgpImageMimeType = (typeof TGP_IMAGE_MIME_TYPES)[number];
 
+export const TGP_ASSET_MIME_TYPES = [
+  'image/png',
+  'image/webp',
+  'image/svg+xml',
+  'model/gltf-binary',
+  'model/gltf+json',
+  'image/vnd.radiance',
+  'image/x-exr',
+] as const;
+
+export type TgpAssetMimeType = (typeof TGP_ASSET_MIME_TYPES)[number];
+
 const SAFE_SLOT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-const SAFE_IMAGE_PATH_RE = /^images\/(?:[^/\\]+\/)*[^/\\]+\.(png|webp|svg)$/i;
+const SAFE_ASSET_PATH_PATTERNS = [
+  /^images\/(?:[^/\\]+\/)*[^/\\]+\.(?:png|webp|svg)$/i,
+  /^models\/(?:[^/\\]+\/)*[^/\\]+\.(?:glb|gltf)$/i,
+  /^textures\/(?:[^/\\]+\/)*[^/\\]+\.(?:png|webp)$/i,
+  /^env\/(?:[^/\\]+\/)*[^/\\]+\.(?:hdr|exr|png|webp)$/i,
+];
 const COORD_EPSILON = 1e-9;
 
 export function isValidSlotId(slotId: string): boolean {
   return SAFE_SLOT_ID_RE.test(slotId) && !slotId.includes('..');
 }
 
-export function getMimeTypeFromPath(path: string): TgpImageMimeType | null {
+export function getMimeTypeFromPath(path: string): TgpAssetMimeType | null {
   const lower = path.toLowerCase();
   if (lower.endsWith('.png')) return 'image/png';
   if (lower.endsWith('.webp')) return 'image/webp';
   if (lower.endsWith('.svg')) return 'image/svg+xml';
+  if (lower.endsWith('.glb')) return 'model/gltf-binary';
+  if (lower.endsWith('.gltf')) return 'model/gltf+json';
+  if (lower.endsWith('.hdr')) return 'image/vnd.radiance';
+  if (lower.endsWith('.exr')) return 'image/x-exr';
   return null;
 }
 
-export function isSafeTgpImagePath(path: string): boolean {
+export function isSafeTgpAssetPath(path: string): boolean {
   if (!path || path.includes('\0') || path.includes('\\') || path.includes(':')) {
     return false;
   }
@@ -48,8 +84,10 @@ export function isSafeTgpImagePath(path: string): boolean {
   if (segments.some((seg) => seg === '' || seg === '.' || seg === '..')) {
     return false;
   }
-  return SAFE_IMAGE_PATH_RE.test(path);
+  return SAFE_ASSET_PATH_PATTERNS.some((pattern) => pattern.test(path));
 }
+
+export const isSafeTgpImagePath = isSafeTgpAssetPath;
 
 export const NormalizedHotspotSchema = z
   .object({
@@ -94,6 +132,20 @@ export const SlotSafeAreaSchema = z.object({
 
 export type SlotSafeArea = z.infer<typeof SlotSafeAreaSchema>;
 
+export const Model3dMetaSchema = z.object({
+  boundsCm: z.tuple([
+    z.number().finite().positive(),
+    z.number().finite().positive(),
+    z.number().finite().positive(),
+  ]),
+  upAxis: z.enum(['Y', 'Z']),
+  pivot: z.enum(['bottom-center', 'center']),
+  allowedFormats: z.array(z.enum(['glb', 'gltf'])).min(1),
+  maxTriangles: z.number().int().positive().optional(),
+});
+
+export type Model3dMeta = z.infer<typeof Model3dMetaSchema>;
+
 export const AssetSlotSpecSchema = z
   .object({
     slotId: z.string().min(1).refine(isValidSlotId, {
@@ -110,8 +162,16 @@ export const AssetSlotSpecSchema = z
     placeholder: SlotPlaceholderMetaSchema,
     hotspots: z.array(NormalizedHotspotSchema).optional(),
     safeArea: SlotSafeAreaSchema.optional(),
+    model3dMeta: Model3dMetaSchema.optional(),
   })
   .superRefine((slot, ctx) => {
+    if (slot.assetType === 'model-3d' && !slot.model3dMeta) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `Slot "${slot.slotId}" with assetType "model-3d" requires model3dMeta`,
+        path: ['model3dMeta'],
+      });
+    }
     if (!slot.hotspots) return;
     const seenIds = new Set<string>();
     for (const hotspot of slot.hotspots) {
@@ -169,8 +229,9 @@ export const CropMetaSchema = z.object({
 export type CropMeta = z.infer<typeof CropMetaSchema>;
 
 export const TgpSlotMappingSchema = z.object({
-  path: z.string().min(1).refine(isSafeTgpImagePath, {
-    message: 'Image path must reside under images/ with .png, .webp, or .svg extension',
+  path: z.string().min(1).refine(isSafeTgpAssetPath, {
+    message:
+      'Asset path must reside under images/, models/, textures/, or env/ with a supported extension',
   }),
   renderMode: z.enum(RENDER_MODES).optional(),
   sha256: z.string().min(1),

@@ -3,6 +3,7 @@ import {
   type AssetSlotSpec,
   type GameSlotsManifest,
   type RenderMode,
+  type TgpAssetMimeType,
 } from './schema.js';
 import { escapePlainText } from './strings.js';
 import { createTgpPackData, encodeTgpPack } from './tgp.js';
@@ -31,6 +32,7 @@ const FALLBACK_COLORS = [
 ];
 
 const textEncoder = new TextEncoder();
+const MINIMAL_GLTF_JSON = textEncoder.encode('{"asset":{"version":"2.0"}}');
 
 function resolvePalette(colorGroup: string): { bg: string; accent: string; fg: string } {
   const key = colorGroup.toLowerCase();
@@ -41,6 +43,99 @@ function resolvePalette(colorGroup: string): { bg: string; accent: string; fg: s
     hash = (hash * 31 + colorGroup.charCodeAt(i)) >>> 0;
   }
   return FALLBACK_COLORS[hash % FALLBACK_COLORS.length]!;
+}
+
+function parseHexRgb(hex: string): [number, number, number] {
+  const clean = hex.startsWith('#') ? hex.slice(1) : hex;
+  if (clean.length !== 6) return [56, 189, 248];
+  const r = Number.parseInt(clean.slice(0, 2), 16);
+  const g = Number.parseInt(clean.slice(2, 4), 16);
+  const b = Number.parseInt(clean.slice(4, 6), 16);
+  return [
+    Number.isFinite(r) ? r : 56,
+    Number.isFinite(g) ? g : 189,
+    Number.isFinite(b) ? b : 248,
+  ];
+}
+
+function crc32(bytes: Uint8Array): number {
+  let crc = 0xffffffff;
+  for (let i = 0; i < bytes.length; i += 1) {
+    crc ^= bytes[i]!;
+    for (let bit = 0; bit < 8; bit += 1) {
+      crc = (crc & 1) !== 0 ? (crc >>> 1) ^ 0xedb88320 : crc >>> 1;
+    }
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function adler32(bytes: Uint8Array): number {
+  let s1 = 1;
+  let s2 = 0;
+  for (let i = 0; i < bytes.length; i += 1) {
+    s1 = (s1 + bytes[i]!) % 65521;
+    s2 = (s2 + s1) % 65521;
+  }
+  return ((s2 << 16) | s1) >>> 0;
+}
+
+function encodePngChunk(type: string, data: Uint8Array): Uint8Array {
+  const out = new Uint8Array(12 + data.length);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, data.length, false);
+  for (let i = 0; i < 4; i += 1) {
+    out[4 + i] = type.charCodeAt(i);
+  }
+  out.set(data, 8);
+  view.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length)), false);
+  return out;
+}
+
+function renderMinimal1x1Png(slot: AssetSlotSpec): Uint8Array {
+  const palette = resolvePalette(slot.placeholder.colorGroup);
+  const [r, g, b] = parseHexRgb(palette.accent);
+  const scanline = new Uint8Array([0x00, r, g, b]);
+  const zlib = new Uint8Array(15);
+  zlib.set([0x78, 0x01, 0x01, 0x04, 0x00, 0xfb, 0xff], 0);
+  zlib.set(scanline, 7);
+  new DataView(zlib.buffer).setUint32(11, adler32(scanline), false);
+
+  const ihdr = new Uint8Array(13);
+  const ihdrView = new DataView(ihdr.buffer);
+  ihdrView.setUint32(0, 1, false);
+  ihdrView.setUint32(4, 1, false);
+  ihdr[8] = 8;
+  ihdr[9] = 2; // RGB
+
+  const sig = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const cIhdr = encodePngChunk('IHDR', ihdr);
+  const cIdat = encodePngChunk('IDAT', zlib);
+  const cIend = encodePngChunk('IEND', new Uint8Array(0));
+
+  const png = new Uint8Array(sig.length + cIhdr.length + cIdat.length + cIend.length);
+  let offset = 0;
+  for (const part of [sig, cIhdr, cIdat, cIend]) {
+    png.set(part, offset);
+    offset += part.length;
+  }
+  return png;
+}
+
+function renderMinimalGlb(): Uint8Array {
+  const paddedLen = Math.ceil(MINIMAL_GLTF_JSON.byteLength / 4) * 4;
+  const totalLen = 12 + 8 + paddedLen;
+  const glb = new Uint8Array(totalLen);
+  const view = new DataView(glb.buffer);
+  view.setUint32(0, 0x46546c67, true); // 'glTF'
+  view.setUint32(4, 2, true);
+  view.setUint32(8, totalLen, true);
+  view.setUint32(12, paddedLen, true);
+  view.setUint32(16, 0x4e4f534a, true); // 'JSON'
+  glb.set(MINIMAL_GLTF_JSON, 20);
+  for (let i = MINIMAL_GLTF_JSON.byteLength; i < paddedLen; i += 1) {
+    glb[20 + i] = 0x20;
+  }
+  return glb;
 }
 
 function renderMockSvg(slot: AssetSlotSpec, modeLabel: string): Uint8Array {
@@ -64,6 +159,52 @@ function renderMockSvg(slot: AssetSlotSpec, modeLabel: string): Uint8Array {
   ].join('');
 
   return textEncoder.encode(svg);
+}
+
+function buildMockEntry(
+  slot: AssetSlotSpec,
+  slotMode: RenderMode,
+): {
+  slotId: string;
+  path: string;
+  mimeType: TgpAssetMimeType;
+  bytes: Uint8Array;
+  renderMode: RenderMode;
+} {
+  if (slot.assetType === 'model-3d') {
+    return {
+      slotId: slot.slotId,
+      path: `models/${slot.slotId}.glb`,
+      mimeType: 'model/gltf-binary',
+      bytes: renderMinimalGlb(),
+      renderMode: slotMode,
+    };
+  }
+  if (slot.assetType === 'material-texture') {
+    return {
+      slotId: slot.slotId,
+      path: `textures/${slot.slotId}.png`,
+      mimeType: 'image/png',
+      bytes: renderMinimal1x1Png(slot),
+      renderMode: slotMode,
+    };
+  }
+  if (slot.assetType === 'hdri-env') {
+    return {
+      slotId: slot.slotId,
+      path: `env/${slot.slotId}.png`,
+      mimeType: 'image/png',
+      bytes: renderMinimal1x1Png(slot),
+      renderMode: slotMode,
+    };
+  }
+  return {
+    slotId: slot.slotId,
+    path: `images/${slot.slotId}.svg`,
+    mimeType: 'image/svg+xml',
+    bytes: renderMockSvg(slot, slotMode),
+    renderMode: slotMode,
+  };
 }
 
 function buildMockStrings(
@@ -147,23 +288,15 @@ async function buildEncodedPack(
     version: '1.0.0',
     defaultRenderMode,
     strings,
-    entries: selectedSlots.map((slot) => {
-      const slotMode = pickModeForSlot(slot, defaultRenderMode);
-      return {
-        slotId: slot.slotId,
-        path: `images/${slot.slotId}.svg`,
-        mimeType: 'image/svg+xml',
-        bytes: renderMockSvg(slot, slotMode),
-        renderMode: slotMode,
-      };
-    }),
+    entries: selectedSlots.map((slot) => buildMockEntry(slot, pickModeForSlot(slot, defaultRenderMode))),
   });
   return encodeTgpPack(packData);
 }
 
 /**
  * Generates three zero-copyright synthetic .tgp packs (artworkOnly, fullCard, partial50)
- * using programmatic SVGs and valid SHA-256 digests.
+ * using programmatic SVGs for 2D slots, valid binary GLB for 3D models, and PNG bytes for
+ * material-texture / hdri-env slots with verified SHA-256 digests.
  */
 export async function generateMockPacks(rawSlots: GameSlotsManifest): Promise<MockPackBundle> {
   const slots = validateSlotsManifest(rawSlots);

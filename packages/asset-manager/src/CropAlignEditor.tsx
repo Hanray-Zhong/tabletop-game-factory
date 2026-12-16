@@ -4,7 +4,7 @@ import type {
   CropMeta,
   RenderMode,
   StringResolver,
-  TgpImageMimeType,
+  TgpAssetMimeType,
 } from '@factory/asset-kit';
 import {
   bytesToDataUrl,
@@ -16,7 +16,7 @@ import {
 
 export interface DraftSlotEntry {
   slotId: string;
-  mimeType: TgpImageMimeType;
+  mimeType: TgpAssetMimeType;
   bytes: Uint8Array;
   sourceBytes: Uint8Array;
   sourceMimeType: string;
