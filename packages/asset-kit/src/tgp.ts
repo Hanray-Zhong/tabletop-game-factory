@@ -69,6 +69,8 @@ const StringsJsonSchema = z.record(z.string(), z.string());
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder('utf-8', { fatal: true });
 const GLB_MAGIC_LE = 0x46546c67;
+const GLB_VERSION = 2;
+const GLB_JSON_CHUNK_TYPE_LE = 0x4e4f534a;
 
 function defaultPathForEntry(slotId: string, mimeType: TgpAssetMimeType): string {
   switch (mimeType) {
@@ -239,16 +241,45 @@ function assertValidGltfJson(bytes: Uint8Array, pathLabel: string): void {
 }
 
 function assertValidGlbBinary(bytes: Uint8Array, pathLabel: string): void {
-  if (bytes.byteLength < 12) {
+  if (bytes.byteLength < 20) {
     throw new TgpValidationError(
       'MANIFEST_INVALID',
-      `GLB "${pathLabel}" is truncated (< 12 bytes header)`,
+      `GLB "${pathLabel}" is truncated (< 20 bytes header + chunk 0 header)`,
     );
   }
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (view.getUint32(0, true) !== GLB_MAGIC_LE) {
     throw new TgpValidationError('MANIFEST_INVALID', `GLB "${pathLabel}" has invalid header magic`);
   }
+  const version = view.getUint32(4, true);
+  if (version !== GLB_VERSION) {
+    throw new TgpValidationError(
+      'MANIFEST_INVALID',
+      `GLB "${pathLabel}" has unsupported version ${version} (expected 2)`,
+    );
+  }
+  const totalLength = view.getUint32(8, true);
+  if (totalLength !== bytes.byteLength) {
+    throw new TgpValidationError(
+      'MANIFEST_INVALID',
+      `GLB "${pathLabel}" header length ${totalLength} does not match byteLength ${bytes.byteLength}`,
+    );
+  }
+  const chunkLength = view.getUint32(12, true);
+  const chunkType = view.getUint32(16, true);
+  if (chunkType !== GLB_JSON_CHUNK_TYPE_LE) {
+    throw new TgpValidationError(
+      'MANIFEST_INVALID',
+      `GLB "${pathLabel}" Chunk 0 must be JSON`,
+    );
+  }
+  if (chunkLength === 0 || chunkLength > bytes.byteLength - 20) {
+    throw new TgpValidationError(
+      'MANIFEST_INVALID',
+      `GLB "${pathLabel}" Chunk 0 length ${chunkLength} exceeds buffer bounds`,
+    );
+  }
+  assertValidGltfJson(bytes.subarray(20, 20 + chunkLength), pathLabel);
 }
 
 function assertValidSlotAssetContent(

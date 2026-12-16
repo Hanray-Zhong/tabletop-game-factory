@@ -47,6 +47,29 @@ function buildValidGlbBytes(jsonText = '{"asset":{"version":"2.0"}}'): Uint8Arra
   return out;
 }
 
+function buildValidGlbWithBinChunk(jsonText: string, binPayload: Uint8Array): Uint8Array {
+  const jsonBytes = encoder.encode(jsonText);
+  const paddedJsonLen = Math.ceil(jsonBytes.byteLength / 4) * 4;
+  const paddedBinLen = Math.ceil(binPayload.byteLength / 4) * 4;
+  const totalLen = 12 + 8 + paddedJsonLen + 8 + paddedBinLen;
+  const out = new Uint8Array(totalLen);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, 0x46546c67, true); // 'glTF'
+  view.setUint32(4, 2, true);
+  view.setUint32(8, totalLen, true);
+  view.setUint32(12, paddedJsonLen, true);
+  view.setUint32(16, 0x4e4f534a, true); // 'JSON'
+  out.set(jsonBytes, 20);
+  for (let i = jsonBytes.byteLength; i < paddedJsonLen; i += 1) {
+    out[20 + i] = 0x20;
+  }
+  const binHeaderOffset = 20 + paddedJsonLen;
+  view.setUint32(binHeaderOffset, paddedBinLen, true);
+  view.setUint32(binHeaderOffset + 4, 0x004e4942, true); // 'BIN\0'
+  out.set(binPayload, binHeaderOffset + 8);
+  return out;
+}
+
 function buildMixed2d3dSlots(): GameSlotsManifest {
   return validateSlotsManifest({
     gameId: 'duel-3d-test',
@@ -368,6 +391,107 @@ describe('13-type slots & 3D .tgp verification (Review Focus #3)', () => {
     await expect(decodeAndVerifyTgpPack(badEnvZip, 'duel-3d-test', 1)).rejects.toMatchObject({
       code: 'MANIFEST_INVALID',
     });
+  });
+
+  it('hardens GLB validation for version, length, chunk header, external URIs, and standard BIN buffers', async () => {
+    const packGlb = async (packId: string, bytes: Uint8Array): Promise<Uint8Array> => {
+      const pack = await createTgpPackData({
+        packId,
+        gameId: 'duel-3d-test',
+        schemaVersion: 1,
+        name: packId,
+        version: '1.0.0',
+        defaultRenderMode: 'artwork-only',
+        entries: [
+          {
+            slotId: 'MODEL_HERO',
+            path: 'models/MODEL_HERO.glb',
+            mimeType: 'model/gltf-binary',
+            bytes,
+          },
+        ],
+      });
+      return encodeTgpPack(pack);
+    };
+
+    // 1. Bad GLB version (version !== 2)
+    const badVersion = buildValidGlbBytes();
+    new DataView(badVersion.buffer).setUint32(4, 1, true);
+    await expect(
+      decodeAndVerifyTgpPack(await packGlb('glb-bad-ver', badVersion), 'duel-3d-test', 1),
+    ).rejects.toMatchObject({ code: 'MANIFEST_INVALID' });
+
+    // 2. Bad GLB declared total length
+    const badLength = buildValidGlbBytes();
+    new DataView(badLength.buffer).setUint32(8, badLength.byteLength + 16, true);
+    await expect(
+      decodeAndVerifyTgpPack(await packGlb('glb-bad-len', badLength), 'duel-3d-test', 1),
+    ).rejects.toMatchObject({ code: 'MANIFEST_INVALID' });
+
+    // 3. Truncated GLB without Chunk 0 header (< 20 bytes)
+    const headerOnly = new Uint8Array(12);
+    const headerOnlyView = new DataView(headerOnly.buffer);
+    headerOnlyView.setUint32(0, 0x46546c67, true);
+    headerOnlyView.setUint32(4, 2, true);
+    headerOnlyView.setUint32(8, 12, true);
+    await expect(
+      decodeAndVerifyTgpPack(await packGlb('glb-no-chunk', headerOnly), 'duel-3d-test', 1),
+    ).rejects.toMatchObject({ code: 'MANIFEST_INVALID' });
+
+    // 4. Wrong Chunk 0 type (BIN instead of JSON)
+    const badChunkType = buildValidGlbBytes();
+    new DataView(badChunkType.buffer).setUint32(16, 0x004e4942, true);
+    await expect(
+      decodeAndVerifyTgpPack(await packGlb('glb-bad-chunk-type', badChunkType), 'duel-3d-test', 1),
+    ).rejects.toMatchObject({ code: 'MANIFEST_INVALID' });
+
+    // 5. Chunk 0 chunkLength exceeding remaining buffer
+    const badChunkLen = buildValidGlbBytes();
+    new DataView(badChunkLen.buffer).setUint32(12, badChunkLen.byteLength, true);
+    await expect(
+      decodeAndVerifyTgpPack(await packGlb('glb-bad-chunk-len', badChunkLen), 'duel-3d-test', 1),
+    ).rejects.toMatchObject({ code: 'MANIFEST_INVALID' });
+
+    // 6. GLB declaring external relative buffer URI inside Chunk 0 JSON
+    const extBufGlb = buildValidGlbBytes(
+      JSON.stringify({
+        asset: { version: '2.0' },
+        buffers: [{ uri: 'ext.bin', byteLength: 16 }],
+      }),
+    );
+    await expect(
+      decodeAndVerifyTgpPack(await packGlb('glb-ext-buf-uri', extBufGlb), 'duel-3d-test', 1),
+    ).rejects.toMatchObject({ code: 'MANIFEST_INVALID' });
+
+    // 7. GLB declaring external image URI inside Chunk 0 JSON
+    const extImgGlb = buildValidGlbBytes(
+      JSON.stringify({
+        asset: { version: '2.0' },
+        images: [{ uri: 'albedo.png' }],
+      }),
+    );
+    await expect(
+      decodeAndVerifyTgpPack(await packGlb('glb-ext-img-uri', extImgGlb), 'duel-3d-test', 1),
+    ).rejects.toMatchObject({ code: 'MANIFEST_INVALID' });
+
+    // 8. Standard GLB with Chunk 0 JSON (omitted BIN buffer uri & bufferView image) + Chunk 1 BIN passes
+    const binPayload = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
+    const standardGlb = buildValidGlbWithBinChunk(
+      JSON.stringify({
+        asset: { version: '2.0' },
+        buffers: [{ byteLength: binPayload.byteLength }],
+        bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: binPayload.byteLength }],
+        images: [{ bufferView: 0, mimeType: 'image/png' }],
+      }),
+      binPayload,
+    );
+    const verified = await decodeAndVerifyTgpPack(
+      await packGlb('glb-standard-bin', standardGlb),
+      'duel-3d-test',
+      1,
+    );
+    expect(verified.images.MODEL_HERO?.mimeType).toBe('model/gltf-binary');
+    expect(verified.images.MODEL_HERO?.bytes).toEqual(standardGlb);
   });
 
   it('generates valid mock .glb, texture png, and env png for 3D slots in generateMockPacks', async () => {
