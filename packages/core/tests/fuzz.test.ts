@@ -221,4 +221,76 @@ describe('Bot strategies and runFuzzSuite', () => {
     const nonDetReport = runFuzzSuite(nonDetDef, { games: 2, maxStepsPerGame: 30, baseSeed: 'nd' });
     expect(nonDetReport.failures[0]?.kind).toBe('non_deterministic');
   });
+
+  it('records structured exception failures when validateAction, getActivePlayerId, checkInvariant, post-loop getOutcome, or replay export throws', () => {
+    const valThrowDef: GameDefinition<CounterGameState, CounterAction, CounterView> = {
+      ...toyDef,
+      validateAction() {
+        throw new Error('validate boom');
+      },
+    };
+    const valReport = runFuzzSuite(valThrowDef, { games: 1, maxStepsPerGame: 10, baseSeed: 'val-err' });
+    expect(valReport.completedGames).toBe(0);
+    expect(valReport.failures[0]).toMatchObject({ kind: 'exception', step: 0 });
+    expect(valReport.failures[0]?.reason).toContain('validate boom');
+
+    const activeThrowDef: GameDefinition<CounterGameState, CounterAction, CounterView> = {
+      ...toyDef,
+      getActivePlayerId() {
+        throw new Error('active player boom');
+      },
+    };
+    const activeReport = runFuzzSuite(activeThrowDef, { games: 1, maxStepsPerGame: 10, baseSeed: 'act-err' });
+    expect(activeReport.completedGames).toBe(0);
+    expect(activeReport.failures[0]).toMatchObject({ kind: 'exception', step: 0 });
+    expect(activeReport.failures[0]?.reason).toContain('active player boom');
+
+    const invThrowDef: GameDefinition<CounterGameState, CounterAction, CounterView> = {
+      ...toyDef,
+      checkInvariant(state) {
+        if (state.turn >= 1) throw new Error('invariant boom');
+        return null;
+      },
+    };
+    const invReport = runFuzzSuite(invThrowDef, { games: 1, maxStepsPerGame: 10, baseSeed: 'inv-err' });
+    expect(invReport.completedGames).toBe(0);
+    expect(invReport.failures[0]).toMatchObject({ kind: 'exception', step: 1 });
+    expect(invReport.failures[0]?.reason).toContain('invariant boom');
+
+    let outcomeCalls = 0;
+    const postOutcomeThrowDef: GameDefinition<CounterGameState, CounterAction, CounterView> = {
+      ...toyDef,
+      getOutcome(state) {
+        outcomeCalls += 1;
+        // toyDef.getActivePlayerId and getLegalActions also call this.getOutcome; throw once turn hits 2
+        if (state.turn >= 2 && outcomeCalls > 0) {
+          throw new Error('post-loop outcome boom');
+        }
+        return null;
+      },
+    };
+    const postOutcomeReport = runFuzzSuite(postOutcomeThrowDef, {
+      games: 1,
+      maxStepsPerGame: 2,
+      baseSeed: 'post-out-err',
+    });
+    expect(postOutcomeReport.completedGames).toBe(0);
+    expect(postOutcomeReport.failures[0]).toMatchObject({ kind: 'exception', step: 2 });
+    expect(postOutcomeReport.failures[0]?.reason).toContain('post-loop outcome boom');
+
+    const unhashableDef: GameDefinition<CounterGameState, CounterAction, CounterView> = {
+      ...toyDef,
+      createInitialState(config, seed) {
+        const base = toyDef.createInitialState(config, seed);
+        return { ...base, turn: 0, maxTurns: 1, extra: 1n } as unknown as CounterGameState;
+      },
+    };
+    const unhashableReport = runFuzzSuite(unhashableDef, {
+      games: 1,
+      maxStepsPerGame: 5,
+      baseSeed: 'hash-err',
+    });
+    expect(unhashableReport.completedGames).toBe(0);
+    expect(unhashableReport.failures[0]?.kind).toBe('exception');
+  });
 });

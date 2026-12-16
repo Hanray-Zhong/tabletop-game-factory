@@ -73,6 +73,21 @@ function tryReplayStep<T>(
   }
 }
 
+function checkReplayInvariant<TState, TAction extends GameAction, TView>(
+  def: GameDefinition<TState, TAction, TView>,
+  state: TState,
+  divergeStepIndex: number,
+  prefix: string,
+): ReplayVerifyResult | null {
+  if (!def.checkInvariant) return null;
+  const res = tryReplayStep(() => def.checkInvariant!(state), divergeStepIndex, `${prefix} threw`);
+  if (!res.ok) return res.error;
+  if (res.value !== null) {
+    return { ok: false, divergeStepIndex, reason: `${prefix} violated: ${res.value}` };
+  }
+  return null;
+}
+
 /**
  * Deterministically replays a snapshot step by step and pinpoints the first diverging step.
  */
@@ -103,10 +118,8 @@ export function verifyReplay<TState, TAction extends GameAction, TView>(
   if (!initRes.ok) return initRes.error;
   let state = initRes.value;
 
-  const initInvariant = def.checkInvariant?.(state) ?? null;
-  if (initInvariant !== null) {
-    return { ok: false, divergeStepIndex: 0, reason: `Initial invariant violated: ${initInvariant}` };
-  }
+  const initInvariantErr = checkReplayInvariant(def, state, 0, 'Initial invariant');
+  if (initInvariantErr !== null) return initInvariantErr;
 
   for (let i = 0; i < snapshot.actionLog.length; i += 1) {
     const entry = snapshot.actionLog[i];
@@ -137,31 +150,39 @@ export function verifyReplay<TState, TAction extends GameAction, TView>(
     if (!applyRes.ok) return applyRes.error;
     state = applyRes.value.state;
 
-    const invariantErr = def.checkInvariant?.(state) ?? null;
-    if (invariantErr !== null) {
-      return { ok: false, divergeStepIndex: i, reason: `Invariant violated at step ${i}: ${invariantErr}` };
-    }
+    const stepInvariantErr = checkReplayInvariant(def, state, i, `Invariant at step ${i}`);
+    if (stepInvariantErr !== null) return stepInvariantErr;
 
     if (entry.stateHashAfter !== undefined) {
-      const stepHash = computeStateHash(state);
-      if (stepHash !== entry.stateHashAfter) {
+      const stepHashRes = tryReplayStep(
+        () => computeStateHash(state),
+        i,
+        `computeStateHash threw at step ${i}`,
+      );
+      if (!stepHashRes.ok) return stepHashRes.error;
+      if (stepHashRes.value !== entry.stateHashAfter) {
         return {
           ok: false,
           divergeStepIndex: i,
-          reason: `State hash diverged at step ${i}: expected ${entry.stateHashAfter}, got ${stepHash}`,
+          reason: `State hash diverged at step ${i}: expected ${entry.stateHashAfter}, got ${stepHashRes.value}`,
         };
       }
     }
   }
 
-  const actualFinalHash = computeStateHash(state);
-  if (actualFinalHash !== snapshot.finalStateHash) {
+  const finalHashRes = tryReplayStep(
+    () => computeStateHash(state),
+    snapshot.actionLog.length,
+    'computeStateHash threw at final state',
+  );
+  if (!finalHashRes.ok) return finalHashRes.error;
+  if (finalHashRes.value !== snapshot.finalStateHash) {
     return {
       ok: false,
       divergeStepIndex: snapshot.actionLog.length,
-      reason: `Final state hash mismatch: expected ${snapshot.finalStateHash}, got ${actualFinalHash}`,
+      reason: `Final state hash mismatch: expected ${snapshot.finalStateHash}, got ${finalHashRes.value}`,
     };
   }
 
-  return { ok: true, finalStateHash: actualFinalHash };
+  return { ok: true, finalStateHash: finalHashRes.value };
 }

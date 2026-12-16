@@ -100,13 +100,20 @@ export function sanitizeActionEntry<TAction extends GameAction>(
   entry: ReplayActionEntry<TAction>,
   index: number,
 ): ReplayActionEntry<TAction> {
-  const actorId = assertSafeScalar(entry.actorId, `actionLog[${index}].actorId`);
-  if (!entry.action || typeof entry.action.type !== 'string') {
-    throw new TypeError(`actionLog[${index}].action.type must be a string`);
+  if (!entry || typeof entry !== 'object') {
+    throw new TypeError(`Replay field "actionLog[${index}]" must be an object`);
   }
+  const actorId = assertSafeScalar(entry.actorId, `actionLog[${index}].actorId`);
+  if (!entry.action || typeof entry.action !== 'object' || Array.isArray(entry.action)) {
+    throw new TypeError(`Replay field "actionLog[${index}].action" must be an object`);
+  }
+  const safeType = assertSafeScalar(entry.action.type, `actionLog[${index}].action.type`);
+  const sanitizedAction = sanitizeJsonValue(entry.action, new WeakSet<object>()) as Record<string, unknown>;
+  sanitizedAction.type = safeType;
+
   const cleaned: ReplayActionEntry<TAction> = {
     actorId,
-    action: sanitizeJsonValue(entry.action, new WeakSet<object>()) as TAction,
+    action: sanitizedAction as unknown as TAction,
   };
   if (entry.stateHashAfter !== undefined) {
     cleaned.stateHashAfter = assertSafeScalar(

@@ -331,4 +331,75 @@ describe('exportReplaySnapshot and verifyReplay', () => {
       divergeStepIndex: 0,
     });
   });
+
+  it('catches checkInvariant exceptions in verifyReplay with exact divergeStepIndex', () => {
+    const config: GameConfig = { playerIds: ['p1', 'p2'] };
+    const { actionLog, finalStateHash } = runToySteps(config, 's-42', [
+      { actorId: 'p1', action: { type: 'GAIN', amount: 1 } },
+      { actorId: 'p2', action: { type: 'GAIN', amount: 2 } },
+      { actorId: 'p1', action: { type: 'FINISH' } },
+    ]);
+    const snap = exportReplaySnapshot({
+      gameId: 'toy',
+      config,
+      seed: 's-42',
+      actionLog,
+      finalStateHash,
+    });
+
+    const initThrowDef: GameDefinition<ToyState, ToyAction, ToyView> = {
+      ...toyDef,
+      checkInvariant() {
+        throw new Error('init invariant crash');
+      },
+    };
+    expect(verifyReplay(initThrowDef, snap)).toEqual({
+      ok: false,
+      divergeStepIndex: 0,
+      reason: 'Initial invariant threw: init invariant crash',
+    });
+
+    const stepThrowDef: GameDefinition<ToyState, ToyAction, ToyView> = {
+      ...toyDef,
+      checkInvariant(state) {
+        if (state.turnIndex === 2) {
+          throw new Error('step invariant crash');
+        }
+        return null;
+      },
+    };
+    const stepResult = verifyReplay(stepThrowDef, snap);
+    expect(stepResult).toMatchObject({
+      ok: false,
+      divergeStepIndex: 1,
+    });
+    if (!stepResult.ok) {
+      expect(stepResult.reason).toContain('step invariant crash');
+    }
+  });
+
+  it('rejects empty or data:image action.type in exportReplaySnapshot instead of silently stripping it', () => {
+    const config: GameConfig = { playerIds: ['p1', 'p2'] };
+    const finalStateHash = computeStateHash({ ok: true });
+
+    expect(() =>
+      exportReplaySnapshot({
+        gameId: 'toy',
+        config,
+        seed: 's-42',
+        actionLog: [{ actorId: 'p1', action: { type: '' } }],
+        finalStateHash,
+      }),
+    ).toThrow(/action\.type/i);
+
+    expect(() =>
+      exportReplaySnapshot({
+        gameId: 'toy',
+        config,
+        seed: 's-42',
+        actionLog: [{ actorId: 'p1', action: { type: 'data:image/png;base64,AAAA' } }],
+        finalStateHash,
+      }),
+    ).toThrow(/data:\s*URI|action\.type/i);
+  });
 });

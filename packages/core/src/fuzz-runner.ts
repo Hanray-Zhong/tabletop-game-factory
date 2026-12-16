@@ -78,83 +78,75 @@ export function runSingleFuzzGame<TState, TAction extends GameAction, TView>(
     ? options.createConfig(gameIndex, seed)
     : { playerIds: Array.from({ length: defaultPlayerCount }, (_, idx) => `p${idx + 1}`) };
   const actionLog: ReplayActionEntry<TAction>[] = [];
+  const guard = <T>(step: number, label: string, fn: () => T) => tryCall(fn, gameIndex, seed, step, label);
 
-  const initCall = tryCall(
-    () => def.createInitialState(config, seed),
-    gameIndex,
-    seed,
-    0,
-    'createInitialState threw',
-  );
+  const checkInvariantAt = (state: TState, step: number): SingleGameResult | null => {
+    if (!def.checkInvariant) return null;
+    const invCall = guard(step, 'checkInvariant threw', () => def.checkInvariant!(state));
+    if (!invCall.ok) return invCall.result;
+    return invCall.value !== null ? fail(gameIndex, seed, step, 'invariant_violation', invCall.value) : null;
+  };
+
+  const initCall = guard(0, 'createInitialState threw', () => def.createInitialState(config, seed));
   if (!initCall.ok) return initCall.result;
   let state = initCall.value;
 
-  const initInvariant = def.checkInvariant?.(state) ?? null;
-  if (initInvariant !== null) return fail(gameIndex, seed, 0, 'invariant_violation', initInvariant);
+  const initFailure = checkInvariantAt(state, 0);
+  if (initFailure !== null) return initFailure;
 
   let step = 0;
   let terminated = false;
 
   while (step < maxStepsPerGame) {
-    const outcomeCall = tryCall(() => def.getOutcome(state), gameIndex, seed, step, 'getOutcome threw');
+    const outcomeCall = guard(step, 'getOutcome threw', () => def.getOutcome(state));
     if (!outcomeCall.ok) return outcomeCall.result;
     if (outcomeCall.value !== null) {
       terminated = true;
       break;
     }
 
-    const activePlayerId = def.getActivePlayerId(state);
+    const activeCall = guard(step, 'getActivePlayerId threw', () => def.getActivePlayerId(state));
+    if (!activeCall.ok) return activeCall.result;
+    const activePlayerId = activeCall.value;
     if (activePlayerId === null) {
       return fail(gameIndex, seed, step, 'deadlock', 'getActivePlayerId returned null while unresolved');
     }
 
-    const turnCall = tryCall(
-      () => ({
-        view: def.projectPlayerView(state, activePlayerId),
-        legalActions: def.getLegalActions(state, activePlayerId),
-      }),
-      gameIndex,
-      seed,
-      step,
-      'View/legalActions threw',
-    );
+    const turnCall = guard(step, 'View/legalActions threw', () => ({
+      view: def.projectPlayerView(state, activePlayerId),
+      legalActions: def.getLegalActions(state, activePlayerId),
+    }));
     if (!turnCall.ok) return turnCall.result;
     if (turnCall.value.legalActions.length === 0) {
       return fail(gameIndex, seed, step, 'deadlock', `No legal actions for "${activePlayerId}"`);
     }
 
-    const botCall = tryCall(
-      () =>
-        bot.chooseAction({
-          actorId: activePlayerId,
-          view: turnCall.value.view,
-          legalActions: turnCall.value.legalActions,
-          prng: botPrng,
-        }),
-      gameIndex,
-      seed,
-      step,
-      'Bot chooseAction threw',
+    const botCall = guard(step, 'Bot chooseAction threw', () =>
+      bot.chooseAction({
+        actorId: activePlayerId,
+        view: turnCall.value.view,
+        legalActions: turnCall.value.legalActions,
+        prng: botPrng,
+      }),
     );
     if (!botCall.ok) return botCall.result;
 
-    const validation = def.validateAction(state, botCall.value, activePlayerId);
-    if (!validation.valid) {
+    const valCall = guard(step, 'validateAction threw', () =>
+      def.validateAction(state, botCall.value, activePlayerId),
+    );
+    if (!valCall.ok) return valCall.result;
+    if (!valCall.value.valid) {
       return fail(
         gameIndex,
         seed,
         step,
         'illegal_legal_action',
-        `getLegalActions yielded invalid action [${validation.clauseId}]: ${validation.reason}`,
+        `getLegalActions yielded invalid action [${valCall.value.clauseId}]: ${valCall.value.reason}`,
       );
     }
 
-    const applyCall = tryCall(
-      () => def.applyAction(state, botCall.value, activePlayerId),
-      gameIndex,
-      seed,
-      step,
-      'applyAction threw',
+    const applyCall = guard(step, 'applyAction threw', () =>
+      def.applyAction(state, botCall.value, activePlayerId),
     );
     if (!applyCall.ok) return applyCall.result;
 
@@ -162,25 +154,33 @@ export function runSingleFuzzGame<TState, TAction extends GameAction, TView>(
     actionLog.push({ actorId: activePlayerId, action: botCall.value });
     step += 1;
 
-    const invariantErr = def.checkInvariant?.(state) ?? null;
-    if (invariantErr !== null) return fail(gameIndex, seed, step, 'invariant_violation', invariantErr);
+    const invFailure = checkInvariantAt(state, step);
+    if (invFailure !== null) return invFailure;
   }
 
-  if (!terminated && def.getOutcome(state) !== null) terminated = true;
+  if (!terminated) {
+    const postOutcomeCall = guard(step, 'getOutcome threw', () => def.getOutcome(state));
+    if (!postOutcomeCall.ok) return postOutcomeCall.result;
+    if (postOutcomeCall.value !== null) terminated = true;
+  }
   if (!terminated && !options.allowMaxStepsReached) {
     return fail(gameIndex, seed, step, 'max_steps_exceeded', `Did not terminate within ${maxStepsPerGame} steps`);
   }
 
   if (options.verifyDeterminism !== false) {
-    const snapshot = exportReplaySnapshot({
-      gameId: def.id,
-      config,
-      seed,
-      actionLog,
-      finalStateHash: computeStateHash(state),
-      activePackMeta: null,
+    const verifyCall = guard(step, 'Replay determinism check threw', () => {
+      const snapshot = exportReplaySnapshot({
+        gameId: def.id,
+        config,
+        seed,
+        actionLog,
+        finalStateHash: computeStateHash(state),
+        activePackMeta: null,
+      });
+      return verifyReplay(def, snapshot);
     });
-    const verification = verifyReplay(def, snapshot);
+    if (!verifyCall.ok) return verifyCall.result;
+    const verification = verifyCall.value;
     if (!verification.ok) {
       return {
         failure: {
