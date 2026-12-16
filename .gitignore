@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.venv/
+inputs/
+*.local.*
+*.sqlite
+test-results/
+playwright-report/
+.superpowers/
+.pnpm-store/
