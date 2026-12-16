@@ -106,7 +106,7 @@ describe('@factory/portal Single-Origin SPA', () => {
 
       await user.click(screen.getByTestId('close-asset-drawer'));
       await waitFor(() => {
-        expect(screen.getByTestId('game-active-pack-badge')).toHaveTextContent(/Placeholder/i);
+        expect(screen.getByTestId('game-active-pack-badge')).toHaveTextContent(/Placeholder|占位/i);
       });
     } finally {
       if (originalCreate) Object.defineProperty(URL, 'createObjectURL', originalCreate);
@@ -237,7 +237,7 @@ describe('@factory/portal Single-Origin SPA', () => {
     await user.click(screen.getByTestId('lobby-play-solo-reference-duel'));
     expect(screen.getByTestId('reference-duel-app')).toBeInTheDocument();
     await waitFor(() => {
-      expect(screen.getByTestId('game-active-pack-badge')).toHaveTextContent(/Placeholder/i);
+      expect(screen.getByTestId('game-active-pack-badge')).toHaveTextContent(/Placeholder|占位/i);
     });
   });
 });

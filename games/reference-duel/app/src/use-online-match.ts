@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   exportReplaySnapshot,
   type ActivePackMeta,
@@ -25,6 +25,7 @@ export type OnlineConnectionStatus =
 
 export interface UseOnlineMatchParams {
   enabled: boolean;
+  wsUrl?: string;
   initialRoomCode?: string;
   nickname: string;
   activePackMeta: ActivePackMeta | null;
@@ -32,6 +33,7 @@ export interface UseOnlineMatchParams {
 }
 
 function buildSameOriginWsUrl(): string {
+  if (typeof window === 'undefined') return 'ws://127.0.0.1:3001/ws';
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   return `${protocol}//${window.location.host}/ws`;
 }
@@ -50,13 +52,18 @@ function syncBrowserRoomQuery(roomCode: string): void {
 
 export function useOnlineMatch({
   enabled,
+  wsUrl,
   initialRoomCode,
   nickname,
   activePackMeta,
   onRoomCodeChange,
 }: UseOnlineMatchParams) {
+  const incomingRoom = initialRoomCode?.trim().toUpperCase() ?? '';
+  const targetWsUrl = wsUrl?.trim() || buildSameOriginWsUrl();
+
+  const [effectiveTargetRoom, setEffectiveTargetRoom] = useState<string>(incomingRoom);
   const [status, setStatus] = useState<OnlineConnectionStatus>(enabled ? 'CONNECTING' : 'IDLE');
-  const [roomCode, setRoomCode] = useState<string>(initialRoomCode?.trim().toUpperCase() ?? '');
+  const [roomCode, setRoomCode] = useState<string>(incomingRoom);
   const [viewerId, setViewerId] = useState<string | null>(null);
   const [isHost, setIsHost] = useState<boolean>(false);
   const [seats, setSeats] = useState<OnlineSeatInfo[]>([]);
@@ -66,6 +73,8 @@ export function useOnlineMatch({
   const [outcome, setOutcome] = useState<GameOutcome | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [replayJson, setReplayJson] = useState<string>('');
+  const [explicitOpponentDisconnected, setExplicitOpponentDisconnected] = useState<boolean>(false);
+  const [missingSeatCredentials, setMissingSeatCredentials] = useState<boolean>(false);
 
   const wsRef = useRef<WebSocket | null>(null);
   const nicknameRef = useRef(nickname);
@@ -74,8 +83,15 @@ export function useOnlineMatch({
   activePackMetaRef.current = activePackMeta;
   const onRoomCodeChangeRef = useRef(onRoomCodeChange);
   onRoomCodeChangeRef.current = onRoomCodeChange;
-  const initialRoomRef = useRef(initialRoomCode?.trim().toUpperCase() ?? '');
-  initialRoomRef.current = initialRoomCode?.trim().toUpperCase() ?? '';
+  const joinedRoomRef = useRef<string>(incomingRoom);
+  const prevIncomingRoomRef = useRef<string>(incomingRoom);
+
+  if (incomingRoom !== prevIncomingRoomRef.current) {
+    prevIncomingRoomRef.current = incomingRoom;
+    if (incomingRoom !== joinedRoomRef.current && incomingRoom !== effectiveTargetRoom) {
+      setEffectiveTargetRoom(incomingRoom);
+    }
+  }
 
   const resetSession = useCallback(
     (nextStatus: OnlineConnectionStatus, nextRoomCode = ''): void => {
@@ -90,6 +106,8 @@ export function useOnlineMatch({
       setOutcome(null);
       setErrorMsg(null);
       setReplayJson('');
+      setExplicitOpponentDisconnected(false);
+      setMissingSeatCredentials(false);
     },
     [],
   );
@@ -97,7 +115,7 @@ export function useOnlineMatch({
   const sendMessage = useCallback((message: OnlineClientMessage): boolean => {
     const ws = wsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) {
-      setErrorMsg('WebSocket is not connected yet');
+      setErrorMsg('WebSocket 尚未建立连接');
       return false;
     }
     ws.send(JSON.stringify(message));
@@ -106,35 +124,44 @@ export function useOnlineMatch({
 
   useEffect(() => {
     if (!enabled) {
+      joinedRoomRef.current = '';
       resetSession('IDLE', '');
       return undefined;
     }
     if (typeof window === 'undefined' || typeof WebSocket === 'undefined') {
-      resetSession('ERROR', initialRoomRef.current);
-      setErrorMsg('WebSocket is unavailable in this environment');
+      resetSession('ERROR', effectiveTargetRoom);
+      setErrorMsg('当前运行环境不支持 WebSocket');
       return undefined;
     }
 
     let disposed = false;
-    resetSession('CONNECTING', initialRoomRef.current);
+    joinedRoomRef.current = effectiveTargetRoom;
+    resetSession('CONNECTING', effectiveTargetRoom);
+    if (effectiveTargetRoom) {
+      const saved = loadSavedSeat('reference-duel', effectiveTargetRoom);
+      setMissingSeatCredentials(!saved);
+    }
 
-    const ws = new WebSocket(buildSameOriginWsUrl());
+    const ws = new WebSocket(targetWsUrl);
     wsRef.current = ws;
 
     ws.onopen = () => {
       if (disposed || wsRef.current !== ws) return;
       setStatus('CONNECTED');
-      const targetRoom = initialRoomRef.current;
-      if (targetRoom) {
-        const saved = loadSavedSeat('reference-duel', targetRoom);
+      if (effectiveTargetRoom) {
+        const saved = loadSavedSeat('reference-duel', effectiveTargetRoom);
         if (saved) {
+          setMissingSeatCredentials(false);
           ws.send(
             JSON.stringify({
               type: 'RECONNECT',
               roomCode: saved.roomCode,
+              playerId: saved.playerId,
               seatToken: saved.seatToken,
             } satisfies OnlineClientMessage),
           );
+        } else {
+          setMissingSeatCredentials(true);
         }
       }
     };
@@ -145,12 +172,13 @@ export function useOnlineMatch({
       try {
         msg = JSON.parse(String(event.data)) as OnlineServerMessage;
       } catch {
-        setErrorMsg('Received invalid JSON message from server');
+        setErrorMsg('收到无效的服务端 JSON 消息');
         return;
       }
 
       switch (msg.type) {
         case 'ROOM_JOINED': {
+          joinedRoomRef.current = msg.roomCode;
           const effectiveNick = nicknameRef.current.trim() || msg.playerId;
           persistSavedSeat('reference-duel', {
             roomCode: msg.roomCode,
@@ -158,6 +186,7 @@ export function useOnlineMatch({
             seatToken: msg.seatToken,
             nickname: effectiveNick,
           });
+          setMissingSeatCredentials(false);
           setRoomCode(msg.roomCode);
           setViewerId(msg.playerId);
           setIsHost(msg.isHost);
@@ -170,13 +199,16 @@ export function useOnlineMatch({
           break;
         }
         case 'ROOM_STATE': {
+          joinedRoomRef.current = msg.roomCode;
           setRoomCode(msg.roomCode);
           setSeats(msg.seats);
           setRoomStatus(msg.status);
           setStatus(msg.status);
+          setExplicitOpponentDisconnected(false);
           break;
         }
         case 'GAME_VIEW': {
+          joinedRoomRef.current = msg.roomCode;
           setRoomCode(msg.roomCode);
           setViewerId(msg.playerId);
           setView(msg.view as ReferenceDuelView);
@@ -184,6 +216,15 @@ export function useOnlineMatch({
           setOutcome(msg.outcome);
           setStatus(msg.outcome ? 'FINISHED' : 'PLAYING');
           setErrorMsg(null);
+          break;
+        }
+        case 'OPPONENT_DISCONNECTED': {
+          setExplicitOpponentDisconnected(true);
+          break;
+        }
+        case 'GAME_OVER': {
+          if (msg.outcome) setOutcome(msg.outcome);
+          setStatus('FINISHED');
           break;
         }
         case 'ACTION_REJECTED': {
@@ -209,7 +250,7 @@ export function useOnlineMatch({
     ws.onerror = () => {
       if (disposed || wsRef.current !== ws) return;
       setStatus('ERROR');
-      setErrorMsg('WebSocket connection error');
+      setErrorMsg('WebSocket 连接出现异常');
     };
 
     ws.onclose = () => {
@@ -225,42 +266,14 @@ export function useOnlineMatch({
       }
       ws.close();
     };
-  }, [enabled, resetSession]);
+  }, [enabled, targetWsUrl, effectiveTargetRoom, resetSession]);
 
-  const createRoom = useCallback(
-    (botSeats = 0) => {
-      const safeNick = nicknameRef.current.trim() || 'Player 1';
-      sendMessage({
-        type: 'CREATE_ROOM',
-        gameId: 'reference-duel',
-        nickname: safeNick,
-        ...(botSeats > 0 ? { botSeats } : {}),
-      });
-    },
-    [sendMessage],
+  const opponentDisconnected = useMemo(
+    () =>
+      explicitOpponentDisconnected ||
+      seats.some((seat) => seat.playerId !== viewerId && !seat.isBot && !seat.connected),
+    [explicitOpponentDisconnected, seats, viewerId],
   );
-
-  const joinRoom = useCallback(
-    (targetCode: string) => {
-      const normalized = targetCode.trim().toUpperCase();
-      if (!normalized) {
-        setErrorMsg('Please enter a room code to join');
-        return;
-      }
-      const safeNick = nicknameRef.current.trim() || 'Player 2';
-      sendMessage({
-        type: 'JOIN_ROOM',
-        roomCode: normalized,
-        nickname: safeNick,
-      });
-    },
-    [sendMessage],
-  );
-
-  const startGame = useCallback(() => {
-    if (!roomCode) return;
-    sendMessage({ type: 'START_GAME', roomCode });
-  }, [roomCode, sendMessage]);
 
   const dispatchAction = useCallback(
     (action: ReferenceDuelAction) => {
@@ -287,9 +300,8 @@ export function useOnlineMatch({
     outcome,
     errorMsg,
     replayJson,
-    createRoom,
-    joinRoom,
-    startGame,
+    opponentDisconnected,
+    missingSeatCredentials,
     dispatchAction,
     requestReplay,
   };

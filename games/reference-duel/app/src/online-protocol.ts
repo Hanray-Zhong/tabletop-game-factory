@@ -26,6 +26,7 @@ export type OnlineClientMessage =
   | {
       type: 'RECONNECT';
       roomCode: string;
+      playerId?: string;
       seatToken: string;
     }
   | {
@@ -46,7 +47,7 @@ export type OnlineServerMessage =
   | {
       type: 'ROOM_JOINED';
       roomCode: string;
-      gameId: string;
+      gameId: string | null;
       playerId: string;
       seatToken: string;
       isHost: boolean;
@@ -54,7 +55,8 @@ export type OnlineServerMessage =
   | {
       type: 'ROOM_STATE';
       roomCode: string;
-      gameId: string;
+      gameId: string | null;
+      mode?: 'solo' | 'online';
       status: OnlineRoomStatus;
       seats: OnlineSeatInfo[];
     }
@@ -79,6 +81,16 @@ export type OnlineServerMessage =
       snapshot: ReplaySnapshot;
     }
   | {
+      type: 'OPPONENT_DISCONNECTED';
+      roomCode?: string;
+      playerId?: string;
+    }
+  | {
+      type: 'GAME_OVER';
+      roomCode?: string;
+      outcome?: GameOutcome;
+    }
+  | {
       type: 'ERROR';
       code: string;
       message: string;
@@ -95,14 +107,9 @@ export function seatStorageKey(gameId: string, roomCode: string): string {
   return `tgp:seat:${gameId}:${roomCode.trim().toUpperCase()}`;
 }
 
-export function loadSavedSeat(gameId: string, roomCode: string): SavedSeatSession | null {
-  const normalized = roomCode.trim().toUpperCase();
-  if (!normalized || typeof window === 'undefined' || !window.sessionStorage) {
-    return null;
-  }
+function parseSavedSeat(raw: string | null): SavedSeatSession | null {
+  if (!raw) return null;
   try {
-    const raw = window.sessionStorage.getItem(seatStorageKey(gameId, normalized));
-    if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<SavedSeatSession>;
     if (
       typeof parsed.roomCode === 'string' &&
@@ -116,6 +123,26 @@ export function loadSavedSeat(gameId: string, roomCode: string): SavedSeatSessio
         seatToken: parsed.seatToken,
         nickname: parsed.nickname,
       };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function loadSavedSeat(gameId: string, roomCode: string): SavedSeatSession | null {
+  const normalized = roomCode.trim().toUpperCase();
+  if (!normalized || typeof window === 'undefined') {
+    return null;
+  }
+  const key = seatStorageKey(gameId, normalized);
+  try {
+    const fromSession = window.sessionStorage
+      ? parseSavedSeat(window.sessionStorage.getItem(key))
+      : null;
+    if (fromSession) return fromSession;
+    if (window.localStorage) {
+      return parseSavedSeat(window.localStorage.getItem(key));
     }
     return null;
   } catch {

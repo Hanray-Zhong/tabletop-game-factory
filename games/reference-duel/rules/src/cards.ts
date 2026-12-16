@@ -27,7 +27,7 @@ export const CARD_DEFINITIONS: Record<CardId, CardSpec> = {
     kind: 'instant',
     defaultZone: 'ZONE_FRONTLINE',
     allowedZones: ['ZONE_FRONTLINE', 'ZONE_RESERVE'],
-    effectSummaryTemplate: 'Deal 3 {{ICON_ATK}} to opponent',
+    effectSummaryTemplate: '对对手造成 3 点{{ICON_ATK}}',
   },
   CARD_02: {
     cardId: 'CARD_02',
@@ -36,7 +36,7 @@ export const CARD_DEFINITIONS: Record<CardId, CardSpec> = {
     kind: 'instant',
     defaultZone: 'ZONE_RESERVE',
     allowedZones: ['ZONE_FRONTLINE', 'ZONE_RESERVE'],
-    effectSummaryTemplate: 'Gain +2 {{TOKEN_SHD}}',
+    effectSummaryTemplate: '获得 +2 {{TOKEN_SHD}}',
   },
   CARD_03: {
     cardId: 'CARD_03',
@@ -45,7 +45,7 @@ export const CARD_DEFINITIONS: Record<CardId, CardSpec> = {
     kind: 'instant',
     defaultZone: 'ZONE_RESERVE',
     allowedZones: ['ZONE_FRONTLINE', 'ZONE_RESERVE'],
-    effectSummaryTemplate: 'Gain +1 {{TOKEN_RES}}',
+    effectSummaryTemplate: '获得 +1 {{TOKEN_RES}}',
   },
   CARD_04: {
     cardId: 'CARD_04',
@@ -54,7 +54,7 @@ export const CARD_DEFINITIONS: Record<CardId, CardSpec> = {
     kind: 'permanent',
     defaultZone: 'ZONE_FRONTLINE',
     allowedZones: ['ZONE_FRONTLINE'],
-    effectSummaryTemplate: '{{ZONE_FRONTLINE}}: 1 {{ICON_ATK}} at END',
+    effectSummaryTemplate: '{{ZONE_FRONTLINE}}：回合结束造成 1 点{{ICON_ATK}}',
   },
   CARD_05: {
     cardId: 'CARD_05',
@@ -63,7 +63,7 @@ export const CARD_DEFINITIONS: Record<CardId, CardSpec> = {
     kind: 'permanent',
     defaultZone: 'ZONE_RESERVE',
     allowedZones: ['ZONE_RESERVE'],
-    effectSummaryTemplate: '{{ZONE_RESERVE}}: +1 {{TOKEN_RES}} at END',
+    effectSummaryTemplate: '{{ZONE_RESERVE}}：回合结束获得 +1 {{TOKEN_RES}}',
   },
   CARD_06: {
     cardId: 'CARD_06',
@@ -72,7 +72,7 @@ export const CARD_DEFINITIONS: Record<CardId, CardSpec> = {
     kind: 'instant',
     defaultZone: 'ZONE_RESERVE',
     allowedZones: ['ZONE_FRONTLINE', 'ZONE_RESERVE'],
-    effectSummaryTemplate: 'Draw up to 2 cards',
+    effectSummaryTemplate: '至多摸 2 张牌',
   },
 };
 

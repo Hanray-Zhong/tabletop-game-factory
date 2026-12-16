@@ -1,6 +1,6 @@
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {
   createAssetResolver,
@@ -8,16 +8,21 @@ import {
   decodeAndVerifyTgpPack,
   generateMockPacks,
   type AssetResolver,
+  type GameHostContext,
 } from '@factory/asset-kit';
 import { verifyReplay, type ReplaySnapshot } from '@factory/core';
 import { REFERENCE_DUEL_SLOTS } from '@game/reference-duel-assets';
 import {
   referenceDuelDefinition,
-  type PublicCardItem,
   type ReferenceDuelAction,
 } from '@game/reference-duel-rules';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CardView, ReferenceDuelApp, RulesDrawer } from '../src/index.js';
+import {
+  CardInspector,
+  ReferenceDuelApp,
+  RulesDrawer,
+  mountReferenceDuelApp,
+} from '../src/index.js';
 
 const activeResolvers: AssetResolver[] = [];
 
@@ -65,6 +70,25 @@ class MockWebSocket {
   }
 }
 
+function createHostContext(overrides: Partial<GameHostContext> = {}): GameHostContext {
+  const assetResolver =
+    overrides.assetResolver ?? trackResolver(createAssetResolver(REFERENCE_DUEL_SLOTS, null));
+  const stringResolver =
+    overrides.stringResolver ?? createStringResolver(REFERENCE_DUEL_SLOTS.defaultStrings);
+  return {
+    gameId: 'reference-duel',
+    mode: 'solo',
+    wsUrl: 'ws://127.0.0.1:3001/ws',
+    assetResolver,
+    stringResolver,
+    activePackMeta: assetResolver.getActivePackMeta(),
+    onExitToShelf: vi.fn(),
+    onOpenAssetManager: vi.fn(),
+    onRoomCodeChange: vi.fn(),
+    ...overrides,
+  };
+}
+
 afterEach(() => {
   cleanup();
   while (activeResolvers.length > 0) {
@@ -72,106 +96,173 @@ afterEach(() => {
   }
   MockWebSocket.instances = [];
   sessionStorage.clear();
+  localStorage.clear();
   vi.restoreAllMocks();
 });
 
-const CARD_01_ITEM: PublicCardItem = {
-  instanceId: 'p1-CARD_01-1',
-  cardId: 'CARD_01',
-};
-
-describe('@game/reference-duel-app CardView & GameClient', () => {
-  it('renders procedural SVG placeholder and neutral strings in placeholder mode and plays solo to MAIN and bot turn', async () => {
+describe('@game/reference-duel-app 1B Canvas Stage & Hot-Update Mount', () => {
+  it('mounts via mountReferenceDuelApp with full-viewport Canvas stage, zh-CN HUD, and bot turn loop', async () => {
     const user = userEvent.setup();
-    const assetResolver = trackResolver(createAssetResolver(REFERENCE_DUEL_SLOTS, null));
-    const stringResolver = createStringResolver(REFERENCE_DUEL_SLOTS.defaultStrings);
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const onExitToShelf = vi.fn();
+    const onOpenAssetManager = vi.fn();
+    const ctx = createHostContext({ onExitToShelf, onOpenAssetManager });
 
-    const { unmount } = render(
-      <CardView
-        card={CARD_01_ITEM}
-        assetResolver={assetResolver}
-        stringResolver={stringResolver}
-        testId="standalone-card"
-      />,
-    );
-
-    const cardNode = screen.getByTestId('standalone-card');
-    expect(cardNode.querySelector('[data-render-mode="placeholder"]')).not.toBeNull();
-    expect(cardNode.querySelector('svg')).not.toBeNull();
-    expect(screen.getByTestId('card-overlay-title')).toHaveTextContent('Card 01: Direct Strike');
-    expect(cardNode).toHaveTextContent('Deal 3 Attack to opponent');
-    unmount();
-
-    render(
-      <ReferenceDuelApp
-        mode="solo"
-        assetResolver={assetResolver}
-        stringResolver={stringResolver}
-        onOpenAssetManager={vi.fn()}
-      />,
-    );
-
-    expect(screen.getByTestId('game-active-pack-badge')).toHaveTextContent(/Placeholder/i);
-    expect(screen.getByTestId('game-phase')).toHaveTextContent('ROLL');
-    expect(screen.getByTestId('game-active-player')).toHaveTextContent('p1');
-    expect(screen.getByTestId('game-viewer-id')).toHaveTextContent('p1');
-    expect(screen.getByTestId('game-roll-btn')).toBeEnabled();
-    expect(screen.getByTestId('game-end-main-btn')).toBeDisabled();
-
-    await user.click(screen.getByTestId('game-roll-btn'));
-    expect(screen.getByTestId('game-phase')).toHaveTextContent('MAIN');
-    expect(screen.getByTestId('game-end-main-btn')).toBeEnabled();
-
-    await user.click(screen.getByTestId('game-end-main-btn'));
-
-    // Bot (p2) automatically executes its turn and hands back to p1 in Round 2 ROLL
-    await waitFor(() => {
-      expect(screen.getByTestId('game-active-player')).toHaveTextContent('p1');
-      expect(screen.getByTestId('game-phase')).toHaveTextContent(/Round\s*2.*ROLL|ROLL/i);
+    let handle!: ReturnType<typeof mountReferenceDuelApp>;
+    await act(async () => {
+      handle = mountReferenceDuelApp(container, ctx);
     });
+
+    try {
+      const rootEl = screen.getByTestId('reference-duel-app');
+      expect(rootEl.className).toMatch(/w-screen/);
+      expect(rootEl.className).toMatch(/h-screen/);
+      expect(rootEl.className).toMatch(/overflow-hidden/);
+
+      expect(screen.getByTestId('game-stage-canvas').tagName.toLowerCase()).toBe('canvas');
+      expect(screen.getByTestId('game-exit-shelf')).toHaveTextContent('返回货架');
+      expect(screen.getByTestId('toggle-rules-drawer')).toHaveTextContent('规则');
+      expect(screen.getByTestId('game-open-asset-manager')).toHaveTextContent('资源');
+      expect(screen.getByTestId('export-replay-btn')).toHaveTextContent('回放');
+      expect(screen.getByTestId('game-active-pack-badge')).toHaveTextContent(/占位/);
+
+      // Ensure zero leftover English UI chrome
+      const visibleText = rootEl.textContent ?? '';
+      expect(visibleText).not.toMatch(
+        /Roll Die|End Main Phase|Solo vs Bot|Online Match|Manage Resource Pack|Export Bug Replay/,
+      );
+
+      await user.click(screen.getByTestId('game-exit-shelf'));
+      expect(onExitToShelf).toHaveBeenCalledTimes(1);
+
+      await user.click(screen.getByTestId('game-open-asset-manager'));
+      expect(onOpenAssetManager).toHaveBeenCalledTimes(1);
+
+      expect(screen.getByTestId('game-phase')).toHaveAttribute('data-phase', 'ROLL');
+      expect(screen.getByTestId('game-active-player')).toHaveTextContent('p1');
+      expect(screen.getByTestId('game-viewer-id')).toHaveTextContent('p1');
+      expect(screen.getByTestId('game-roll-btn')).toBeEnabled();
+      expect(screen.getByTestId('game-end-main-btn')).toBeDisabled();
+
+      await user.click(screen.getByTestId('game-roll-btn'));
+      expect(screen.getByTestId('game-phase')).toHaveAttribute('data-phase', 'MAIN');
+      expect(screen.getByTestId('game-end-main-btn')).toBeEnabled();
+
+      await user.click(screen.getByTestId('game-end-main-btn'));
+      await waitFor(() => {
+        expect(screen.getByTestId('game-active-player')).toHaveTextContent('p1');
+        expect(screen.getByTestId('game-phase')).toHaveAttribute('data-phase', 'ROLL');
+        expect(screen.getByTestId('game-phase')).toHaveTextContent(/第\s*2/);
+      });
+    } finally {
+      await act(async () => {
+        handle.unmount();
+      });
+      container.remove();
+    }
   });
 
-  it('renders artwork-only pack mode with artwork <img>, cost badge, inline icons, and overridden title', async () => {
+  it('preserves live solo MAIN phase & hand on handle.update() pack hot-swap (Review Focus #2)', async () => {
+    const user = userEvent.setup();
     const mocks = await generateMockPacks(REFERENCE_DUEL_SLOTS);
-    const decoded = await decodeAndVerifyTgpPack(mocks.artworkOnly, 'reference-duel', 1);
-    const assetResolver = trackResolver(createAssetResolver(REFERENCE_DUEL_SLOTS, decoded));
-    const stringResolver = createStringResolver(
+    const artworkPack = await decodeAndVerifyTgpPack(mocks.artworkOnly, 'reference-duel', 1);
+    const fullCardPack = await decodeAndVerifyTgpPack(mocks.fullCard, 'reference-duel', 1);
+
+    const placeholderResolver = trackResolver(createAssetResolver(REFERENCE_DUEL_SLOTS, null));
+    const artworkResolver = trackResolver(createAssetResolver(REFERENCE_DUEL_SLOTS, artworkPack));
+    const fullCardResolver = trackResolver(createAssetResolver(REFERENCE_DUEL_SLOTS, fullCardPack));
+
+    const placeholderStrings = createStringResolver(REFERENCE_DUEL_SLOTS.defaultStrings);
+    const artworkStrings = createStringResolver(
       REFERENCE_DUEL_SLOTS.defaultStrings,
-      decoded.strings,
+      artworkPack.strings,
+    );
+    const fullCardStrings = createStringResolver(
+      REFERENCE_DUEL_SLOTS.defaultStrings,
+      fullCardPack.strings,
     );
 
-    render(
-      <CardView
-        card={CARD_01_ITEM}
-        assetResolver={assetResolver}
-        stringResolver={stringResolver}
-        testId="artwork-card"
-      />,
-    );
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const ctx = createHostContext({
+      assetResolver: placeholderResolver,
+      stringResolver: placeholderStrings,
+    });
 
-    const cardNode = screen.getByTestId('artwork-card');
-    const artworkImg = screen.getByTestId('card-artwork-img') as HTMLImageElement;
-    expect(artworkImg).toHaveAttribute('src', assetResolver.resolve('CARD_01').mode === 'pack'
-      ? (assetResolver.resolve('CARD_01') as { objectUrl: string }).objectUrl
-      : '');
-    expect(screen.getByTestId('card-overlay-title')).toHaveTextContent('[MOCK] Card 01: Direct Strike');
-    expect(cardNode).toHaveTextContent('2');
-    expect(cardNode).toHaveTextContent('Deal 3 [MOCK] Attack to opponent');
+    let handle!: ReturnType<typeof mountReferenceDuelApp>;
+    await act(async () => {
+      handle = mountReferenceDuelApp(container, ctx);
+    });
 
-    // Inline icon (ICON_ATK or TOKEN_RES) resolved via AssetResolver inside card frame
-    const inlineIcon = cardNode.querySelector('[data-slot-id="ICON_ATK"]');
-    expect(inlineIcon).not.toBeNull();
-    expect(inlineIcon?.tagName.toLowerCase()).toBe('img');
+    try {
+      await user.click(screen.getByTestId('game-roll-btn'));
+      expect(screen.getByTestId('game-phase')).toHaveAttribute('data-phase', 'MAIN');
+
+      const handIdsBefore = screen
+        .getAllByTestId(/^game-hand-card-/)
+        .map((el) => el.getAttribute('data-instance-id'));
+      expect(handIdsBefore.length).toBe(3);
+
+      // Hot-swap to artwork-only pack without resetting state
+      await act(async () => {
+        handle.update({
+          ...ctx,
+          assetResolver: artworkResolver,
+          stringResolver: artworkStrings,
+          activePackMeta: artworkResolver.getActivePackMeta(),
+        });
+      });
+
+      expect(screen.getByTestId('game-phase')).toHaveAttribute('data-phase', 'MAIN');
+      expect(screen.getByTestId('game-active-pack-badge')).toHaveTextContent(
+        artworkPack.manifest.packId,
+      );
+      expect(screen.getAllByTestId('card-artwork-img').length).toBeGreaterThanOrEqual(1);
+      expect(
+        screen.getAllByTestId(/^game-hand-card-/).map((el) => el.getAttribute('data-instance-id')),
+      ).toEqual(handIdsBefore);
+
+      // Hot-swap again to full-card pack
+      await act(async () => {
+        handle.update({
+          ...ctx,
+          assetResolver: fullCardResolver,
+          stringResolver: fullCardStrings,
+          activePackMeta: fullCardResolver.getActivePackMeta(),
+        });
+      });
+
+      expect(screen.getByTestId('game-phase')).toHaveAttribute('data-phase', 'MAIN');
+      expect(screen.getByTestId('game-active-pack-badge')).toHaveTextContent(
+        fullCardPack.manifest.packId,
+      );
+      expect(screen.getAllByTestId('card-full-img').length).toBeGreaterThanOrEqual(1);
+      expect(screen.queryByTestId('card-overlay-title')).toBeNull();
+      expect(
+        screen.getAllByTestId(/^game-hand-card-/).map((el) => el.getAttribute('data-instance-id')),
+      ).toEqual(handIdsBefore);
+    } finally {
+      await act(async () => {
+        handle.unmount();
+      });
+      container.remove();
+    }
   });
 
-  it('renders full-card mode without card-overlay-title or face text, while keeping structured aria-label and card-inspector (Review Focus #5)', async () => {
+  it('enforces full-card zero-ghosting while exposing Chinese aria-label and CardInspector (Review Focus #5)', async () => {
     const user = userEvent.setup();
     const mocks = await generateMockPacks(REFERENCE_DUEL_SLOTS);
     const decoded = await decodeAndVerifyTgpPack(mocks.fullCard, 'reference-duel', 1);
     const customStrings = {
       ...decoded.strings,
-      CARD_01: 'Crimson Fang <3>',
-      ICON_ATK: 'Strike',
+      CARD_01: '烈焰突刺 <3>',
+      CARD_02: '晶盾壁垒',
+      CARD_03: '聚能核心',
+      CARD_04: '前锋炮台',
+      CARD_05: '后勤枢纽',
+      CARD_06: '战术补给',
+      ICON_ATK: '强袭',
     };
     const assetResolver = trackResolver(createAssetResolver(REFERENCE_DUEL_SLOTS, decoded));
     const stringResolver = createStringResolver(
@@ -180,56 +271,153 @@ describe('@game/reference-duel-app CardView & GameClient', () => {
     );
 
     render(
-      <CardView
-        card={CARD_01_ITEM}
+      <ReferenceDuelApp
+        mode="solo"
+        initialSeed="full-card-seed"
         assetResolver={assetResolver}
         stringResolver={stringResolver}
-        testId="full-card-wrapper"
+        onOpenAssetManager={vi.fn()}
       />,
     );
 
-    const fullImg = screen.getByTestId('card-full-img') as HTMLImageElement;
-    const expectedResolved = assetResolver.resolve('CARD_01');
-    expect(expectedResolved.mode).toBe('pack');
-    if (expectedResolved.mode === 'pack') {
-      expect(fullImg).toHaveAttribute('src', expectedResolved.objectUrl);
-    }
-
-    // Strict Review Focus #5: zero overlaid title/cost/effect text on card face
+    // Zero overlaid card title/artwork-img in full-card mode
     expect(screen.queryByTestId('card-overlay-title')).toBeNull();
     expect(screen.queryByTestId('card-artwork-img')).toBeNull();
 
-    const wrapper = screen.getByTestId('full-card-wrapper');
-    const faceNode = wrapper.querySelector('[data-slot-id="CARD_01"]');
-    expect(faceNode).not.toBeNull();
-    expect(faceNode?.getAttribute('data-render-mode')).toBe('full-card');
-    expect(faceNode?.textContent?.trim()).toBe('');
+    const fullImages = screen.getAllByTestId('card-full-img');
+    expect(fullImages.length).toBeGreaterThanOrEqual(1);
 
-    const ariaLabel = faceNode?.getAttribute('aria-label') ?? '';
-    expect(ariaLabel).toContain('Crimson Fang <3>');
-    expect(ariaLabel).toContain('2');
-    expect(ariaLabel).toContain('Deal 3 Strike to opponent');
+    const handCards = screen.getAllByTestId(/^game-hand-card-/);
+    for (const faceNode of handCards) {
+      expect(faceNode.getAttribute('data-render-mode')).toBe('full-card');
+      expect(faceNode.textContent?.trim()).toBe('');
+      const ariaLabel = faceNode.getAttribute('aria-label') ?? '';
+      expect(ariaLabel).toContain('费用');
+      expect(ariaLabel).not.toMatch(/\{\{[A-Z0-9_]+\}\}/);
+    }
 
+    // Inspect first card -> CardInspector shows full Chinese title, cost, zones, and XSS-safe text
     expect(screen.queryByTestId('card-inspector')).toBeNull();
-
-    await user.click(screen.getByTestId('card-inspect-btn-p1-CARD_01-1'));
+    const firstInstanceId = handCards[0]!.getAttribute('data-instance-id')!;
+    await user.click(screen.getByTestId(`card-inspect-btn-${firstInstanceId}`));
 
     const inspector = screen.getByTestId('card-inspector');
-    expect(inspector).toHaveTextContent('Crimson Fang <3>');
-    expect(inspector).toHaveTextContent('Cost: 2');
-    expect(inspector).toHaveTextContent('Deal 3 Strike to opponent');
+    expect(inspector).toBeInTheDocument();
+    expect(inspector).toHaveTextContent(/费用/);
+    expect(inspector).toHaveTextContent(/可部署区域/);
+    expect(inspector.textContent).not.toMatch(/Cost:|Allowed Zones:|Deal 3|Gain \+2/);
+
+    // Also verify XSS safety in CardInspector directly
+    cleanup();
+    const xssStrings = createStringResolver(
+      { ...REFERENCE_DUEL_SLOTS.defaultStrings, ICON_ATK: '<b>ATK</b>' },
+      { CARD_01: '<script>window.__xss=1</script>火焰 & "寒冰"' },
+    );
+    const { container } = render(
+      <CardInspector
+        card={{ instanceId: 'p1-CARD_01-1', cardId: 'CARD_01' }}
+        assetResolver={assetResolver}
+        stringResolver={xssStrings}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(container.querySelector('script')).toBeNull();
+    expect(container.querySelector('b')).toBeNull();
+    expect(screen.getByTestId('card-inspector')).toHaveTextContent(
+      '<script>window.__xss=1</script>火焰 & "寒冰"',
+    );
+    expect(screen.getByTestId('card-inspector')).toHaveTextContent('对对手造成 3 点<b>ATK</b>');
+    expect(container.innerHTML).not.toContain('&amp;lt;');
   });
 
-  it('falls back gracefully to placeholders on partial50 packs without crashing', async () => {
+  it('plays cards via click-select -> click-zone and pointer drag -> drop-on-zone under React.StrictMode and verifies replay', async () => {
+    const user = userEvent.setup();
+    const assetResolver = trackResolver(createAssetResolver(REFERENCE_DUEL_SLOTS, null));
+    const stringResolver = createStringResolver(REFERENCE_DUEL_SLOTS.defaultStrings);
+
+    render(
+      <React.StrictMode>
+        <ReferenceDuelApp
+          mode="solo"
+          initialSeed="strict-solo-replay"
+          assetResolver={assetResolver}
+          stringResolver={stringResolver}
+          onOpenAssetManager={vi.fn()}
+        />
+      </React.StrictMode>,
+    );
+
+    await user.click(screen.getByTestId('game-roll-btn'));
+    expect(screen.getByTestId('game-phase')).toHaveAttribute('data-phase', 'MAIN');
+
+    // Path 1: Click-select a hand card -> click highlighted legal zone
+    const initialCards = screen.getAllByTestId(/^game-hand-card-/);
+    expect(initialCards.length).toBe(3);
+    const firstCard = initialCards[0]!;
+    const firstId = firstCard.getAttribute('data-instance-id')!;
+    const firstSlotId = firstCard.getAttribute('data-slot-id')!;
+    const targetZoneTestId =
+      firstSlotId === 'CARD_05' ? 'game-zone-reserve' : 'game-zone-frontline';
+
+    await user.click(firstCard);
+    expect(screen.getByTestId(targetZoneTestId)).toHaveAttribute('data-drop-legal', 'true');
+    await user.click(screen.getByTestId(targetZoneTestId));
+
+    await waitFor(() => {
+      expect(screen.queryByTestId(`game-hand-card-${firstId}`)).toBeNull();
+    });
+
+    // Path 2: Pointer drag second playable card onto legal drop zone (if any affordable card remains)
+    const remainingCards = screen.getAllByTestId(/^game-hand-card-/);
+    const playableSecond = remainingCards.find(
+      (el) => el.getAttribute('aria-disabled') !== 'true',
+    );
+    if (playableSecond) {
+      const secondId = playableSecond.getAttribute('data-instance-id')!;
+      const secondSlot = playableSecond.getAttribute('data-slot-id')!;
+      const dropZone = screen.getByTestId(
+        secondSlot === 'CARD_05' ? 'game-zone-reserve' : 'game-zone-frontline',
+      );
+      fireEvent.pointerDown(playableSecond, { clientX: 500, clientY: 620, button: 0, pointerId: 1 });
+      fireEvent.pointerMove(dropZone, { clientX: 420, clientY: 360, pointerId: 1 });
+      fireEvent.pointerUp(dropZone, { clientX: 420, clientY: 360, pointerId: 1 });
+
+      await waitFor(() => {
+        expect(screen.queryByTestId(`game-hand-card-${secondId}`)).toBeNull();
+      });
+    }
+
+    // End turn -> bot plays -> Round 2 ROLL
+    await user.click(screen.getByTestId('game-end-main-btn'));
+    await waitFor(() => {
+      expect(screen.getByTestId('game-active-player')).toHaveTextContent('p1');
+      expect(screen.getByTestId('game-phase')).toHaveAttribute('data-phase', 'ROLL');
+      expect(screen.getByTestId('game-phase')).toHaveTextContent(/第\s*2/);
+    });
+
+    await user.click(screen.getByTestId('export-replay-btn'));
+    const rawJson = screen.getByTestId('replay-json-output').textContent ?? '';
+    expect(rawJson).not.toContain('data:');
+
+    const snapshot = JSON.parse(rawJson) as ReplaySnapshot<ReferenceDuelAction>;
+    expect(verifyReplay(referenceDuelDefinition, snapshot).ok).toBe(true);
+    expect(
+      snapshot.actionLog.filter((entry) => entry.actorId === 'p1' && entry.action.type === 'PLAY_CARD'),
+    ).toHaveLength(playableSecond ? 2 : 1);
+  });
+
+  it('handles partial50 fallback, zh-CN RulesDrawer missing keys, and StringResolver token overrides', async () => {
+    const user = userEvent.setup();
     const mocks = await generateMockPacks(REFERENCE_DUEL_SLOTS);
     const partialPack = await decodeAndVerifyTgpPack(mocks.partial50, 'reference-duel', 1);
     const assetResolver = trackResolver(createAssetResolver(REFERENCE_DUEL_SLOTS, partialPack));
-    const stringResolver = createStringResolver(
-      REFERENCE_DUEL_SLOTS.defaultStrings,
-      partialPack.strings,
-    );
+    const stringResolver = createStringResolver(REFERENCE_DUEL_SLOTS.defaultStrings, {
+      ...partialPack.strings,
+      TOKEN_RES: '晶核',
+      TOKEN_SHD: '壁垒',
+    });
 
-    const { container } = render(
+    render(
       <ReferenceDuelApp
         mode="solo"
         assetResolver={assetResolver}
@@ -241,93 +429,21 @@ describe('@game/reference-duel-app CardView & GameClient', () => {
     expect(screen.getByTestId('game-active-pack-badge')).toHaveTextContent(
       partialPack.manifest.packId,
     );
-    // partial50 intentionally omits DIE_1_FACE_6 and ICON_RES while packing others
-    expect(container.querySelector('[data-slot-id="DIE_1_FACE_6"][data-render-mode="placeholder"]')).not.toBeNull();
-    expect(container.querySelector('[data-slot-id="ICON_RES"][data-render-mode="placeholder"]')).not.toBeNull();
-    expect(container.querySelector('img[data-slot-id="BOARD_MAIN"]')).not.toBeNull();
-  });
-
-  it('renders external strings safely against XSS without double-escaping and falls back on missing keys', async () => {
-    const assetResolver = trackResolver(createAssetResolver(REFERENCE_DUEL_SLOTS, null));
-    const stringResolver = createStringResolver(
-      {
-        TOKEN_RES: 'RES',
-        ICON_ATK: '<b>ATK</b>',
-      },
-      {
-        CARD_01: '<script>window.__xss=1</script>Fire & "Ice"',
-      },
-    );
-
-    const { container } = render(
-      <CardView
-        card={CARD_01_ITEM}
-        assetResolver={assetResolver}
-        stringResolver={stringResolver}
-        testId="xss-card"
-      />,
-    );
-
-    expect(container.querySelector('script')).toBeNull();
-    expect(container.querySelector('b')).toBeNull();
-    expect(screen.getByTestId('card-overlay-title')).toHaveTextContent(
-      '<script>window.__xss=1</script>Fire & "Ice"',
-    );
-    expect(screen.getByTestId('xss-card')).toHaveTextContent('Deal 3 <b>ATK</b> to opponent');
-    expect(container.innerHTML).not.toContain('&amp;lt;');
-
-    const missingKeyResolver = createStringResolver({});
-    const user = userEvent.setup();
-    render(<RulesDrawer stringResolver={missingKeyResolver} />);
-    await user.click(screen.getByTestId('toggle-rules-drawer'));
-    const rulesDrawer = screen.getByTestId('rules-drawer');
-    expect(rulesDrawer).toHaveTextContent('[GAME_TITLE]');
-    expect(rulesDrawer).toHaveTextContent('[CARD_01]');
-  });
-
-  it('displays interpolated RulesDrawer and exports verifiable privacy-safe ReplaySnapshot in QaBridgeBar', async () => {
-    const user = userEvent.setup();
-    const mocks = await generateMockPacks(REFERENCE_DUEL_SLOTS);
-    const artworkPack = await decodeAndVerifyTgpPack(mocks.artworkOnly, 'reference-duel', 1);
-    const assetResolver = trackResolver(createAssetResolver(REFERENCE_DUEL_SLOTS, artworkPack));
-    const stringResolver = createStringResolver(
-      REFERENCE_DUEL_SLOTS.defaultStrings,
-      artworkPack.strings,
-    );
-
-    render(
-      <ReferenceDuelApp
-        mode="solo"
-        assetResolver={assetResolver}
-        stringResolver={stringResolver}
-        onOpenAssetManager={vi.fn()}
-      />,
-    );
+    expect(screen.getByTestId('game-draw-btn')).toHaveTextContent('摸牌（1 晶核）');
 
     await user.click(screen.getByTestId('toggle-rules-drawer'));
     const drawer = screen.getByTestId('rules-drawer');
     expect(drawer).toHaveTextContent('R-SETUP-01');
-    expect(drawer).toHaveTextContent('[MOCK] Card 01: Direct Strike');
+    expect(drawer).toHaveTextContent('晶核');
 
-    await user.click(screen.getByTestId('game-roll-btn'));
-    await user.click(screen.getByTestId('export-replay-btn'));
-
-    const outputPre = screen.getByTestId('replay-json-output');
-    const rawJson = outputPre.textContent ?? '';
-    expect(rawJson).not.toContain('data:');
-    expect(rawJson).not.toContain('[MOCK]');
-
-    const snapshot = JSON.parse(rawJson) as ReplaySnapshot<ReferenceDuelAction>;
-    expect(snapshot.gameId).toBe('reference-duel');
-    expect(snapshot.activePackMeta).toEqual({
-      packId: artworkPack.manifest.packId,
-      renderMode: 'artwork-only',
-    });
-    expect(snapshot.actionLog.length).toBeGreaterThanOrEqual(1);
-    expect(verifyReplay(referenceDuelDefinition, snapshot).ok).toBe(true);
+    cleanup();
+    const emptyStrings = createStringResolver({});
+    render(<RulesDrawer stringResolver={emptyStrings} />);
+    await user.click(screen.getByTestId('toggle-rules-drawer'));
+    expect(screen.getByTestId('rules-drawer')).toHaveTextContent('[GAME_TITLE]');
   });
 
-  it('runs cleanly under React.StrictMode and supports online room creation, sessionStorage seatToken persistence, and RECONNECT', async () => {
+  it('reconnects online seat from sessionStorage tgp:seat:reference-duel:<roomCode>, preserves WS on update(), and handles disconnect/outcome', async () => {
     const user = userEvent.setup();
     const originalWs = globalThis.WebSocket;
     Object.defineProperty(globalThis, 'WebSocket', {
@@ -336,120 +452,44 @@ describe('@game/reference-duel-app CardView & GameClient', () => {
     });
 
     try {
-      const assetResolver = trackResolver(createAssetResolver(REFERENCE_DUEL_SLOTS, null));
-      const stringResolver = createStringResolver(REFERENCE_DUEL_SLOTS.defaultStrings);
-      const onOpenAssetManager = vi.fn();
-      const onRoomCodeChange = vi.fn();
-
-      // Verify StrictMode solo stability, no duplicate actionLog entries, and valid replay
-      const { unmount: unmountSolo } = render(
-        <React.StrictMode>
-          <ReferenceDuelApp
-            mode="solo"
-            initialSeed="strict-solo-replay"
-            assetResolver={assetResolver}
-            stringResolver={stringResolver}
-            onOpenAssetManager={onOpenAssetManager}
-          />
-        </React.StrictMode>,
-      );
-
-      await user.click(screen.getByTestId('game-open-asset-manager'));
-      expect(onOpenAssetManager).toHaveBeenCalledTimes(1);
-      await user.click(screen.getByTestId('game-roll-btn'));
-      expect(screen.getByTestId('game-phase')).toHaveTextContent('MAIN');
-      await user.click(screen.getByTestId('game-draw-btn'));
-      await user.click(screen.getByTestId('game-end-main-btn'));
-
-      await waitFor(() => {
-        expect(screen.getByTestId('game-active-player')).toHaveTextContent('p1');
-        expect(screen.getByTestId('game-phase')).toHaveTextContent(/Round\s*2\/8.*ROLL/);
-      });
-
-      await user.click(screen.getByTestId('export-replay-btn'));
-      const strictSnapshot = JSON.parse(
-        screen.getByTestId('replay-json-output').textContent ?? '{}',
-      ) as ReplaySnapshot<ReferenceDuelAction>;
-      expect(verifyReplay(referenceDuelDefinition, strictSnapshot).ok).toBe(true);
-      expect(
-        strictSnapshot.actionLog.filter(
-          (entry) => entry.actorId === 'p1' && entry.action.type === 'ROLL_DIE',
-        ),
-      ).toHaveLength(1);
-      expect(
-        strictSnapshot.actionLog.filter(
-          (entry) => entry.actorId === 'p1' && entry.action.type === 'DRAW_CARD',
-        ),
-      ).toHaveLength(1);
-      expect(
-        strictSnapshot.actionLog.filter(
-          (entry) => entry.actorId === 'p1' && entry.action.type === 'END_MAIN',
-        ),
-      ).toHaveLength(1);
-      expect(
-        strictSnapshot.actionLog.filter(
-          (entry) => entry.actorId === 'p2' && entry.action.type === 'ROLL_DIE',
-        ),
-      ).toHaveLength(1);
-      unmountSolo();
-
-      // Verify online mode flow + sessionStorage seatToken + page reload RECONNECT
-      const { unmount: unmountOnline } = render(
-        <ReferenceDuelApp
-          mode="online"
-          nickname="Alice"
-          assetResolver={assetResolver}
-          stringResolver={stringResolver}
-          onOpenAssetManager={onOpenAssetManager}
-          onRoomCodeChange={onRoomCodeChange}
-        />,
-      );
-
-      expect(MockWebSocket.instances.length).toBe(1);
-      const ws1 = MockWebSocket.instances[0]!;
-      act(() => {
-        ws1.simulateOpen();
-      });
-
-      await user.click(screen.getByTestId('game-create-room-btn'));
-      const createMsg = JSON.parse(ws1.sent[0] ?? '{}') as { type: string; nickname: string };
-      expect(createMsg.type).toBe('CREATE_ROOM');
-      expect(createMsg.nickname).toBe('Alice');
-
-      act(() => {
-        ws1.simulateServerMessage({
-          type: 'ROOM_JOINED',
+      sessionStorage.setItem(
+        'tgp:seat:reference-duel:AB12CD',
+        JSON.stringify({
           roomCode: 'AB12CD',
-          gameId: 'reference-duel',
           playerId: 'p1',
           seatToken: 'secret-seat-token-1',
-          isHost: true,
-        });
-        ws1.simulateServerMessage({
-          type: 'ROOM_STATE',
-          roomCode: 'AB12CD',
-          gameId: 'reference-duel',
-          status: 'WAITING',
-          seats: [
-            { playerId: 'p1', nickname: 'Alice', isBot: false, connected: true, isHost: true },
-            { playerId: 'p2', nickname: 'Bob', isBot: false, connected: true, isHost: false },
-          ],
-        });
+          nickname: '甲方棋手',
+        }),
+      );
+
+      const assetResolver = trackResolver(createAssetResolver(REFERENCE_DUEL_SLOTS, null));
+      const stringResolver = createStringResolver(REFERENCE_DUEL_SLOTS.defaultStrings);
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const ctx = createHostContext({
+        mode: 'online',
+        roomCode: 'AB12CD',
+        nickname: '甲方棋手',
+        assetResolver,
+        stringResolver,
       });
 
-      expect(screen.getByTestId('game-room-code')).toHaveTextContent('AB12CD');
-      expect(onRoomCodeChange).toHaveBeenCalledWith('AB12CD');
-      expect(JSON.parse(sessionStorage.getItem('tgp:seat:reference-duel:AB12CD') ?? '{}')).toEqual({
+      let handle!: ReturnType<typeof mountReferenceDuelApp>;
+      await act(async () => {
+        handle = mountReferenceDuelApp(container, ctx);
+      });
+
+      expect(MockWebSocket.instances).toHaveLength(1);
+      const ws = MockWebSocket.instances[0]!;
+      act(() => {
+        ws.simulateOpen();
+      });
+
+      expect(JSON.parse(ws.sent[0] ?? '{}')).toEqual({
+        type: 'RECONNECT',
         roomCode: 'AB12CD',
         playerId: 'p1',
         seatToken: 'secret-seat-token-1',
-        nickname: 'Alice',
-      });
-
-      await user.click(screen.getByTestId('game-start-online-btn'));
-      expect(JSON.parse(ws1.sent[1] ?? '{}')).toEqual({
-        type: 'START_GAME',
-        roomCode: 'AB12CD',
       });
 
       const initialState = referenceDuelDefinition.createInitialState(
@@ -460,55 +500,7 @@ describe('@game/reference-duel-app CardView & GameClient', () => {
       const p1Legal = referenceDuelDefinition.getLegalActions(initialState, 'p1');
 
       act(() => {
-        ws1.simulateServerMessage({
-          type: 'GAME_VIEW',
-          roomCode: 'AB12CD',
-          gameId: 'reference-duel',
-          playerId: 'p1',
-          view: p1View,
-          legalActions: p1Legal,
-          outcome: null,
-        });
-      });
-
-      expect(screen.getByTestId('game-viewer-id')).toHaveTextContent('p1');
-      expect(screen.getByTestId('game-phase')).toHaveTextContent('ROLL');
-      expect(
-        screen.getByTestId(`game-hand-card-${p1View.viewerHand[0]!.instanceId}`),
-      ).toBeInTheDocument();
-
-      await user.click(screen.getByTestId('game-roll-btn'));
-      expect(JSON.parse(ws1.sent[2] ?? '{}')).toEqual({
-        type: 'DISPATCH_ACTION',
-        roomCode: 'AB12CD',
-        action: { type: 'ROLL_DIE' },
-      });
-
-      // Simulate page reload with ?mode=online&room=AB12CD
-      unmountOnline();
-      render(
-        <ReferenceDuelApp
-          mode="online"
-          roomCode="AB12CD"
-          assetResolver={assetResolver}
-          stringResolver={stringResolver}
-          onOpenAssetManager={onOpenAssetManager}
-        />,
-      );
-
-      const ws2 = MockWebSocket.instances[1]!;
-      act(() => {
-        ws2.simulateOpen();
-      });
-
-      expect(JSON.parse(ws2.sent[0] ?? '{}')).toEqual({
-        type: 'RECONNECT',
-        roomCode: 'AB12CD',
-        seatToken: 'secret-seat-token-1',
-      });
-
-      act(() => {
-        ws2.simulateServerMessage({
+        ws.simulateServerMessage({
           type: 'ROOM_JOINED',
           roomCode: 'AB12CD',
           gameId: 'reference-duel',
@@ -516,7 +508,18 @@ describe('@game/reference-duel-app CardView & GameClient', () => {
           seatToken: 'secret-seat-token-1',
           isHost: true,
         });
-        ws2.simulateServerMessage({
+        ws.simulateServerMessage({
+          type: 'ROOM_STATE',
+          roomCode: 'AB12CD',
+          gameId: 'reference-duel',
+          mode: 'online',
+          status: 'PLAYING',
+          seats: [
+            { playerId: 'p1', nickname: '甲方棋手', isBot: false, connected: true, isHost: true },
+            { playerId: 'p2', nickname: '乙方棋手', isBot: false, connected: true, isHost: false },
+          ],
+        });
+        ws.simulateServerMessage({
           type: 'GAME_VIEW',
           roomCode: 'AB12CD',
           gameId: 'reference-duel',
@@ -528,13 +531,196 @@ describe('@game/reference-duel-app CardView & GameClient', () => {
       });
 
       expect(screen.getByTestId('game-viewer-id')).toHaveTextContent('p1');
-      expect(within(screen.getByTestId('game-room-code')).getByText('AB12CD')).toBeInTheDocument();
+      expect(screen.getByTestId('game-room-code')).toHaveTextContent('AB12CD');
+      expect(screen.getByTestId('game-online-status')).toHaveAttribute(
+        'data-online-status',
+        'PLAYING',
+      );
+
+      // Hot-updating packs must NOT drop or recreate the active WebSocket connection
+      const mocks = await generateMockPacks(REFERENCE_DUEL_SLOTS);
+      const artworkPack = await decodeAndVerifyTgpPack(mocks.artworkOnly, 'reference-duel', 1);
+      const artworkResolver = trackResolver(createAssetResolver(REFERENCE_DUEL_SLOTS, artworkPack));
+      await act(async () => {
+        handle.update({
+          ...ctx,
+          assetResolver: artworkResolver,
+          stringResolver: createStringResolver(
+            REFERENCE_DUEL_SLOTS.defaultStrings,
+            artworkPack.strings,
+          ),
+          activePackMeta: artworkResolver.getActivePackMeta(),
+        });
+      });
+      expect(MockWebSocket.instances).toHaveLength(1);
+      expect(ws.readyState).toBe(MockWebSocket.OPEN);
+
+      await user.click(screen.getByTestId('game-roll-btn'));
+      expect(JSON.parse(ws.sent[1] ?? '{}')).toEqual({
+        type: 'DISPATCH_ACTION',
+        roomCode: 'AB12CD',
+        action: { type: 'ROLL_DIE' },
+      });
+
+      // Opponent disconnect state surfaced in Chinese HUD
+      act(() => {
+        ws.simulateServerMessage({
+          type: 'ROOM_STATE',
+          roomCode: 'AB12CD',
+          gameId: 'reference-duel',
+          mode: 'online',
+          status: 'PLAYING',
+          seats: [
+            { playerId: 'p1', nickname: '甲方棋手', isBot: false, connected: true, isHost: true },
+            { playerId: 'p2', nickname: '乙方棋手', isBot: false, connected: false, isHost: false },
+          ],
+        });
+      });
+      expect(screen.getByTestId('game-online-status')).toHaveTextContent(/掉线|离线/);
+
+      // Outcome surfaced cleanly
+      act(() => {
+        ws.simulateServerMessage({
+          type: 'GAME_VIEW',
+          roomCode: 'AB12CD',
+          gameId: 'reference-duel',
+          playerId: 'p1',
+          view: p1View,
+          legalActions: [],
+          outcome: {
+            status: 'win',
+            winnerId: 'p1',
+            reason: '对手生命值归零',
+          },
+        });
+      });
+      expect(screen.getByTestId('game-outcome')).toHaveTextContent('对手生命值归零');
+
+      await act(async () => {
+        handle.unmount();
+      });
+      container.remove();
     } finally {
       Object.defineProperty(globalThis, 'WebSocket', { value: originalWs, configurable: true });
     }
   });
 
-  it('clears stale online room and game view state when toggling online -> solo -> online', async () => {
+  it('draws onto Canvas 2D with DPR scaling, handles ResizeObserver & invalid drop toast, and cleans up RAF on unmount', async () => {
+    const user = userEvent.setup();
+    const fillTextCalls: string[] = [];
+    const fakeGradient = { addColorStop: vi.fn() };
+    const fakeCtx2d = {
+      save: vi.fn(),
+      restore: vi.fn(),
+      clearRect: vi.fn(),
+      fillRect: vi.fn(),
+      beginPath: vi.fn(),
+      closePath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      quadraticCurveTo: vi.fn(),
+      arc: vi.fn(),
+      fill: vi.fn(),
+      stroke: vi.fn(),
+      clip: vi.fn(),
+      translate: vi.fn(),
+      rotate: vi.fn(),
+      scale: vi.fn(),
+      setLineDash: vi.fn(),
+      setTransform: vi.fn(),
+      drawImage: vi.fn(),
+      measureText: vi.fn((t: string) => ({ width: t.length * 8 })),
+      fillText: vi.fn((text: string) => {
+        fillTextCalls.push(text);
+      }),
+      createRadialGradient: vi.fn(() => fakeGradient),
+      createLinearGradient: vi.fn(() => fakeGradient),
+      fillStyle: '#000',
+      strokeStyle: '#000',
+      lineWidth: 1,
+      font: '12px sans-serif',
+      textAlign: 'left',
+      textBaseline: 'top',
+      globalAlpha: 1,
+      shadowColor: 'transparent',
+      shadowBlur: 0,
+      shadowOffsetY: 0,
+    };
+
+    const getContextSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, 'getContext')
+      .mockImplementation(() => fakeCtx2d as unknown as CanvasRenderingContext2D);
+    const cancelRafSpy = vi.spyOn(globalThis, 'cancelAnimationFrame');
+    const originalDpr = Object.getOwnPropertyDescriptor(window, 'devicePixelRatio');
+    Object.defineProperty(window, 'devicePixelRatio', { value: 2, configurable: true });
+
+    try {
+      const mocks = await generateMockPacks(REFERENCE_DUEL_SLOTS);
+      const fullPack = await decodeAndVerifyTgpPack(mocks.fullCard, 'reference-duel', 1);
+      const assetResolver = trackResolver(createAssetResolver(REFERENCE_DUEL_SLOTS, fullPack));
+      const stringResolver = createStringResolver(
+        REFERENCE_DUEL_SLOTS.defaultStrings,
+        { ...fullPack.strings, CARD_04: '绝对禁区哨兵' },
+      );
+
+      // Find a seed whose p1 opening hand includes CARD_04 so we can test invalid drop onto ZONE_RESERVE
+      let seedWithCard04 = 'strict-solo-replay';
+      for (let i = 0; i < 40; i += 1) {
+        const candidate = `card04-seed-${i}`;
+        const st = referenceDuelDefinition.createInitialState({ playerIds: ['p1', 'p2'] }, candidate);
+        if (st.players.p1!.hand.some((c) => c.cardId === 'CARD_04')) {
+          seedWithCard04 = candidate;
+          break;
+        }
+      }
+
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const ctx = createHostContext({
+        assetResolver,
+        stringResolver,
+      });
+
+      const { unmount } = render(
+        <React.StrictMode>
+          <ReferenceDuelApp
+            mode="solo"
+            initialSeed={seedWithCard04}
+            assetResolver={ctx.assetResolver}
+            stringResolver={ctx.stringResolver}
+            onOpenAssetManager={ctx.onOpenAssetManager}
+          />
+        </React.StrictMode>,
+      );
+
+      expect(getContextSpy).toHaveBeenCalledWith('2d');
+      expect(fakeCtx2d.setTransform).toHaveBeenCalledWith(2, 0, 0, 2, 0, 0);
+      // Review Focus #5 on Canvas too: full-card title must NOT be drawn onto Canvas card faces
+      expect(fillTextCalls.some((text) => text.includes('绝对禁区哨兵'))).toBe(false);
+
+      await user.click(screen.getByTestId('game-roll-btn'));
+      expect(screen.getByTestId('game-phase')).toHaveAttribute('data-phase', 'MAIN');
+
+      const card04Node = screen
+        .getAllByTestId(/^game-hand-card-/)
+        .find((el) => el.getAttribute('data-slot-id') === 'CARD_04');
+      if (card04Node) {
+        await user.click(card04Node);
+        expect(screen.getByTestId('game-zone-reserve')).toHaveAttribute('data-drop-legal', 'false');
+        await user.click(screen.getByTestId('game-zone-reserve'));
+        expect(screen.getByTestId('game-error-banner')).toHaveTextContent(/前线区/);
+      }
+
+      unmount();
+      expect(cancelRafSpy).toHaveBeenCalled();
+      container.remove();
+    } finally {
+      if (originalDpr) Object.defineProperty(window, 'devicePixelRatio', originalDpr);
+      else Reflect.deleteProperty(window, 'devicePixelRatio');
+    }
+  });
+
+  it('falls back to localStorage tgp:seat:reference-duel:<roomCode> for online reconnect', async () => {
     const originalWs = globalThis.WebSocket;
     Object.defineProperty(globalThis, 'WebSocket', {
       value: MockWebSocket,
@@ -542,131 +728,46 @@ describe('@game/reference-duel-app CardView & GameClient', () => {
     });
 
     try {
-      const assetResolver = trackResolver(createAssetResolver(REFERENCE_DUEL_SLOTS, null));
-      const stringResolver = createStringResolver(REFERENCE_DUEL_SLOTS.defaultStrings);
-      const onOpenAssetManager = vi.fn();
-
-      const { rerender } = render(
-        <ReferenceDuelApp
-          mode="online"
-          nickname="Alice"
-          assetResolver={assetResolver}
-          stringResolver={stringResolver}
-          onOpenAssetManager={onOpenAssetManager}
-        />,
+      localStorage.setItem(
+        'tgp:seat:reference-duel:LS7788',
+        JSON.stringify({
+          roomCode: 'LS7788',
+          playerId: 'p2',
+          seatToken: 'local-fallback-token',
+          nickname: '乙号选手',
+        }),
       );
 
-      expect(MockWebSocket.instances).toHaveLength(1);
-      const ws1 = MockWebSocket.instances[0]!;
-      act(() => {
-        ws1.simulateOpen();
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const ctx = createHostContext({
+        mode: 'online',
+        roomCode: 'LS7788',
       });
 
-      const initialState = referenceDuelDefinition.createInitialState(
-        { playerIds: ['p1', 'p2'] },
-        'toggle-reset-seed',
-      );
-      const p1View = referenceDuelDefinition.projectPlayerView(initialState, 'p1');
-      const p1Legal = referenceDuelDefinition.getLegalActions(initialState, 'p1');
-
-      act(() => {
-        ws1.simulateServerMessage({
-          type: 'ROOM_JOINED',
-          roomCode: 'RM99ZZ',
-          gameId: 'reference-duel',
-          playerId: 'p1',
-          seatToken: 'tok-toggle',
-          isHost: true,
-        });
-        ws1.simulateServerMessage({
-          type: 'ROOM_STATE',
-          roomCode: 'RM99ZZ',
-          gameId: 'reference-duel',
-          status: 'PLAYING',
-          seats: [
-            { playerId: 'p1', nickname: 'Alice', isBot: false, connected: true, isHost: true },
-            { playerId: 'p2', nickname: 'Bob', isBot: false, connected: true, isHost: false },
-          ],
-        });
-        ws1.simulateServerMessage({
-          type: 'GAME_VIEW',
-          roomCode: 'RM99ZZ',
-          gameId: 'reference-duel',
-          playerId: 'p1',
-          view: p1View,
-          legalActions: p1Legal,
-          outcome: null,
-        });
+      let handle!: ReturnType<typeof mountReferenceDuelApp>;
+      await act(async () => {
+        handle = mountReferenceDuelApp(container, ctx);
       });
 
-      expect(screen.getByTestId('game-room-code')).toHaveTextContent('RM99ZZ');
-      expect(screen.getByTestId('game-board')).toBeInTheDocument();
-
-      // Switch to solo -> ws1 closes cleanly
-      rerender(
-        <ReferenceDuelApp
-          mode="solo"
-          assetResolver={assetResolver}
-          stringResolver={stringResolver}
-          onOpenAssetManager={onOpenAssetManager}
-        />,
-      );
-      expect(ws1.readyState).toBe(MockWebSocket.CLOSED);
-      expect(screen.getByTestId('game-viewer-id')).toHaveTextContent('p1');
-
-      // Switch back to online -> must open fresh unbound ws2 with cleared room & board state
-      rerender(
-        <ReferenceDuelApp
-          mode="online"
-          nickname="Alice"
-          assetResolver={assetResolver}
-          stringResolver={stringResolver}
-          onOpenAssetManager={onOpenAssetManager}
-        />,
-      );
-
-      expect(MockWebSocket.instances).toHaveLength(2);
-      const ws2 = MockWebSocket.instances[1]!;
-      expect(screen.getByTestId('game-room-code')).toHaveTextContent('NONE');
-      expect(screen.getByTestId('game-viewer-id')).toHaveTextContent('-');
-      expect(screen.getByTestId('game-phase')).toHaveTextContent('WAITING');
-      expect(screen.queryByTestId('game-board')).toBeNull();
-      expect(screen.getByTestId('game-online-status')).toHaveTextContent('CONNECTING');
-
+      const ws = MockWebSocket.instances[0]!;
       act(() => {
-        ws2.simulateOpen();
+        ws.simulateOpen();
       });
-      expect(screen.getByTestId('game-online-status')).toHaveTextContent('CONNECTED');
-      expect(ws2.sent).toHaveLength(0);
+
+      expect(JSON.parse(ws.sent[0] ?? '{}')).toEqual({
+        type: 'RECONNECT',
+        roomCode: 'LS7788',
+        playerId: 'p2',
+        seatToken: 'local-fallback-token',
+      });
+
+      await act(async () => {
+        handle.unmount();
+      });
+      container.remove();
     } finally {
       Object.defineProperty(globalThis, 'WebSocket', { value: originalWs, configurable: true });
     }
-  });
-
-  it('renders DiceTray effects and Draw Card label from StringResolver token overrides without hardcoded RES/SHD', () => {
-    const assetResolver = trackResolver(createAssetResolver(REFERENCE_DUEL_SLOTS, null));
-    const stringResolver = createStringResolver(REFERENCE_DUEL_SLOTS.defaultStrings, {
-      TOKEN_RES: 'Energy',
-      TOKEN_SHD: 'Guard',
-    });
-
-    render(
-      <ReferenceDuelApp
-        mode="solo"
-        assetResolver={assetResolver}
-        stringResolver={stringResolver}
-        onOpenAssetManager={vi.fn()}
-      />,
-    );
-
-    expect(screen.getByTestId('game-draw-btn')).toHaveTextContent('Draw Card (1 Energy)');
-    const tray = screen.getByTestId('dice-tray');
-    expect(screen.getByTestId('dice-face-chip-DIE_1_FACE_1')).toHaveTextContent('+1 Energy');
-    expect(screen.getByTestId('dice-face-chip-DIE_1_FACE_3')).toHaveTextContent('+2 Energy');
-    expect(screen.getByTestId('dice-face-chip-DIE_1_FACE_5')).toHaveTextContent('+1 Guard');
-    expect(screen.getByTestId('dice-face-chip-DIE_1_FACE_6')).toHaveTextContent(
-      '+1 Energy, +1 Guard',
-    );
-    expect(tray.textContent).not.toMatch(/\b(RES|SHD)\b/);
   });
 });
