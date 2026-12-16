@@ -83,23 +83,29 @@ export function mountReferenceDuelApp(
   ctx: GameHostContext,
 ): MountedHandle<GameHostContext> {
   const entry = acquireMountedRootEntry(container);
+  const myGeneration = entry.generation;
   const store = createHostContextStore(ctx);
   let disposed = false;
 
-  entry.root.render(<MountedGameShell key={entry.generation} store={store} />);
+  entry.root.render(<MountedGameShell key={myGeneration} store={store} />);
 
   return {
     update(nextCtx: GameHostContext): void {
-      if (disposed) return;
+      if (disposed || myGeneration !== entry.generation) return;
       entry.pendingUnmount = false;
       store.setContext(nextCtx);
     },
     unmount(): void {
       if (disposed) return;
       disposed = true;
+      if (myGeneration !== entry.generation) return;
       entry.pendingUnmount = true;
       queueMicrotask(() => {
-        if (entry.pendingUnmount && mountedRoots.get(container) === entry) {
+        if (
+          entry.pendingUnmount &&
+          myGeneration === entry.generation &&
+          mountedRoots.get(container) === entry
+        ) {
           mountedRoots.delete(container);
           entry.root.unmount();
         }

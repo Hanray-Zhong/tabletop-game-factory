@@ -4,6 +4,8 @@ import { StageEffectsManager } from './stage-effects.js';
 import {
   DEFAULT_STAGE_HEIGHT,
   DEFAULT_STAGE_WIDTH,
+  MIN_STAGE_HEIGHT,
+  MIN_STAGE_WIDTH,
   computeStageLayout,
   type Point,
   type StageLayout,
@@ -63,10 +65,10 @@ export class StageEngine {
 
   private measureCanvas(): void {
     const rect = this.canvas.getBoundingClientRect?.();
-    const measuredW = rect && rect.width >= 320 ? rect.width : this.canvas.clientWidth;
-    const measuredH = rect && rect.height >= 240 ? rect.height : this.canvas.clientHeight;
-    this.cssWidth = measuredW >= 320 ? measuredW : DEFAULT_STAGE_WIDTH;
-    this.cssHeight = measuredH >= 240 ? measuredH : DEFAULT_STAGE_HEIGHT;
+    const measuredW = rect && rect.width >= MIN_STAGE_WIDTH ? rect.width : this.canvas.clientWidth;
+    const measuredH = rect && rect.height >= MIN_STAGE_HEIGHT ? rect.height : this.canvas.clientHeight;
+    this.cssWidth = measuredW >= MIN_STAGE_WIDTH ? measuredW : DEFAULT_STAGE_WIDTH;
+    this.cssHeight = measuredH >= MIN_STAGE_HEIGHT ? measuredH : DEFAULT_STAGE_HEIGHT;
     this.dpr =
       typeof window !== 'undefined' && Number.isFinite(window.devicePixelRatio)
         ? Math.max(1, Math.min(3, window.devicePixelRatio))

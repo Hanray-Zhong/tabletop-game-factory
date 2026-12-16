@@ -42,6 +42,8 @@ export const appI18n = createI18n('zh-CN', {
   onlineOpponentOffline: '对局中 · 对手离线',
   onlineMissingSeatHint: '未检测到房间 {roomCode} 的席位凭证，请从顶层房间大厅加入或创建对局。',
   onlineWaitingStartHint: '已加入房间 {roomCode}，等待开局信号…',
+  onlineDisconnectedHint: '与房间 {roomCode} 的联机连接已断开，请刷新页面重连或返回货架。',
+  onlineErrorHint: '联机服务连接异常，请确认对局服务可用后重试或返回货架。',
 
   rollBtn: '掷骰',
   rollActionAria: '投掷六面骰（当前可掷骰）',

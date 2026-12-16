@@ -20,6 +20,8 @@ import { StageEngine } from './stage/stage-engine.js';
 import {
   DEFAULT_STAGE_HEIGHT,
   DEFAULT_STAGE_WIDTH,
+  MIN_STAGE_HEIGHT,
+  MIN_STAGE_WIDTH,
   computeStageLayout,
   type Point,
 } from './stage/stage-layout.js';
@@ -146,8 +148,8 @@ export const ReferenceDuelApp: React.FC<ReferenceDuelAppProps> = ({
 
     const updateSize = (): void => {
       const rect = canvas.getBoundingClientRect?.();
-      const nextW = rect && rect.width >= 320 ? rect.width : DEFAULT_STAGE_WIDTH;
-      const nextH = rect && rect.height >= 240 ? rect.height : DEFAULT_STAGE_HEIGHT;
+      const nextW = rect && rect.width >= MIN_STAGE_WIDTH ? rect.width : DEFAULT_STAGE_WIDTH;
+      const nextH = rect && rect.height >= MIN_STAGE_HEIGHT ? rect.height : DEFAULT_STAGE_HEIGHT;
       setStageSize((prev) =>
         prev.width === nextW && prev.height === nextH ? prev : { width: nextW, height: nextH },
       );
@@ -349,6 +351,8 @@ export const ReferenceDuelApp: React.FC<ReferenceDuelAppProps> = ({
         stringResolver={stringResolver}
         playableCardIds={playableCardIds}
         selectedCardId={selectedCardId}
+        hoveredCardId={hoveredCardId}
+        draggingCardId={dragState?.cardId ?? null}
         legalDropZones={legalDropZones}
         canRoll={canRoll}
         mapClientPoint={mapClientPoint}
@@ -374,6 +378,7 @@ export const ReferenceDuelApp: React.FC<ReferenceDuelAppProps> = ({
         isViewerTurn={isViewerTurn}
         selectedCard={selectedCard}
         inspectedCard={inspectedState?.card ?? null}
+        inspectedPinned={inspectedState?.pinned ?? false}
         assetResolver={assetResolver}
         stringResolver={stringResolver}
         activePackMeta={activePackMeta}

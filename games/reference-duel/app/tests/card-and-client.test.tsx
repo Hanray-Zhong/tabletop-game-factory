@@ -770,4 +770,201 @@ describe('@game/reference-duel-app 1B Canvas Stage & Hot-Update Mount', () => {
       Object.defineProperty(globalThis, 'WebSocket', { value: originalWs, configurable: true });
     }
   });
+
+  it('prevents deployed board cards from blocking 2nd zone deployment, keeps hover inspector pointer-events-none outside board, and elevates hand zIndex', async () => {
+    const user = userEvent.setup();
+    const originalWs = globalThis.WebSocket;
+    Object.defineProperty(globalThis, 'WebSocket', {
+      value: MockWebSocket,
+      configurable: true,
+    });
+
+    try {
+      sessionStorage.setItem(
+        'tgp:seat:reference-duel:ZN2001',
+        JSON.stringify({
+          roomCode: 'ZN2001',
+          playerId: 'p1',
+          seatToken: 'tok-zone',
+          nickname: '甲号',
+        }),
+      );
+
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const ctx = createHostContext({
+        mode: 'online',
+        roomCode: 'ZN2001',
+      });
+
+      let handle!: ReturnType<typeof mountReferenceDuelApp>;
+      try {
+        await act(async () => {
+          handle = mountReferenceDuelApp(container, ctx);
+        });
+
+        const ws = MockWebSocket.instances[0]!;
+        act(() => {
+          ws.simulateOpen();
+        });
+
+        const baseState = referenceDuelDefinition.createInitialState(
+          { playerIds: ['p1', 'p2'] },
+          'zone-stack-seed',
+        );
+        const p1View = referenceDuelDefinition.projectPlayerView(baseState, 'p1');
+        p1View.phase = 'MAIN';
+        p1View.players.p1!.res = 5;
+        p1View.players.p1!.frontline = [{ instanceId: 'p1-CARD_04-1', cardId: 'CARD_04' }];
+        p1View.viewerHand = [
+          { instanceId: 'p1-CARD_04-2', cardId: 'CARD_04' },
+          { instanceId: 'p1-CARD_01-1', cardId: 'CARD_01' },
+        ];
+        const legalActions: ReferenceDuelAction[] = [
+          { type: 'PLAY_CARD', cardInstanceId: 'p1-CARD_04-2', targetZone: 'ZONE_FRONTLINE' },
+          { type: 'PLAY_CARD', cardInstanceId: 'p1-CARD_01-1', targetZone: 'ZONE_FRONTLINE' },
+          { type: 'END_MAIN' },
+        ];
+
+        act(() => {
+          ws.simulateServerMessage({
+            type: 'GAME_VIEW',
+            roomCode: 'ZN2001',
+            gameId: 'reference-duel',
+            playerId: 'p1',
+            view: p1View,
+            legalActions,
+            outcome: null,
+          });
+        });
+
+        // Idle deployed board card is inspectable
+        const boardCard = screen.getByTestId('game-board-card-p1-CARD_04-1');
+        expect(boardCard.className).toContain('pointer-events-auto');
+
+        // Fanned hand z-order: index 0 < index 1 initially; hovering elevates index 0 to zIndex 20
+        const slot0 = screen.getByTestId('hand-slot-p1-CARD_04-2');
+        const slot1 = screen.getByTestId('hand-slot-p1-CARD_01-1');
+        expect(slot0.style.zIndex).toBe('0');
+        expect(slot1.style.zIndex).toBe('1');
+
+        const handCard0 = screen.getByTestId('game-hand-card-p1-CARD_04-2');
+        await user.hover(handCard0);
+        expect(slot0.style.zIndex).toBe('20');
+
+        // Hover CardInspector is pointer-events-none and docked in top-right outside central board
+        const hoverInspector = screen.getByTestId('card-inspector');
+        expect(hoverInspector.className).toContain('pointer-events-none');
+        expect(hoverInspector.parentElement?.className).toContain('right-3');
+
+        // Select hand card 0 -> zIndex elevates to 30 and deployed board card yields (pointer-events-none)
+        await user.click(handCard0);
+        expect(slot0.style.zIndex).toBe('30');
+        expect(boardCard.className).toContain('pointer-events-none');
+
+        // Clicking game-zone-frontline deploys 2nd card cleanly onto the same occupied zone
+        await user.click(screen.getByTestId('game-zone-frontline'));
+        expect(JSON.parse(ws.sent[1] ?? '{}')).toEqual({
+          type: 'DISPATCH_ACTION',
+          roomCode: 'ZN2001',
+          action: {
+            type: 'PLAY_CARD',
+            cardInstanceId: 'p1-CARD_04-2',
+            targetZone: 'ZONE_FRONTLINE',
+          },
+        });
+
+        // Dragging hand card 1 elevates zIndex to 40 and turns card button pointer-events-none for drop target
+        const handCard1 = screen.getByTestId('game-hand-card-p1-CARD_01-1');
+        const frontlineZone = screen.getByTestId('game-zone-frontline');
+        fireEvent.pointerDown(handCard1, { clientX: 520, clientY: 620, button: 0, pointerId: 1 });
+        fireEvent.pointerMove(frontlineZone, { clientX: 340, clientY: 360, pointerId: 1 });
+        expect(slot1.style.zIndex).toBe('40');
+        expect(handCard1.className).toContain('pointer-events-none');
+
+        fireEvent.pointerUp(frontlineZone, { clientX: 340, clientY: 360, pointerId: 1 });
+        expect(JSON.parse(ws.sent[2] ?? '{}')).toEqual({
+          type: 'DISPATCH_ACTION',
+          roomCode: 'ZN2001',
+          action: {
+            type: 'PLAY_CARD',
+            cardInstanceId: 'p1-CARD_01-1',
+            targetZone: 'ZONE_FRONTLINE',
+          },
+        });
+
+        // Pinned CardInspector switches back to pointer-events-auto so Close button works
+        await user.click(screen.getByTestId('card-inspect-btn-p1-CARD_01-1'));
+        expect(screen.getByTestId('card-inspector').className).toContain('pointer-events-auto');
+        await user.click(screen.getByTestId('close-card-inspector'));
+        expect(screen.queryByTestId('card-inspector')).toBeNull();
+      } finally {
+        await act(async () => {
+          handle?.unmount();
+        });
+        container.remove();
+      }
+    } finally {
+      Object.defineProperty(globalThis, 'WebSocket', { value: originalWs, configurable: true });
+    }
+  });
+
+  it('guards stale handle unmount generation, clears online room when roomCode resets, and shows Chinese error/disconnect notice', async () => {
+    const originalWs = globalThis.WebSocket;
+    Object.defineProperty(globalThis, 'WebSocket', {
+      value: MockWebSocket,
+      configurable: true,
+    });
+
+    try {
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const ctx1 = createHostContext({
+        mode: 'online',
+        roomCode: 'ERR001',
+      });
+
+      let handle1!: ReturnType<typeof mountReferenceDuelApp>;
+      let handle2!: ReturnType<typeof mountReferenceDuelApp>;
+      await act(async () => {
+        handle1 = mountReferenceDuelApp(container, ctx1);
+        // Remount newer generation on same container
+        handle2 = mountReferenceDuelApp(container, ctx1);
+      });
+
+      // Old handle1.unmount() must NOT tear down handle2
+      await act(async () => {
+        handle1.unmount();
+      });
+      expect(screen.getByTestId('reference-duel-app')).toBeInTheDocument();
+
+      const activeWs = MockWebSocket.instances[MockWebSocket.instances.length - 1]!;
+      act(() => {
+        activeWs.onerror?.(new Event('error'));
+      });
+      expect(screen.getByTestId('online-waiting-notice')).toHaveTextContent(/异常/);
+
+      // Clearing roomCode back to undefined triggers clean unbound reconnect
+      const wsCountBeforeClear = MockWebSocket.instances.length;
+      await act(async () => {
+        handle2.update({ ...ctx1, roomCode: undefined });
+      });
+      await waitFor(() => {
+        expect(MockWebSocket.instances.length).toBeGreaterThan(wsCountBeforeClear);
+      });
+
+      const unboundWs = MockWebSocket.instances[MockWebSocket.instances.length - 1]!;
+      act(() => {
+        unboundWs.close();
+      });
+      expect(screen.getByTestId('online-waiting-notice')).toHaveTextContent(/断开/);
+
+      await act(async () => {
+        handle2.unmount();
+      });
+      container.remove();
+    } finally {
+      Object.defineProperty(globalThis, 'WebSocket', { value: originalWs, configurable: true });
+    }
+  });
 });

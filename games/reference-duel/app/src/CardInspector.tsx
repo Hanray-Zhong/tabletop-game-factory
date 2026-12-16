@@ -8,6 +8,7 @@ export interface CardInspectorProps {
   card: PublicCardItem;
   assetResolver: AssetResolver;
   stringResolver: StringResolver;
+  interactive?: boolean;
   onClose: () => void;
 }
 
@@ -15,6 +16,7 @@ export const CardInspector: React.FC<CardInspectorProps> = ({
   card,
   assetResolver,
   stringResolver,
+  interactive = true,
   onClose,
 }) => {
   const spec = CARD_DEFINITIONS[card.cardId];
@@ -33,7 +35,9 @@ export const CardInspector: React.FC<CardInspectorProps> = ({
       data-testid="card-inspector"
       role="dialog"
       aria-label={appI18n.t('cardInspectTitle', { title })}
-      className="pointer-events-auto w-72 rounded-2xl border border-amber-500/45 bg-slate-950/92 p-3.5 text-slate-100 shadow-2xl backdrop-blur-md"
+      className={`${
+        interactive ? 'pointer-events-auto' : 'pointer-events-none'
+      } w-[min(17rem,20vw)] min-w-[220px] rounded-2xl border border-amber-500/45 bg-slate-950/92 p-3.5 text-slate-100 shadow-2xl backdrop-blur-md`}
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">

@@ -7,6 +7,8 @@ import type {
 
 export const DEFAULT_STAGE_WIDTH = 1280;
 export const DEFAULT_STAGE_HEIGHT = 720;
+export const MIN_STAGE_WIDTH = 320;
+export const MIN_STAGE_HEIGHT = 240;
 
 export const DIE_FACE_IDS: readonly DieFaceId[] = [
   'DIE_1_FACE_1',
@@ -88,8 +90,8 @@ export interface ComputeLayoutParams {
   dragPos: Point | null;
 }
 
-function clampDimension(value: number, fallback: number): number {
-  return Number.isFinite(value) && value >= 320 ? value : fallback;
+function clampDimension(value: number, minValue: number, fallback: number): number {
+  return Number.isFinite(value) && value >= minValue ? value : fallback;
 }
 
 function layoutZoneCards(
@@ -179,8 +181,8 @@ function layoutHandCards(params: {
 }
 
 export function computeStageLayout(params: ComputeLayoutParams): StageLayout {
-  const width = clampDimension(params.width, DEFAULT_STAGE_WIDTH);
-  const height = clampDimension(params.height, DEFAULT_STAGE_HEIGHT);
+  const width = clampDimension(params.width, MIN_STAGE_WIDTH, DEFAULT_STAGE_WIDTH);
+  const height = clampDimension(params.height, MIN_STAGE_HEIGHT, DEFAULT_STAGE_HEIGHT);
   const view = params.view;
 
   const boardX = width * 0.125;

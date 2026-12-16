@@ -86,12 +86,17 @@ export function useOnlineMatch({
   const joinedRoomRef = useRef<string>(incomingRoom);
   const prevIncomingRoomRef = useRef<string>(incomingRoom);
 
-  if (incomingRoom !== prevIncomingRoomRef.current) {
+  useEffect(() => {
+    if (incomingRoom === prevIncomingRoomRef.current) return;
     prevIncomingRoomRef.current = incomingRoom;
-    if (incomingRoom !== joinedRoomRef.current && incomingRoom !== effectiveTargetRoom) {
+    if (incomingRoom === '') {
+      setEffectiveTargetRoom('');
+      return;
+    }
+    if (incomingRoom !== joinedRoomRef.current) {
       setEffectiveTargetRoom(incomingRoom);
     }
-  }
+  }, [incomingRoom]);
 
   const resetSession = useCallback(
     (nextStatus: OnlineConnectionStatus, nextRoomCode = ''): void => {

@@ -21,6 +21,8 @@ export interface SemanticOverlayProps {
   stringResolver: StringResolver;
   playableCardIds: ReadonlySet<string>;
   selectedCardId: string | null;
+  hoveredCardId: string | null;
+  draggingCardId: string | null;
   legalDropZones: ReadonlySet<TargetZone>;
   canRoll: boolean;
   mapClientPoint: (clientX: number, clientY: number) => Point | null;
@@ -34,6 +36,7 @@ export interface SemanticOverlayProps {
 
 interface ActivePointerDrag {
   card: PublicCardItem;
+  startTarget: EventTarget | null;
   startX: number;
   startY: number;
   dragging: boolean;
@@ -60,6 +63,8 @@ export const SemanticOverlay: React.FC<SemanticOverlayProps> = ({
   stringResolver,
   playableCardIds,
   selectedCardId,
+  hoveredCardId,
+  draggingCardId,
   legalDropZones,
   canRoll,
   mapClientPoint,
@@ -90,13 +95,16 @@ export const SemanticOverlay: React.FC<SemanticOverlayProps> = ({
     const handlePointerMove = (ev: PointerEvent): void => {
       const drag = dragRef.current;
       if (!drag) return;
-      const dist = Math.hypot(ev.clientX - drag.startX, ev.clientY - drag.startY);
-      if (!drag.dragging && dist < 6) return;
+      const hasCoords = typeof ev.clientX === 'number' && typeof ev.clientY === 'number';
+      const dist = hasCoords
+        ? Math.hypot(ev.clientX - drag.startX, ev.clientY - drag.startY)
+        : 0;
+      const movedTarget = !hasCoords && ev.target !== drag.startTarget;
+      if (!drag.dragging && dist < 6 && !movedTarget) return;
       drag.dragging = true;
-      const mapped = callbacksRef.current.mapClientPoint(ev.clientX, ev.clientY) ?? {
-        x: ev.clientX,
-        y: ev.clientY,
-      };
+      const cx = hasCoords ? ev.clientX : 0;
+      const cy = hasCoords ? ev.clientY : 0;
+      const mapped = callbacksRef.current.mapClientPoint(cx, cy) ?? { x: cx, y: cy };
       callbacksRef.current.onDragUpdate(drag.card.instanceId, mapped);
     };
 
@@ -114,9 +122,11 @@ export const SemanticOverlay: React.FC<SemanticOverlayProps> = ({
         suppressNextClickRef.current = false;
       }, 0);
 
-      const mapped = callbacksRef.current.mapClientPoint(ev.clientX, ev.clientY);
+      const cx = typeof ev.clientX === 'number' ? ev.clientX : 0;
+      const cy = typeof ev.clientY === 'number' ? ev.clientY : 0;
+      const mapped = callbacksRef.current.mapClientPoint(cx, cy);
       const zoneByCoord = mapped ? hitTestZone(callbacksRef.current.layout, mapped.x, mapped.y) : null;
-      const zone = zoneByCoord ?? readDropZoneFromEvent(ev.target, ev.clientX, ev.clientY);
+      const zone = zoneByCoord ?? readDropZoneFromEvent(ev.target, cx, cy);
 
       callbacksRef.current.onDragUpdate(null, null);
       if (zone) {
@@ -142,6 +152,7 @@ export const SemanticOverlay: React.FC<SemanticOverlayProps> = ({
 
   const selectedCard =
     view?.viewerHand.find((item) => item.instanceId === selectedCardId) ?? null;
+  const blockBoardCardHit = selectedCard !== null || draggingCardId !== null;
 
   const renderZoneOverlay = (zoneId: TargetZone, testId: string): React.ReactNode => {
     const rect =
@@ -198,6 +209,7 @@ export const SemanticOverlay: React.FC<SemanticOverlayProps> = ({
             data-slot-id={boardCard.card.cardId}
             data-instance-id={boardCard.card.instanceId}
             aria-label={ariaLabel}
+            tabIndex={blockBoardCardHit ? -1 : 0}
             style={toPercentStyle(boardCard.rect, layout)}
             onMouseEnter={() => onHoverCard(boardCard.card)}
             onMouseLeave={() => onHoverCard(null)}
@@ -208,7 +220,9 @@ export const SemanticOverlay: React.FC<SemanticOverlayProps> = ({
               onInspectPin(boardCard.card);
             }}
             onClick={() => onInspectPin(boardCard.card)}
-            className="pointer-events-auto absolute rounded-lg bg-transparent focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+            className={`${
+              blockBoardCardHit ? 'pointer-events-none' : 'pointer-events-auto'
+            } absolute rounded-lg bg-transparent focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400`}
           />
         );
       })}
@@ -239,11 +253,22 @@ export const SemanticOverlay: React.FC<SemanticOverlayProps> = ({
             resolved.mode === 'placeholder' ? 'placeholder' : resolved.renderMode;
           const ariaLabel = buildCardAriaLabel({ title, spec, stringResolver });
 
+          const isDraggingThis = draggingCardId === card.instanceId;
+          const isSelectedThis = selectedCardId === card.instanceId;
+          const isHoveredThis = hoveredCardId === card.instanceId;
+          const slotZIndex = isDraggingThis
+            ? 40
+            : isSelectedThis
+              ? 30
+              : isHoveredThis
+                ? 20
+                : handItem.index;
+
           return (
             <div
               key={card.instanceId}
               data-testid={`hand-slot-${card.instanceId}`}
-              style={toPercentStyle(rect, layout)}
+              style={{ ...toPercentStyle(rect, layout), zIndex: slotZIndex }}
               className="group pointer-events-none absolute"
             >
               <button
@@ -253,7 +278,7 @@ export const SemanticOverlay: React.FC<SemanticOverlayProps> = ({
                 data-instance-id={card.instanceId}
                 data-render-mode={renderMode}
                 aria-disabled={!playable}
-                aria-pressed={selectedCardId === card.instanceId}
+                aria-pressed={isSelectedThis}
                 aria-label={ariaLabel}
                 onMouseEnter={() => onHoverCard(card)}
                 onMouseLeave={() => onHoverCard(null)}
@@ -264,11 +289,12 @@ export const SemanticOverlay: React.FC<SemanticOverlayProps> = ({
                   onInspectPin(card);
                 }}
                 onPointerDown={(ev) => {
-                  if (!playable || ev.button !== 0) return;
+                  if (!playable || (typeof ev.button === 'number' && ev.button !== 0)) return;
                   dragRef.current = {
                     card,
-                    startX: ev.clientX,
-                    startY: ev.clientY,
+                    startTarget: ev.target,
+                    startX: typeof ev.clientX === 'number' ? ev.clientX : 0,
+                    startY: typeof ev.clientY === 'number' ? ev.clientY : 0,
                     dragging: false,
                   };
                 }}
@@ -280,7 +306,9 @@ export const SemanticOverlay: React.FC<SemanticOverlayProps> = ({
                     onInspectPin(card);
                   }
                 }}
-                className={`pointer-events-auto relative h-full w-full rounded-xl bg-transparent p-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
+                className={`${
+                  isDraggingThis ? 'pointer-events-none' : 'pointer-events-auto'
+                } relative h-full w-full rounded-xl bg-transparent p-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
                   playable ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
                 }`}
               >
@@ -318,7 +346,11 @@ export const SemanticOverlay: React.FC<SemanticOverlayProps> = ({
                   ev.stopPropagation();
                   onInspectPin(card);
                 }}
-                className="pointer-events-auto absolute -right-1 -top-1 z-20 flex h-6 w-6 items-center justify-center rounded-full border border-slate-600/80 bg-slate-900/90 text-slate-200 opacity-0 shadow transition hover:border-amber-400 hover:text-amber-200 group-hover:opacity-100 focus:opacity-100"
+                className={`${
+                  isDraggingThis
+                    ? 'pointer-events-none opacity-0'
+                    : 'pointer-events-auto opacity-0 group-hover:opacity-100 focus:opacity-100'
+                } absolute -right-1 -top-1 z-20 flex h-6 w-6 items-center justify-center rounded-full border border-slate-600/80 bg-slate-900/90 text-slate-200 shadow transition hover:border-amber-400 hover:text-amber-200`}
               >
                 <svg
                   viewBox="0 0 20 20"

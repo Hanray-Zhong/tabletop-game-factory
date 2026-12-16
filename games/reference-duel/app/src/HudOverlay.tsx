@@ -28,6 +28,7 @@ export interface HudOverlayProps {
   isViewerTurn: boolean;
   selectedCard: PublicCardItem | null;
   inspectedCard: PublicCardItem | null;
+  inspectedPinned?: boolean;
   assetResolver: AssetResolver;
   stringResolver: StringResolver;
   activePackMeta: ActivePackMeta | null;
@@ -59,6 +60,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   isViewerTurn,
   selectedCard,
   inspectedCard,
+  inspectedPinned = true,
   assetResolver,
   stringResolver,
   activePackMeta,
@@ -118,37 +120,39 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   return (
     <div className="pointer-events-none absolute inset-0 z-20 overflow-hidden">
       {/* Top-Left Corner Floating Status Pill */}
-      <div className="pointer-events-auto absolute left-3 top-2.5 flex flex-wrap items-center gap-2 rounded-xl border border-slate-700/70 bg-slate-950/75 px-2.5 py-1.5 text-xs backdrop-blur-md">
+      <div className="pointer-events-auto absolute left-3 top-2.5 flex max-w-[calc(54vw-1rem)] flex-nowrap items-center gap-2 overflow-hidden whitespace-nowrap rounded-xl border border-slate-700/70 bg-slate-950/75 px-2.5 py-1.5 text-xs backdrop-blur-md">
         <button
           type="button"
           data-testid="game-exit-shelf"
           onClick={onExitToShelf}
-          className="rounded-lg border border-slate-700/80 bg-slate-900/90 px-2.5 py-1 font-semibold text-slate-200 transition hover:border-amber-400/60 hover:text-white"
+          className="shrink-0 rounded-lg border border-slate-700/80 bg-slate-900/90 px-2.5 py-1 font-semibold text-slate-200 transition hover:border-amber-400/60 hover:text-white"
         >
           {appI18n.t('exitToShelfBtn')}
         </button>
 
-        <span className="font-bold tracking-wide text-amber-100">{gameTitle}</span>
-        <span className="rounded-full bg-slate-800/90 px-2 py-0.5 text-[11px] font-semibold text-sky-300">
+        <span className="max-w-[128px] truncate font-bold tracking-wide text-amber-100">
+          {gameTitle}
+        </span>
+        <span className="shrink-0 rounded-full bg-slate-800/90 px-2 py-0.5 text-[11px] font-semibold text-sky-300">
           {mode === 'solo' ? appI18n.t('modeSoloBadge') : appI18n.t('modeOnlineBadge')}
         </span>
 
         <span
           data-testid="game-phase"
           data-phase={view?.phase ?? 'WAITING'}
-          className="rounded-full border border-amber-500/35 bg-amber-950/50 px-2.5 py-0.5 font-semibold text-amber-200"
+          className="shrink-0 rounded-full border border-amber-500/35 bg-amber-950/50 px-2.5 py-0.5 font-semibold text-amber-200"
         >
           {phaseText}
         </span>
 
-        <span className="text-slate-300">
+        <span className="shrink-0 text-slate-300">
           {appI18n.t('activePlayerPrefix')}
           <strong data-testid="game-active-player" className="text-sky-300">
             {view?.activePlayerId ?? appI18n.t('noneValue')}
           </strong>
         </span>
 
-        <span className="text-slate-300">
+        <span className="shrink-0 text-slate-300">
           {appI18n.t('viewerPrefix')}
           <strong data-testid="game-viewer-id" className="text-emerald-300">
             {viewerId ?? '-'}
@@ -156,7 +160,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
         </span>
 
         {mode === 'online' ? (
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-700/80 bg-slate-900/85 px-2 py-0.5">
+          <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-slate-700/80 bg-slate-900/85 px-2 py-0.5">
             <span>{appI18n.t('roomLabel')}</span>
             <strong data-testid="game-room-code" className="font-mono text-amber-300">
               {roomCode || appI18n.t('noneValue')}
@@ -173,11 +177,12 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
       </div>
 
       {/* Top-Right Corner Floating Action Cluster */}
-      <div className="pointer-events-auto absolute right-3 top-2.5 flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-700/70 bg-slate-950/75 px-2.5 py-1.5 text-xs backdrop-blur-md">
+      <div className="pointer-events-auto absolute right-3 top-2.5 flex max-w-[calc(44vw-1rem)] flex-nowrap items-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-700/70 bg-slate-950/75 px-2.5 py-1.5 text-xs backdrop-blur-md">
         <span
           data-testid="game-active-pack-badge"
           data-pack-mode={activePackMeta ? activePackMeta.renderMode : 'placeholder'}
-          className="rounded-full border border-slate-700/80 bg-slate-900/90 px-2.5 py-0.5 text-[11px] text-slate-300"
+          title={packBadgeText}
+          className="max-w-[190px] truncate rounded-full border border-slate-700/80 bg-slate-900/90 px-2.5 py-0.5 text-[11px] text-slate-300"
         >
           {packBadgeText}
         </span>
@@ -248,13 +253,18 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
         </div>
       </div>
 
-      {/* Floating Card Inspector (left-top below HUD pill, never blocks board/hand) */}
+      {/* Floating Card Inspector (right-top margin outside central board & hand lanes) */}
       {inspectedCard ? (
-        <div className="absolute left-3 top-14 z-30">
+        <div
+          className={`absolute right-3 top-14 z-30 ${
+            inspectedPinned ? 'pointer-events-auto' : 'pointer-events-none'
+          }`}
+        >
           <CardInspector
             card={inspectedCard}
             assetResolver={assetResolver}
             stringResolver={stringResolver}
+            interactive={inspectedPinned}
             onClose={onCloseInspector}
           />
         </div>
@@ -271,13 +281,20 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
         </div>
       ) : null}
 
-      {/* Online Waiting / Missing Seat Notice */}
+      {/* Online Waiting / Connection Error / Missing Seat Notice */}
       {mode === 'online' && !view ? (
-        <div className="pointer-events-auto absolute left-1/2 top-1/2 z-30 w-[min(90vw,420px)] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-slate-700/80 bg-slate-950/90 p-5 text-center text-xs text-slate-200 shadow-2xl backdrop-blur-md">
+        <div
+          data-testid="online-waiting-notice"
+          className="pointer-events-auto absolute left-1/2 top-1/2 z-30 w-[min(90vw,420px)] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-slate-700/80 bg-slate-950/90 p-5 text-center text-xs text-slate-200 shadow-2xl backdrop-blur-md"
+        >
           <p className="leading-relaxed">
-            {missingSeatCredentials || !roomCode
-              ? appI18n.t('onlineMissingSeatHint', { roomCode: roomCode || '-' })
-              : appI18n.t('onlineWaitingStartHint', { roomCode })}
+            {onlineStatus === 'ERROR'
+              ? appI18n.t('onlineErrorHint')
+              : onlineStatus === 'DISCONNECTED'
+                ? appI18n.t('onlineDisconnectedHint', { roomCode: roomCode || '-' })
+                : missingSeatCredentials || !roomCode
+                  ? appI18n.t('onlineMissingSeatHint', { roomCode: roomCode || '-' })
+                  : appI18n.t('onlineWaitingStartHint', { roomCode })}
           </p>
         </div>
       ) : null}
