@@ -1,0 +1,114 @@
+# AI 开发与自动化工作流规范（AI Workflow & Development Standard）
+
+- **版本**：v1.0（已批准）
+- **适用范围**：本仓库内所有由人工或 AI Agent 执行的平台开发任务、桌游生产任务及 M2 自动化流水线实现。
+
+---
+
+## 1. 规范层级与 Skill 授权铁律
+
+### 1.1 规范优先级（从高到低）
+1. 用户当前会话明确指令；
+2. 仓库根宪章 [AGENTS.md](file:///Users/zhongzichen/workspace/github/tabletop-game-factory/AGENTS.md)；
+3. 子目录渐进式 `AGENTS.md`（按工作路径向上继承，单文件 ≤ 80 行）；
+4. 正式标准规范：`docs/standards/ai-workflow-spec.md`（本文件）、`docs/standards/game-presentation-spec.md` 与 `docs/standards/git-and-issue-workflow.md`；
+5. 按需规则 `.agents/rules/*.md`（`trigger: model_decision` 渐进披露）；
+6. 项目与内置 Skills（`.agents/skills/*/SKILL.md`）。
+
+### 1.2 Skill 显式授权铁律
+- 所有项目内及全局 Skills **默认禁用**；
+- 仅在用户当前任务中**明确点名授权**时，才允许读取对应 `SKILL.md` 或按其流程执行；
+- 任务内容与某个 Skill 描述匹配、或此前任务使用过，均不构成当前任务的授权。
+
+---
+
+## 2. AI 编码开发通用纪律
+
+### 2.1 三层解耦与契约先行
+1. **严格三层边界**：
+   - `games/<id>/rules/`：纯 TypeScript 确定性规则引擎，零 React/DOM/资产包依赖，禁止 `Math.random()` / `Date.now()`，所有随机性走 `SeededPrng`；
+   - `games/<id>/assets/`：全品类槽位契约 `slots.json`、中性占位渲染与零版权合成测试包；
+   - `games/<id>/prototype/` 与 `app/`：只读调用规则引擎与宿主上下文，禁止私写裁决逻辑、禁止导入 `node:fs` / `rules/kb/**` 或静态图片/PDF（含 `?url`/`?raw`/`?inline`）。
+2. **接口变更先对齐契约**：改动 `packages/core`、`packages/asset-kit`、`packages/server` 公共类型或消息协议前，先更新契约定义与对应测试，确保 `pnpm build` 与全仓 `typecheck` 零报错。
+3. **应用框架零强制绑定**：流水线与共享底座仅约束宿主挂载契约（`mount*` 返回 `{ update, unmount }`）与验收门禁，严禁在文档、规则或脚手架中假定所有游戏必须使用同一种前端框架。
+
+### 2.2 1A 严格去主题化与隐私红线
+- 源码、规范文档、JSON 契约、测试与前端构建产物中**零商业桌游名称、商标、原版卡名/派系名/角色名、原书原句、官方图片或官方模型**；
+- 一律使用中性代号与模板键（如 `{{CARD_01}}`、`{{TOKEN_HP}}`），正式主题名称与素材仅允许用户通过本地目录中的 `.tgp` 资源包（含 `strings.json`）在本地注入；
+- `inputs/`、`*.local.*`、`*.sqlite`、`data/*.sqlite` 强制保留在 `.gitignore`，严禁入库或暴露给前端构建产物；
+- 本机本地资源目录读写接口强制校验回环地址（`127.0.0.1` / `::1`）与已登录用户会话，绝不向联机同房他人转发本地资源包；`bug-replay.json` 严禁包含二进制图片或用户私有文案。
+
+### 2.3 语言、代码规模与交付验证
+- **标准语言**：所有面向用户的界面文案与默认中性规则/槽位文本均以**简体中文（`zh-CN`）**为准，强制通过强类型 i18n 字典或 `StringResolver` 获取，暂不提供多语言切换 UI。
+- **代码规模**：手工维护的源代码文件不得超过 **500 物理行**（测试、文档、配置/数据、锁文件除外），按职责高内聚拆分，禁止无边界的机械拆分。
+- **TDD 与实证交付**：行为改动必须先写失败测试（RED）再实现最小代码（GREEN）；禁止未实际运行命令就宣称通过；任何启动过测试服务器或浏览器的任务必须在结束前核验零残留子进程。
+- **最小改动与 Git 纪律**：仅修改与当前任务直接相关的文件；未经用户明确授权不执行 `git commit`、`push`、改写历史或破坏性重置。
+
+---
+
+## 3. 五阶段自动化桌游生产流水线契约（M2 执行标准）
+
+所有阶段严格通过**强类型文件系统产物 + 无状态幂等 CLI 子命令**交接状态（天然支持断点续跑与未来无缝外接 `google-adk`）。
+
+| 阶段 | 输入源 | 强制产出物 | 自动化门禁 | 人工门禁 |
+| :--- | :--- | :--- | :--- | :--- |
+| **阶段 A：多源解析与选型** | `inputs/<id>/{rulebook,components,reference}/` | 去主题化 `rules/kb/{clauses,ambiguities,public-summary}.json`、`assets/slots.json`、本地私有 `de-theme-map.local.json` & `index.local.sqlite`、`approval/phase-a-review.md`（含状态机图、缺失配件清单、歧义清单、**渲染框架选型推荐**与复杂度评估） | JSON Schema 校验、1A 去主题查重、配件完整性交叉核对 | **🚧 审批门 #1（必填）**：裁决歧义、补录缺失配件、确认渲染框架选型，CLI 写 `gate1Hash` 锁 |
+| **阶段 B：规则引擎与全量验证** | 审批锁 #1 + `rules/kb/` | `games/<id>/rules/src/` + `rules/tests/` | `build` + `typecheck` + `lint` + 条款 100% 覆盖 + 1,000 局 Fuzz 零失败 + Replay 确定性 + 版权/文本相似度查重 | 全自动闭环（仅熔断时升级人工） |
+| **阶段 C1：灰盒可交互原型** | 已过门禁的 `rules/` | `games/<id>/prototype/`（挂载 `/prototype/:gameId`，单机 Bot、视角切换、合法动作列表、Replay 导出） | 原型组件单测 + 基础 Playwright 可玩冒烟 | **🚧 审批门 #2（必填）**：人工实操验证规则手感与操作流，CLI 写 `gate2Hash` 锁 |
+| **阶段 C2：1B 独立正式游戏** | 审批锁 #2 + `rules/` + `assets/slots.json` | 占位渲染器 + 3 套合成 Mock `.tgp` + 独立全视口 `games/<id>/app/`（按选定渲染栈实现 `mountApp` 返回 `{ update, unmount }`） | 全仓 `build` + `typecheck` + `lint` + 版权查重 + Playwright 全链路（全视口零滚动、双模式/残缺/篡改/卸载、联机隐藏信息隔离与重连）+ **Gemini 多模态反网页表单视觉验收** | 全自动闭环（仅熔断时升级人工） |
+| **阶段 D：人工实机与回流** | 正式运行态 + 用户本机目录 `.tgp` 包 | `bug-replay.json` → 最小失败回归单测 → 修复补丁 | 回归用例由 RED 转 GREEN + 全量门禁复绿 | **🚧 审批门 #3**：最终实机测试与体验验收 |
+
+---
+
+## 4. 状态机、双审批锁与硬熔断规范
+
+- **确定性状态文件**：每款游戏由 `pipeline/cli/` 维护 `games/<game-id>/.pipeline-state.json`，严禁依赖 LLM 记忆追踪阶段或修复次数：
+  ```json
+  {
+    "gameId": "example-game",
+    "phase": "B",
+    "gate1": { "approved": true, "approvedAt": "...", "specHash": "sha256:..." },
+    "gate2": { "approved": false, "approvedAt": null, "prototypeHash": null },
+    "fixLoop": { "round": 0, "maxRounds": 5, "lastFailureHash": null, "consecutiveSameFailures": 0 }
+  }
+  ```
+- **审批锁硬拦截（M2 Hook 强化）**：
+  - 写入 `games/<id>/rules/src/**` 前硬校验 `gate1.approved === true` 且 `specHash` 与当前 `clauses.json`/`slots.json` 一致；
+  - 写入 `games/<id>/app/**` 前硬校验 `gate2.approved === true` 且 `prototypeHash` 有效。
+- **自动修复硬熔断**：
+  - 单阶段自动修复上限为 **5 轮**；
+  - 每次门禁失败由 CLI 计算归一化错误签名 `failureHash`；若**连续 2 轮** `failureHash` 相同（无收敛）或超过 5 轮，立即熔断阻断继续修改，输出诊断报告（含失败日志、diff 与尝试历史）移交人工裁定。
+
+---
+
+## 5. 多 Agent 编排引擎与 Gemini 模型分层规范
+
+### 5.1 三档编排模式
+1. **确定性脚本节点（Python `google-genai`）**：规则书多模态页图解析（Structured Outputs + Context Caching）、本地 SQLite FTS5 索引构建、1A 版权与 n-gram 文本查重、Playwright 截图多模态视觉评审——全部使用确定性脚本执行，不靠对话自由发挥。
+2. **标准编码与动态并发（默认无人值守引擎）**：
+   - 平台建设与有序强耦合任务：采用 `Subagent-driven`（每任务独立实现子代理 + 独立审阅子代理 + 终审单波修复）；
+   - M2 桌游生产：CLI 根据规则与槽位规模自动判别——轻中体量顺序执行；中大型复杂桌游（如卡牌/实体 ≥ 30 或独立交互模块 ≥ 5）自动使用 Antigravity `run_workflow`（`parallel()` + `pipeline()`）按卡组/子模块分片并发，再汇总验收。
+3. **重火力协作模式（原生 `/swarm` — 仅人工显式授权启用）**：
+   - 阶段 A CLI 在 `approval/phase-a-review.md` 中对超大型复杂桌游给出启用建议；
+   - 严禁模型静默自启 `/swarm`，仅在用户显式输入 `/swarm` 或点名授权专属调度 Skill 时启用；
+   - 启用时强制满足：**单文件所有权严格互不重叠 + `workspace:"share"` 隔离写入 + 至少 1 名专职只读 `verifier` 跑测把关**。
+
+### 5.2 Gemini 模型分层原则
+- **旗舰推理档（高推理/高视觉能力）**：架构设计、规则书复杂条款与多模态图标解析、跨包核心契约实现、重要安全模块审阅、全分支终审与修复第 4–5 轮升级接管；
+- **标准/高速档（Flash 级）**：明确单文件实现、机械数据/槽位生成、常规批量单测补写、范围复审（Scoped Re-review）与常规视觉巡检；
+- 每次派发子代理必须显式声明模型档位，避免无意识继承最高成本模型造成配额浪费。
+
+---
+
+## 6. 项目 Skills 与 Hooks 工程标准
+
+### 6.1 Skills 规范（`.agents/skills/<name>/`）
+- `SKILL.md` 必须含 YAML frontmatter（`name`、`description`），正文精简聚焦流程与门禁（建议 ≤ 200 行）；
+- 冗长 Schema、示例模板放 `references/` 按需读取；复杂确定性校验封装在 `scripts/` 以相对链接调用；
+- 禁止在 Skill 中复制仓库通用编码常识，只写该阶段专属流程与验收标准。
+
+### 6.2 Hooks 规范（`.agents/hooks.json` + `.agents/hooks/*.mjs`）
+- 严格遵守 Antigravity camelCase protojson 契约：
+  - `PreToolUse` 阻断必须以**退出码 `0`** 向 `stdout` 输出 `{"decision":"deny","reason":"..."}`（非零退出会 fail-open 导致放行）；
+  - `Stop` 钩子必须先判断 `payload.continuationActive === true` 立即放行，防止触发无限续跑循环；
+- 每一条新增 Hook 必须配套独立的确定性单元测试（置于 `tests/architecture/harness-hooks.test.mjs`），覆盖拦截、放行与异常兜底三条路径。

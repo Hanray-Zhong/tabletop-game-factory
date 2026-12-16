@@ -1,0 +1,47 @@
+name: 新桌游生产需求（New Game）
+description: 申请通过五阶段自动化流水线生产一款新的去主题化电子桌游
+title: "[New Game]: "
+labels:
+  - "type:new-game"
+  - "status:needs-triage"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **1A 去主题化提醒**：本 Issue 全程仅允许使用**中性代号**与**抽象品类描述**，严禁填写商业桌游原名、商标名、派系名或粘贴原书原文。
+  - type: input
+    id: game-id
+    attributes:
+      label: 目标中性代号（gameId）
+      description: 仅使用小写字母、数字与连字符（如 `hex-frontier-01`）
+      placeholder: tactical-skirmish-01
+    validations:
+      required: true
+  - type: input
+    id: genre-and-players
+    attributes:
+      label: 抽象品类与支持人数范围
+      description: 例如：手牌驱动双人对战（2人）/ 大地图区域控制（2–4人）/ 工人放置（1–4人）
+    validations:
+      required: true
+  - type: dropdown
+    id: renderer-kind
+    attributes:
+      label: 预期渲染方向
+      options:
+        - 待阶段 A 评估推荐
+        - canvas-2d（HTML5 Canvas 2D 舞台）
+        - webgl-2d（2D WebGL 引擎）
+        - webgl-3d（3D WebGL/WebGPU 立体桌面）
+        - spatial-dom（全视口空间 DOM）
+    validations:
+      required: true
+  - type: checkboxes
+    id: inputs-ready
+    attributes:
+      label: 本地 inputs/ 准备状态核对
+      options:
+        - label: 已在本地 `inputs/<gameId>/` 备妥规则书与配件明细（且确认绝不提交入库）
+          required: true
+        - label: 确认 Issue 正文与槽位计划不包含任何商业桌游或平台商标名
+          required: true

@@ -1,0 +1,53 @@
+name: 缺陷报告（Bug Report）
+description: 报告规则裁决、桌面交互、资源包加载或联机同步中的异常，并附带 bug-replay.json 复现包
+title: "[Bug]: "
+labels:
+  - "type:bug"
+  - "status:needs-triage"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **1A 版权与隐私提醒**：严禁在附件或正文中上传任何官方版权图片、PDF、私有 `inputs/` 内容、`*.local.*` 映射表或 `*.local.sqlite` 数据库文件。
+  - type: input
+    id: target
+    attributes:
+      label: 所属 gameId 或平台模块
+      description: 例如 `reference-duel`、`@factory/portal`、`@factory/server`、`@factory/asset-manager`
+      placeholder: reference-duel
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题现象与期望行为
+      description: 清晰描述实际发生了什么、期望如何表现，以及浏览器/视口信息
+    validations:
+      required: true
+  - type: textarea
+    id: bug-replay
+    attributes:
+      label: 游戏内导出的 bug-replay.json（或复现种子与操作步骤）
+      description: 规则或对局 Bug 请粘贴通过游戏内「导出回放」生成的 `bug-replay.json` 内容；请确认其中不含任何二进制图片或私有文案。
+      render: json
+    validations:
+      required: false
+  - type: dropdown
+    id: custom-tgp
+    attributes:
+      label: 是否使用自定义 .tgp 资源包
+      description: 仅填写选项与渲染模式，切勿上传版权图片附件！
+      options:
+        - 否（纯占位模式）
+        - 是（内置合成测试包）
+        - 是（本地自定义 .tgp，artwork-only 模式）
+        - 是（本地自定义 .tgp，full-card 模式）
+    validations:
+      required: true
+  - type: checkboxes
+    id: compliance-check
+    attributes:
+      label: 版权与隐私确认
+      options:
+        - label: 我确认未上传任何官方版权图片/PDF、私有 `inputs/` 文件或本地 `*.sqlite` 数据库
+          required: true

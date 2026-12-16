@@ -2,6 +2,8 @@ node_modules/
 dist/
 .venv/
 inputs/
+data/
+.worktrees/
 *.local.*
 *.sqlite
 test-results/

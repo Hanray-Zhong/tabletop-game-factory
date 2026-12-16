@@ -7,6 +7,8 @@ const GIT_ADD_SEGMENT_RE = new RegExp(
 );
 const FORBIDDEN_STAGE_PATTERNS = [
   { label: 'inputs/', re: /(?:^|[\s'"=/])inputs(?:\/|\s|['"]|$)/ },
+  { label: 'data/', re: /(?:^|[\s'"=/])data(?:\/|\s|['"]|$)/ },
+  { label: '.worktrees/', re: /(?:^|[\s'"=/])\.worktrees(?:\/|\s|['"]|$)/ },
   { label: '*.local.*', re: /[a-zA-Z0-9_.*-]*\.local\.[a-zA-Z0-9_-]+/ },
   { label: '*.sqlite', re: /\.sqlite\b/i },
 ];
@@ -37,12 +39,14 @@ function main() {
 
   const segments = cmd.split(/&&|\|\||[;\n|]/);
   for (const segment of segments) {
-    if (!GIT_ADD_SEGMENT_RE.test(segment)) continue;
-    const match = FORBIDDEN_STAGE_PATTERNS.find((entry) => entry.re.test(segment));
+    const addMatch = GIT_ADD_SEGMENT_RE.exec(segment);
+    if (!addMatch) continue;
+    const addArgs = segment.slice(addMatch.index + addMatch[0].length);
+    const match = FORBIDDEN_STAGE_PATTERNS.find((entry) => entry.re.test(addArgs));
     if (match) {
       respond({
         decision: 'deny',
-        reason: `Forbidden git add target (${match.label}): private inputs/, *.local.*, and *.sqlite files must never be staged.`,
+        reason: `Forbidden git add target (${match.label}): private inputs/, data/, .worktrees/, *.local.*, and *.sqlite files must never be staged.`,
       });
       return;
     }

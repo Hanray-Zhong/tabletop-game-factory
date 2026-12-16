@@ -1,27 +1,27 @@
-# `@factory/asset-manager` — 同源共享 Web 资源管理器规范
+# `@factory/asset-manager` — 简体中文统一 Web 资源管理器规范
 
-本包为桌面端 / 浏览器端同源共享资产管理工作台（挂载于门户 `/asset-manager`），仅依赖 `@factory/asset-kit` 与 `react`，严禁引入游戏规则层、服务端模块、`node:fs`、静态图片或任何原版版权内容。
+本包为桌面端共享资产管理工作台（挂载于门户 `/asset-manager/:gameId?`），仅依赖 `@factory/asset-kit` 与 `react`，严禁引入游戏规则层、服务端模块、`node:fs`、静态图片/模型或任何原版版权内容。界面统一使用简体中文（`zh-CN` i18n，无语言切换 UI）。
 
-## 1. 10 类槽位与批量匹配规范
+## 1. 13 类 2D/3D 槽位与批量匹配规范
 
-- `SlotList.tsx` 必须按 `slots.json` 中的 `assetType` 分组展示（支持 `card`、`board`、`board-zone`、`player-board`、`tile`、`token`、`dice-face`、`icon`、`marker`、`background` 全部 10 类），并实时呈现已绑定进度。
-- 批量上传（`am-batch-upload`）按去扩展名后的文件名 stem 大小写不敏感匹配 `slotId`；未匹配文件须保留提示，不得覆盖或污染已绑定槽位。
+- `SlotList.tsx` 按 `slots.json` 的 `assetType` 分组展示（覆盖 `card`、`board`、`board-zone`、`player-board`、`tile`、`token`、`dice-face`、`icon`、`marker`、`background` 与 `model-3d`、`material-texture`、`hdri-env` 全部 13 类）并显示绑定进度。
+- 批量上传（`am-batch-upload`）按去扩展名后的文件名 stem 大小写不敏感匹配 `slotId`；未匹配文件保留提示，不污染已绑定槽位。
 
-## 2. 双模式裁切与热区对齐参考线
+## 2. 2D 裁切参考线与 3D 原字节透传
 
-- `CropAlignEditor.tsx` 必须锁定当前槽位 `aspectRatio`（支持 `zoom`、`offsetX`、`offsetY` 裁切偏移），并在浏览器可用 HTML5 Canvas 时归一化输出为 `.webp`/`.png` 字节流与 `CropMeta`（非浏览器测试环境平滑降级保留原字节）。
-- 当槽位声明 `hotspots` 时，必须叠加 `am-hotspot-overlay` 渲染归一化 `[0, 1]` 坐标热区参考线；存在 `safeArea` 时展示安全边距参考框。
-- 支持整包默认 `defaultRenderMode`（`artwork-only` / `full-card`）切换，并在多模式槽位提供单槽覆写入口。
+- `CropAlignEditor.tsx` 锁定 2D 槽位 `aspectRatio`（支持 `zoom`、`offsetX`、`offsetY`），叠加 `am-hotspot-overlay` 热区与 `safeArea` 参考框，输出 `.webp`/`.png` 字节与 `CropMeta`。
+- **`model-3d`、`material-texture`、`hdri-env` 三类非 2D 槽位必须跳过 2D Canvas 裁切与重编码，保留原始字节**，在 `Model3dSlotPanel.tsx` 展示格式、体积与 `model3dMeta` 物理尺寸/朝向信息。
+- 支持整包默认 `defaultRenderMode`（`artwork-only` / `full-card`）切换与单槽覆写入口。
 
-## 3. 同源 IndexedDB 隔离写入与原子防损
+## 3. S2 本机磁盘目录存储与原子防损
 
-- 所有 `.tgp` 导入、直导激活、切换与卸载必须通过 `@factory/asset-kit` 注入的 `PackStorage`（浏览器端为同源 IndexedDB，按 `gameId` 隔离）执行。
-- 导入损坏、跨游戏、版本不匹配或 SHA-256 校验失败的 `.tgp` 时，必须整包拒收并在 `am-error-banner` 展示明确错误，严禁清空或修改原有已激活包。
+- 取消 IndexedDB/目录双模式切换；顶部 `LocalDirectoryBar.tsx` 供已登录账号配置并保存本机资源目录路径，底层通过注入的 `PackStorage`（运行态为 `createLocalApiPackStorage()`）按 `gameId` 隔离读写本地 `.tgp`。
+- 导入损坏、跨游戏、版本不匹配、含外部 `.gltf` 引用或 SHA-256 校验失败的 `.tgp` 时，整包拒收并在 `am-error-banner` 报错，绝不破坏原有激活包。
 
-## 4. 纯文本防注入与 URL 生命周期
+## 4. 纯文本防注入、`mountSlotPreview` 与生命周期
 
 - `StringsEditor.tsx` 与预览容器必须使用纯文本渲染与 `StringResolver.getRaw` / `formatRaw`，严禁 `dangerouslySetInnerHTML` 或二次转义。
-- `PreviewCompare.tsx` 必须并排渲染占位与当前预览，并在 `useEffect` 清理阶段调用 `resolver.dispose()` 释放 Blob URL；导出 `.tgp` 后必须及时回收临时 Blob URL。
+- `PreviewCompare.tsx` 并排渲染占位与当前预览，通过游戏提供的 `mountSlotPreview(container, ctx): MountedHandle` 原地 `update()` 热刷新（`<React.StrictMode>` 安全），并在卸载清理时调用 `handle.unmount()` 与 `resolver.dispose()`。
 
 ## 5. 代码规模与测试约定
 

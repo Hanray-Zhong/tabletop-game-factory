@@ -1,35 +1,38 @@
 # Tabletop Game Factory — 根宪章
 
-Web 2D 桌游自动化生产平台与单源聚合站（Monorepo）。所有 Agent 在本仓库工作时必须遵守以下核心红线与渐进式上下文约定。
+Web 电子桌游自动化生产平台与单源聚合站（Monorepo），前瞻兼容 2D/3D 立体舞台与框架无关架构。所有 Agent 在本仓库工作时必须遵守以下核心红线与渐进式上下文约定。
 
 ## 1. 核心架构红线
 
-1. **严格三层解耦**：每款游戏拆分为 `games/<game-id>/rules/`（纯 TS 确定性规则引擎，零 React/DOM/资产包依赖）、`assets/`（`slots.json` 与程序化占位）与 `prototype/` / `app/`（仅只读调用引擎，禁止导入 `fs`、`rules/kb/**` 或静态图片）。
-2. **1A 严格去主题化与零版权风险**：仓库源码、JSON 契约与构建产物严禁包含任何官方图片、音频、PDF、商标、原版卡名/派系名或原书原句。规则与槽位一律使用中性代号与模板键（如 `{{CARD_014}}`），图片与文案必须分别走 `AssetResolver` 与 `StringResolver`。
-3. **私有文件零入库**：`inputs/`、`*.local.*`、`*.sqlite` 严格保留在 `.gitignore` 内；禁止在 `games/` 或 `packages/` 源码中引用，禁止 `git add` 暂存。
-4. **单文件 ≤ 500 物理行**：手工维护源码（`packages/*/src/**`、`games/*/*/src/**`、`scripts/**`、`*.mjs` hooks）不得超过 500 行，超限按职责高内聚拆分；测试（`tests/**`、`*.test.*`、`*.spec.*`）、文档（`.md`）与配置/数据（`.json`、`.yaml`、`pnpm-lock.yaml`）豁免。
+1. **严格三层与框架解耦**：每款游戏拆分为 `games/<game-id>/rules/`（纯 TS 确定性规则引擎，零 React/DOM/资产包依赖）、`assets/`（13 类 2D/3D `slots.json` 与程序化占位）与 `prototype/` / `app/`（只读调用引擎，通过 `mount()` `{ update, unmount }` 接入 1B 全视口舞台，禁止导入 `fs`、`rules/kb/**` 或静态图片/模型）。
+2. **1A 去主题化与标准语言**：仓库源码、JSON 契约、规范文档与构建产物严禁包含任何商业桌游/平台名、官方图片/模型/PDF 或原书原句。规则与槽位使用中性代号与模板键（如 `{{CARD_014}}`），图片/模型与文案走 `AssetResolver` 与 `StringResolver`；默认用户界面与规则摘要统一使用**简体中文（`zh-CN`）** i18n（无语言切换 UI）。
+3. **私有文件与 Worktree 铁律**：`inputs/`、`data/`、`.worktrees/`、`*.local.*`、`*.sqlite` 保留在 `.gitignore` 且禁止 `git add`；**任何修改一律在 `.worktrees/<branch-slug>` 独立 Worktree 开发，主工作区保持干净 `main`**。
+4. **单文件 ≤ 500 物理行**：手工维护源码（`packages/*/src/**`、`games/*/*/src/**`、`scripts/**`、`*.mjs` hooks）不得超过 500 行，超限按职责高内聚拆分；测试、`.md` 文档与数据/配置/锁文件豁免。
 
 ## 2. 五阶段流水线与三人工审批门
 
-- **阶段 A**：多源规则与全品类槽位解析，生成中性 `clauses.json`、`slots.json`、`ambiguities.json` → **人工审批门 #1**（拍板歧义、补录缺失配件、确认去主题映射）。
+- **阶段 A**：多源规则与全品类槽位解析，生成中性 `clauses.json`、`slots.json`、`ambiguities.json` 与渲染框架选型建议 → **人工审批门 #1**。
 - **阶段 B**：生成 `rules/engine/` 与全条款测试 + 千局 Fuzz + 版权查重闭环（`pipeline/cli/` 强控状态机、审批锁与最多 5 轮 / 连续 2 轮无收敛熔断）。
-- **阶段 C1**：生成灰盒交互原型 `games/<id>/prototype/`（挂载 `/prototype/:gameId`）→ **人工审批门 #2**（实操审核操作流与信息布局）。
-- **阶段 C2**：生成正式 `app/`、占位与合成测试包，接入 `/asset-manager` 与 `packages/server` 联机，过 Playwright 冒烟与视觉验收 → **人工审批门 #3**（最终实机测试）。
-- **阶段 D**：实机试玩或导入本地 `.tgp` 包；导出 `bug-replay.json` 回流生成回归用例闭环修复。
+- **阶段 C1**：生成灰盒交互原型 `games/<id>/prototype/`（`/prototype/:gameId`）→ **人工审批门 #2**。
+- **阶段 C2**：生成 1B 独立全视口 `app/`、占位与合成测试包，接入 S2 本机目录资源管理与 `packages/server` 联机，过 Playwright 与视觉验收 → **人工审批门 #3**。
+- **阶段 D**：实机试玩或加载本机目录 `.tgp` 包；导出 `bug-replay.json` 回流生成回归用例闭环修复。
 
-## 3. 渐进式上下文与扩展机制
+## 3. 正式规范与渐进式上下文
 
-- **按域加载子目录 `AGENTS.md`**：进入子目录时自动向上继承对应领域约束（每份 ≤ 80 行），避免无关规则占用上下文：
-  - `packages/core/AGENTS.md` — 引擎契约、Seeded PRNG、Bot、Replay 与千局 Fuzz
-  - `packages/asset-kit/AGENTS.md` — `.tgp` ZIP 契约、占位模板与合成测试包
-  - `packages/asset-manager/AGENTS.md` — 同源 IndexedDB 存储、裁切对齐与双模式预览
-  - `packages/portal/AGENTS.md` — 单源前端壳路由、`/prototype/:gameId` 与 `/games/:gameId`
-  - `packages/server/AGENTS.md` — 服务端权威裁决、隐藏信息隔离与 `seatToken` 重连
-  - `games/AGENTS.md` — 单款桌游四子目录规范与条款追踪矩阵
+- **平台三大正式规范**：
+  - `docs/standards/ai-workflow-spec.md` — AI 开发纪律、五阶段流水线、审批锁与熔断规范
+  - `docs/standards/game-presentation-spec.md` — 1B 全视口电子桌游表现、框架自由与反网页表单清单
+  - `docs/standards/git-and-issue-workflow.md` — 全量 Worktree 开发、Issue/PR 模板与发布规范
+- **按域加载子目录 `AGENTS.md`**（每份 ≤ 80 行，自动向上继承）：
+  - `packages/core/AGENTS.md` — 引擎契约、Seeded PRNG、多活跃玩家、Bot、Replay 与千局 Fuzz
+  - `packages/asset-kit/AGENTS.md` — 零 React 根入口、13 类 2D/3D `.tgp`、`zh-CN` i18n 与 `mount()` 契约
+  - `packages/asset-manager/AGENTS.md` — `zh-CN` 工作台、S2 本机目录、2D 裁切/3D 原字节与 `mountSlotPreview`
+  - `packages/portal/AGENTS.md` — 游戏货架、统一房间大厅、账号登录与 `/games/:gameId` 1B 全视口接管
+  - `packages/server/AGENTS.md` — `node:sqlite` 账号、回环 S2 本地目录 API、房间选游与 `seatToken` 重连
+  - `games/AGENTS.md` — 单款桌游四子目录规范、条款覆盖矩阵与 1B 全视口表现基线
   - `pipeline/AGENTS.md` — （M2 落地）Python CLI 状态机、双审批锁、查重与视觉验收
-- **按需 Rules（`.agents/rules/`）**：专项规范采用 `trigger: model_decision` 按需加载（`copyright-and-detheming.md`、`three-layer-boundaries.md`）。
-- **项目 Skills 授权约束**：所有项目内置或本地 Skills 默认禁用，仅在用户当前任务中显式指定名称授权后才可读取与调用。
-- **确定性 Hooks（`.agents/hooks.json`）**：自动拦截违禁静态资源/私有路径/超 500 行写入、`git add` 误暂存私有文件，并在结束前核验无残留本地 `packages/server` 或 `vite` 子进程。
+- **按需 Rules & Skills**：`.agents/rules/` 采用 `trigger: model_decision` 按需加载；项目与全局 Skills 默认禁用，仅用户显式点名授权后才可读取调用。
+- **确定性 Hooks（`.agents/hooks.json`）**：拦截违禁静态资源/私有路径/超 500 行写入、`git add` 误暂存私有目录与 `.worktrees/`，并在结束前核验无残留后台服务进程。
 
 ## 4. 标准验证命令
 
@@ -38,5 +41,5 @@ pnpm typecheck   # 全仓 TypeScript 类型检查
 pnpm lint        # ESLint 三层边界与静态检查
 pnpm test        # Vitest 架构与包/游戏单元测试
 pnpm build       # 全仓 Workspace 构建
-pnpm verify:m1   # M1 端到端集成验收门禁
+pnpm verify:m1   # M1/M1.1 端到端集成验收门禁
 ```

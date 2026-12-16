@@ -1,14 +1,17 @@
 # Tabletop Game Factory — 自动化电子桌游构建流水线设计文档
 
-- **日期**：2026-12-16
-- **状态**：已批准（Approved — 已合入 5 项默认决策与交互原型前置审核门）
-- **目标仓库**：`tabletop-game-factory`（当前为空目录）
+- **日期**：2026-12-16（M1.1 架构修订同步：2026-12-16）
+- **状态**：已批准（Approved — 已合入 M1.1 平台升级与三大正式规范修订，详见 [2026-12-16-m1.1-game-feel-and-decoupling-design.md](./2026-12-16-m1.1-game-feel-and-decoupling-design.md)）
+- **三大正式标准规范**：
+  - [ai-workflow-spec.md](../../standards/ai-workflow-spec.md)（AI 开发与五阶段流水线规范）
+  - [game-presentation-spec.md](../../standards/game-presentation-spec.md)（电子桌游表现、1B 全视口与反网页表单规范）
+  - [git-and-issue-workflow.md](../../standards/git-and-issue-workflow.md)（全量 Worktree 开发、Issue/PR 与发布规范）
 
 ---
 
 ## 1. 背景与核心意图（Intent & Why）
 
-本项目旨在构建一套以 **Gemini + Antigravity** 为主力的自动化电子桌游开发流水线与共享运行底座，实现从“输入桌游规则书及配件资料”到“交付可玩的 Web 2D 电子桌游（支持单人与在线联机）”的高度自动化生产。
+本项目旨在构建一套以 **Gemini + Antigravity** 为主力的自动化电子桌游开发流水线与共享运行底座，实现从“输入桌游规则书及配件资料”到“交付可玩的 Web 电子桌游（前瞻兼容 2D/3D 与单人/在线联机）”的高度自动化生产。
 
 核心诉求有三点：
 1. **极低人工干涉**：通过确定性阶段契约与自动化质量门禁（规则全覆盖测试、千局随机模拟、端到端冒烟与多模态视觉检查），让 AI 自主完成生成与修复闭环；人工只介入 **规则/槽位审批、交互原型体验审核、最终实机测试** 三个高价值节点。
@@ -20,20 +23,21 @@
 ## 2. 目标、非目标与反目标
 
 ### 目标（Goals）
-- 建立统一单源聚合站形态（Portal + 多游戏 + 独立资源管理器）的三层 Web 2D 桌游共享底座。
+- 建立统一游戏库平台（货架 + 房间大厅 + 统一资源中心 + 轻量账号）与框架无关的三层共享底座。
 - 建立 5 阶段自动化构建流水线（规则与配件拆解 → 规则引擎与全量验证 → 可交互灰盒原型审核 → 正式应用组装与双轨冒烟 → 最终实机测试与回流修复）。
 - 保证每款生成的游戏具备：
   - **规则可检索与全覆盖验证**：结构化机械条款索引、行为合法性校验、条款级覆盖测试矩阵、1,000 局随机合法动作模拟零崩溃/零死锁。
   - **无外部资源完整可玩**：纯中性占位模式下信息清晰、操作完整、不依赖任何官方图片或版权文本。
-  - **全品类桌游资源包闭环**：覆盖卡牌、版图、板块、指示物、骰子各面、行内图标、玩家面板等一切 2D 桌游资源；支持 `full-card`（整卡扫描图）与 `artwork-only`（纯插画）双模式合成，以及 `strings.json` 术语/名称/文案覆写；同源资源管理器支持一键直导生效与 `.tgp` 导出导入。
+  - **全品类桌游资源包闭环**：覆盖卡牌、版图、板块、指示物、骰子各面、行内图标、玩家面板与 3D 模型/材质/环境贴图等全品类桌游资源；支持 `full-card`（整卡扫描图）与 `artwork-only`（纯插画）双模式合成，以及 `strings.json` 术语/名称/文案覆写；统一资源中心通过本机目录直读生效并支持 `.tgp` 导出导入。
   - **单人与联机同构**：支持单人（Solo 规则或对 AI Bot）与 WebSocket 在线联机（隐藏信息由服务端严格裁剪）。
   - **实机反馈可自动回流**：游戏内支持一键导出对局状态与操作回放（Replay JSON），用于流水线自动复现并修复实机发现的 Bug。
 
-### 非目标（Non-Goals — v1 不包含）
-- **3D 渲染与 3D 模型管线**：首期专注 Web 2D 平面桌游；3D（Three.js/glTF）留待后续扩展。
+### 非目标（Non-Goals — 首期阶段不包含）
+- **完整 3D 重型游戏样本渲染器**：M1.1 率先完成 13 类 2D/3D 槽位、`.tgp` 单文件 `.glb`/`.gltf` 校验与 3D 表现规范；具体 3D 样本游戏按 `mount()` 接入并在后续游戏落地。
 - **原生客户端打包（Desktop/iOS/Android）**：首期仅交付浏览器 Web 端。
 - **独立部署的 `google-adk` 多租户 Web 编排后台**：v1 采用仓库内确定性 CLI + Antigravity 原生工作流落地，仅在文件与 CLI 契约层保持与 ADK 兼容。
-- **商业级账号体系、匹配天梯、支付或云端资源包分发站**：v1 联机为轻量房间码模式，资源包严格仅存于玩家浏览器本地。
+- **重型公网云端账号、第三方 OAuth、支付、匹配天梯或云端资源包分发站**：本机自托管采用轻量 `node:sqlite` 账号持久化个人设置与 S2 本机磁盘目录路径，联机采用房间码模式，玩家版权资源包严格留存本机磁盘且绝不上传或转发他人。
+- **多语言切换界面**：全站与默认中性规则/槽位文案统一使用**简体中文（`zh-CN`）** i18n（预留强类型词典结构，暂不提供语言切换 UI）。
 
 ### 反目标（Anti-Goals — 即使功能跑通也算失败）
 - **版权资产或专有名词泄漏**：任何官方图片、原版规则书 PDF、原书句子、版权风味文案，或商业桌游的官方商标名/卡名/角色名/专有名词进入 Git 仓库、打进前端构建产物，或经由联机服务器上传/分发给其他玩家。
@@ -47,8 +51,8 @@
 ## 3. 约束条件（Constraints）
 
 - **AI 主力技术栈**：主力模型为 **Gemini**（推理/规则拆解用高推理档，批量单测/常规视觉巡检用高速低成本档）；编码执行与自动修复闭环由 **Antigravity** 驱动；多模态文档解析与截图验收通过 Python `google-genai` SDK 做确定性脚本调用。
-- **开发运行环境**：Node.js（TypeScript + pnpm workspace）+ Python（`uv` 管理 `.venv`）。
-- **代码组织约束**：手工维护的源代码文件不超过 500 物理行，按职责模块化拆分；`inputs/` 私有输入区及本地私有解析/查重缓存（`*.local.*`、`*.sqlite`）一律加入 `.gitignore`。
+- **开发运行环境与 Worktree 铁律**：Node.js 24（含内置 `node:sqlite`、TypeScript + pnpm workspace）+ Python（`uv` 管理 `.venv`）。所有开发改动必须在 `.worktrees/<branch-slug>` 独立 Git Worktree 进行，主工作区根目录始终保持干净 `main` 分支（详见 [git-and-issue-workflow.md](../../standards/git-and-issue-workflow.md)）。
+- **代码组织与标准语言约束**：手工维护的源代码文件不超过 500 物理行，按职责模块化拆分；`inputs/`、`data/`、`.worktrees/`、`*.local.*`、`*.sqlite` 一律加入 `.gitignore` 并由 `git-guard.mjs` 拦截。全部面向用户的文案与默认中性规则/槽位文本采用**简体中文（`zh-CN`）** i18n（无多语言切换控件）。
 - **联机与隐私约束**：联机模式下玩家导入的资源包仅作用于本机浏览器渲染，**绝不上传至服务器，也不向同房其他玩家传输**；不同玩家可各自使用占位图或不同资源包同局联机。
 - **安全与权限边界**：自动化流水线默认在沙箱与显式门禁内运行；人工审批锁与熔断计数由确定性 CLI 硬性落盘校验，不得绕过。
 
@@ -60,7 +64,7 @@
 
 | 方案 | 核心做法 | 主要权衡 | 结论 |
 | :--- | :--- | :--- | :--- |
-| **方案 A（已选定）** | **TS 同构 Monorepo + 自研轻量确定性规则内核 + 统一单源聚合站与共享 Web 资源管理器 + Antigravity 原生流水线（Python `google-genai` 辅助）** | 规则引擎在前端单机、Bot、权威联机服务端和千局测试间 100% 同构复用；React/SVG/DOM 对 AI 生成与 Playwright 自动化测试成功率最高；单源站解决 IndexedDB 同源直导与真实占位预览；前期需先把共享底座设计扎实。 | **采用**（预留平滑升级到方案 C 的契约） |
+| **方案 A（已选定）** | **TS 同构 Monorepo + 自研轻量确定性规则内核 + 框架无关 `mount()` `{ update, unmount }` 游戏库平台（S2 本机目录存储） + Antigravity 原生流水线** | 规则引擎在前端单机、Bot、权威联机服务端和千局测试间 100% 同构复用；应用层框架彻底解耦（可按游戏品类自由选择 Canvas 2D / WebGL 2D / WebGL 3D / 空间 DOM），1B 全视口消除网页表单感；S2 本机磁盘目录彻底消除浏览器缓存依赖。 | **采用**（预留平滑升级到方案 C 的契约） |
 | 方案 B | `boardgame.io` + PixiJS v8 渲染 + Antigravity | 大地图拖拽缩放帧率高，但 Canvas 画布大幅增加 AI 排版与自动化测试摩擦；`boardgame.io` 维护趋缓且较难适配非典型桌游响应栈。 | 放弃 |
 | 方案 C | `google-adk` 独立服务化总控 + 方案 A 游戏底座 | 原生支持跨天持久化审批台与多任务并发队列，但首期需同时维护 ADK 编排服务与 Antigravity 跨进程桥，在第一款桌游跑通前胶水开销过高。 | 延后至阶段 2 按需演进 |
 
@@ -79,12 +83,14 @@ tabletop-game-factory/
 │       ├── rulebook/        # 原版规则书（PDF / 页图 / Markdown）
 │       ├── components/      # 配件明细与参考源（卡牌/板块/指示物/骰子各面/图标字典/玩家面板 CSV/JSON/MD/图集）
 │       └── reference/       # 可选版面与比例参考图（仅用于阶段 A 提取宽高比与布局，绝不复制到 games/）
+├── data/                    # [.gitignore] 本地 SQLite 账号与偏好库（如 factory.local.sqlite，绝不入库）
+├── .worktrees/              # [.gitignore] 独立功能/修单 Git Worktree 目录（绝不入库）
 ├── packages/
-│   ├── core/                # 共享规则底座：状态机契约、Seeded PRNG、PlayerView、Bot、Replay、Fuzz 测试器
-│   ├── asset-kit/           # 共享资源契约：全品类 slots Schema、占位渲染基类、.tgp 协议、IndexedDB PackLoader、MockPackGenerator
-│   ├── asset-manager/       # 共享 Web 资源管理器组件库（挂载于 /asset-manager 与游戏内抽屉，同源共享 IndexedDB）
-│   ├── portal/              # 统一单源 Web 前端壳（大厅 /、游戏运行态 /games/:gameId、独立资源管理器 /asset-manager/:gameId?）
-│   └── server/              # 共享统一服务端：托管 portal 静态产物 + WebSocket 权威联机服务 + GameRegistry
+│   ├── core/                # 共享规则底座：状态机契约（含 getActivePlayerIds）、Seeded PRNG、PlayerView、Bot、Replay、Fuzz
+│   ├── asset-kit/           # 零 React 根入口共享契约：13 类 2D/3D slots、.tgp 协议、zh-CN i18n、mount() 宿主契约、S2 LocalApiPackStorage
+│   ├── asset-manager/       # 简体中文共享 Web 资源管理器（/asset-manager，S2 本机目录设置、2D 裁切/3D 原字节、mountSlotPreview）
+│   ├── portal/              # 统一平台外壳（货架 /、房间大厅 /rooms、资源中心）与 1B 全视口游戏宿主（/games/:gameId）
+│   └── server/              # 统一服务端：托管 portal 静态产物 + node:sqlite 账号 + 回环 S2 本机目录 API + WebSocket 权威联机服务
 ├── pipeline/
 │   ├── cli/                 # Python(uv) 确定性工具：多源多模态解析、FTS5 检索、版权/文本查重门禁、状态机/审批锁/熔断器、视觉验收
 │   └── antigravity/         # 4 个核心领域 Skills + run_workflow 编排模板 + 项目级 Skill 注册脚本
@@ -126,14 +132,14 @@ tabletop-game-factory/
 
 实现**零版权风险分发**、**全品类 2D 桌游配件覆盖**与**双模式视觉合成热替换**。
 
-1. **全品类资源槽位契约（`games/<game-id>/assets/slots.json`）**
-   - 强类型 JSON Schema，覆盖一切常见 2D 桌游视觉与文本资源（2A）：
-     - 支持槽位类型：`card`（卡牌）、`board`（主版图）、`board-zone`（版图可替换子区域/格子）、`player-board`（个人面板）、`tile`（板块/地图块）、`token`（指示物/筹码/资源块）、`dice-face`（多面骰子的单个面，绑定该面符号/数值）、`icon`（行内规则图标/资源符号/行动图标）、`marker`（轨条标记/顺位指示物）、`background`（桌面背景）。
-     - 每个槽位声明：`slotId`、`assetType`、逻辑宽高比、裁切安全区、支持的视觉合成模式（`allowedRenderModes: ["full-card", "artwork-only"]` 或单项）、默认中性占位元数据（代号标题、颜色语义组、几何图形/占位图标与带模板键的中性机械描述）。
-     - 交互版图支持两种布局声明（3A）：默认采用**独立可替换子槽位**（`board-zone` / `tile`）拼装交互格以防点位偏移；若某版图允许用户上传整张底图扫描，则在 `slots.json` 声明归一化坐标热区（`[0, 1]` 相对坐标矩形/多边形）。
+1. **全品类 2D/3D 资源槽位契约（`games/<game-id>/assets/slots.json`）**
+   - 强类型 JSON Schema，覆盖 **13 类**桌游视觉与立体资源（2A + M1.1 3D 前瞻）：
+     - 10 类 2D 槽位：`card`、`board`、`board-zone`、`player-board`、`tile`、`token`、`dice-face`、`icon`、`marker`、`background`；
+     - 3 类 3D 槽位：`model-3d`（强制声明 `model3dMeta` 物理尺寸 `boundsCm`、朝上轴 `upAxis`、锚点 `pivot` 等）、`material-texture`、`hdri-env`。
+   - 每个槽位声明：`slotId`、`assetType`、逻辑宽高比、裁切安全区、支持的视觉合成模式（`allowedRenderModes: ["full-card", "artwork-only"]` 或单项）、简体中文默认中性占位元数据（代号标题、颜色语义组、几何图形/占位图标与带模板键的中性机械描述）。
+   - 交互版图支持两种布局声明（3A）：默认采用**独立可替换子槽位**（`board-zone` / `tile`）拼装交互格以防点位偏移；若某版图允许用户上传整张底图扫描，则在 `slots.json` 声明归一化坐标热区（`[0, 1]` 相对坐标矩形/多边形）。
 2. **程序化占位渲染器（`@factory/asset-kit` + `games/<game-id>/assets/placeholders/`）**
-   - 基于 SVG / HTML 模板动态渲染简洁高可读占位元素（带边界、色块分类、代号编号、占位图标/骰面点符、核心数值与模板化机械摘要），**确保零外部资源即可舒适完整地游玩**。
-   - 同时把占位渲染器注册到游戏元信息中，使同源的独立资源管理器可以直接调用对应游戏的真实占位组件做并排对比预览（4A）。
+   - `@factory/asset-kit` 根入口保持 100% 零 React 运行时依赖（React 占位组件迁至 `@factory/asset-kit/react`），游戏侧导出 `mount*SlotPreview(container, ctx): MountedHandle` 供资源管理器并排对比预览。
 3. **标准资源包协议（`.tgp` — Tabletop Game Pack）`[设计者默认值]`**
    - 标准 ZIP 归档文件（扩展名 `.tgp`，兼容 `.zip`），内部结构：
      ```text
@@ -141,21 +147,22 @@ tabletop-game-factory/
      ├── manifest.json     # packId, gameId, schemaVersion, name, version,
      │                     # defaultRenderMode ("full-card" | "artwork-only"),
      │                     # slotMappings: { [slotId]: { path, renderMode?, sha256, cropMeta? } }
-     ├── strings.json      # [可选] 按模板键覆盖卡名、资源名、派系名、风味文案、规则摘要术语、多语言
-     └── images/           # 用户归一化后的 WebP/PNG 图片资源（涵盖卡牌、图标、骰面、指示物、版图等）
+     ├── strings.json      # [可选] 按模板键覆盖卡名、资源名、派系名、风味文案、规则摘要术语
+     ├── images/           # 2D WebP/PNG/SVG 图片资源
+     ├── models/           # 单文件自包含 .glb / 内嵌数据 .gltf（拒收外部相对路径 uri）
+     ├── textures/         # PBR 材质贴图（.png / .webp）
+     └── env/              # 环境光照贴图（.hdr / .exr / .png / .webp）
      ```
    - **双模式视觉合成规则（3A）**：
      - `full-card`（完整扫描图模式）：主视图直接渲染整张图片并自动隐藏叠加在图面上的占位文字与卡框，彻底避免重影遮挡；该卡牌的结构化数值与 `strings.json` 文本改在悬停提示/详情抽屉与无障碍属性中呈现。
      - `artwork-only`（纯插画模式）：图片填充卡面/板块的插画窗区域，由游戏 UI 统一绘制外框、费用/数值角标、行内图标（走 `icon` 槽位解析）与 `strings.json` 文本。
-   - **容错与局部替换**：导入时校验 `gameId`、`schemaVersion` 与 SHA-256；支持**残缺资源包**（用户仅替换部分卡牌、图标或骰面，未提供槽位平滑回退到程序化占位渲染）。
-4. **共享 Web 资源管理器（`packages/asset-manager/` — 单源集成 4A）**
-   - 既可通过 `/asset-manager`（或 `/asset-manager/:gameId`）独立访问，也可在任意游戏界面内以抽屉/弹层打开，与所有游戏**严格同源**：
-     1. 自动读取目标游戏的 `slots.json`，按资产类型分组（卡牌、图标、骰子面、指示物、版图等）展示槽位清单与完成度；
-     2. 支持用户拖拽批量上传本地图片（按文件名/槽位 ID 辅助自动匹配或手动绑定）；
-     3. 内置可视化裁切/缩放/对齐器：锁定槽位宽高比、支持切换 `full-card` / `artwork-only` 模式，针对整张版图槽位叠加显示归一化热区对齐参考线；
-     4. 内置 `strings.json` 文本覆盖编辑器（逐条展示中性占位文本与用户输入覆写文本）；
-     5. 调用目标游戏的真实占位/卡面组件进行**并排实时对比预览**；
-     6. 校验通过后支持**一键直导至当前浏览器 IndexedDB**（按 `gameId` 命名空间存储，回到游戏立即热刷新生效），同时支持**导出 `.tgp` 文件**用于本地备份或个人跨设备转移。
+   - **容错与局部替换**：导入时校验 `gameId`、`schemaVersion` 与 SHA-256；支持**残缺资源包**（未提供槽位平滑回退到程序化占位渲染）。
+4. **共享 Web 资源管理器（`packages/asset-manager/` — S2 本机目录存储）**
+   - 挂载于 `/asset-manager/:gameId?`，全界面简体中文 `zh-CN` i18n，与平台共用轻量账号态并取消浏览器 IndexedDB/目录切换开关：
+     1. 顶部 `LocalDirectoryBar` 供登录用户配置本机磁盘资源目录 `localPacksDir`（持久化在服务端 `node:sqlite` 个人档案中）；
+     2. 仅限本机回环地址（`127.0.0.1` / `::1`，忽略 `X-Forwarded-For`）+ 已登录 Session 通过 `/api/local-packs/*` 直接读写 `<localPacksDir>/<gameId>/<packId>.tgp`，跨浏览器与重启无感生效；
+     3. 2D 槽位支持锁定宽高比裁切与热区对齐参考线；**`model-3d`、`material-texture`、`hdri-env` 三类非 2D 槽位跳过 Canvas 裁切与重编码，保留原始字节**；
+     4. 支持 `strings.json` 中文文本覆写与 `mountSlotPreview` 原地热更新对比预览，并支持导出 `.tgp` 备份。
 5. **合成测试资源包（`MockPackGenerator`）**
    - 开发期与 CI 自动根据 `slots.json` 生成三套零版权合成测试包：① 全量 `artwork-only` 假包（纯色+槽位编号+测试符号，含图标/骰面/卡牌/版图）；② 全量 `full-card` 假包；③ 故意缺失 50% 槽位的残缺假包，用于自动化验证导入、双模式渲染、文本覆盖、残缺回退与卸载清理全链路。
 
@@ -165,20 +172,20 @@ tabletop-game-factory/
 
 采用**统一单源聚合站架构（4A）**：`packages/portal/` 作为前端统一外壳，`packages/server/` 作为统一后端托管与联机权威服务，每款游戏的界面模块位于 `games/<game-id>/app/`。
 
-1. **统一单源前端壳（`packages/portal/`）**
-   - `/`：大厅页，读取统一游戏注册表展示所有可用游戏，支持进入单人模式、创建/加入联机房间，或直达 `/asset-manager`。
-   - `/prototype/:gameId`：开发审批期挂载目标游戏的**可交互灰盒原型应用**（`games/<game-id>/prototype/`），直接绑定已通过验证的 `rules/engine/`（支持本地打 Bot 与一键切换玩家视角/查看合法动作列表），供人工在正式应用开发前实操审核核心操作流与信息架构。
-   - `/games/:gameId`：动态挂载目标游戏的正式 2D 客户端组件（`games/<game-id>/app/`），注入统一的 `AssetResolver`（读取同源 IndexedDB 中该 `gameId` 当前激活的资源包）、`PackLoader` 与联机传输客户端。
-   - `/asset-manager/:gameId?`：独立版资源管理器路由，同源直读写各游戏的 IndexedDB 资源包，可直接预览真实游戏组件。
-2. **游戏 2D 桌面客户端（`games/<game-id>/app/`）**
-   - 默认使用 React + TypeScript + SVG/DOM 构建 2D 桌面（手牌区、公共版图/子区域、骰盘、指示物托盘、行动日志、回合阶段条）；超大版图可局部嵌入 2D Canvas，但全部交互入口暴露稳定 `data-testid`。
-   - **渲染与文案零硬编码**：所有图片、图标、骰面必须通过 `AssetResolver` 获取，所有名称与规则提示必须通过 `StringResolver` 解析（未导包用中性占位文案，导包后用 `strings.json` 覆写）。
-   - **单人模式**：浏览器本地运行 `rules/engine/`；原桌游支持 Solo 模式则走单人规则，多人桌游则由 `@factory/core` 的通用 Bot（`Random` / `Heuristic` / 可选 `MCTS`）填补其余席位。
-3. **在线联机架构（`packages/server/`）`[设计者默认值]`**
-   - 通过 `GameRegistry` 动态注册全部 `games/*/rules/engine/` 并执行服务端权威裁决；客户端仅发送 `GameAction`。
-   - **房间模型（v1 轻量模式）**：玩家输入昵称创建房间获取 6 位短房间码，他人凭码加入；房主可配置真人席位与 Bot 席位混编。
-   - **隐藏信息隔离**：每次状态转移后，服务端对每个连接分别调用 `projectPlayerView(state, seat.playerId)` 并定向推送，杜绝抓包窥牌。
-   - **断线重连**：客户端本地保存随机 `seatToken`，刷新或短时断网重连后凭 `seatToken` 恢复原席位视角。
+1. **统一平台外壳与 1B 全视口宿主（`packages/portal/`）**
+   - `/`：游戏货架页（`ShelfPage`），展示已注册桌游、简体中文简介、人数、激活包状态及快速开局/建房/原型/资源管理入口（支持未登录访客占位试玩与顶部轻量账号登录条）。
+   - `/rooms` & `/rooms/:roomCode`：顶层统一房间大厅（`RoomLobbyPage`），先建单人或多人房并在房内选择/切换游戏（`SELECT_GAME`）与配置 Bot，开局后跳转全屏游戏。
+   - `/prototype/:gameId`：开发审批期通过 `mountPrototype(container, ctx): MountedHandle` 挂载灰盒原型，供人工在正式应用开发前实操审核操作流与信息布局。
+   - `/games/:gameId`：**1B 沉浸全视口模式**——彻底隐藏顶层平台外壳，锁定 `100vw × 100vh`（零滚动条），调用目标游戏的 `mountApp(container, ctx): MountedHandle` 全权接管视口；资源包与房码变更通过 `handle.update(nextCtx)` 原地热刷新，绝不重置牌局或断开联机。
+   - `/asset-manager/:gameId?`：顶层统一资源中心，连接当前账号的 `localPacksDir` 与 S2 回环本机存储接口。
+2. **框架无关桌面客户端（`games/<game-id>/app/`）**
+   - **渲染引擎自由选型**：每款游戏可在阶段 A/C1 按抽象品类自由选用 HTML5 Canvas 2D、WebGL 2D（如 PixiJS）、轻量 2D 引擎（如 Phaser）、WebGL 3D（如 Three.js）或空间化 DOM，全面遵循 [game-presentation-spec.md](../../standards/game-presentation-spec.md) 的 6 大本质特征与反网页表单一票拒收红线；Canvas/WebGL 舞台须维护极薄透明语义交互层保证无障碍与 E2E 稳定性。
+   - **渲染与文案零硬编码**：所有图片/模型/纹理必须通过 `AssetResolver` 获取，所有名称与规则提示必须通过 `StringResolver` 与 `zh-CN` i18n 字典解析。
+   - **单人模式**：浏览器本地运行 `rules/engine/`；多人桌游由 `@factory/core` 的通用 Bot 填补其余席位。
+3. **在线联机与账号持久化架构（`packages/server/`）**
+   - 使用 Node 24 内置 `node:sqlite` 持久化轻量用户账号、Session Cookie、各游戏激活 `packId` 与本机资源目录偏好 `localPacksDir`。
+   - `/api/local-packs/*` 严格限定本机回环地址与已登录会话访问，绝不向同房其他玩家传输本地 `.tgp`。
+   - 房间联机通过 `GameRegistry` 动态注册并执行服务端权威裁决；支持 `SELECT_GAME` 房内选游、`resolveActivePlayerIds` 多活跃玩家并发动作、逐席位 `projectPlayerView` 隐藏信息隔离与 `seatToken` 断线重连。
 4. **内置实机测试桥（`qa-bridge`）**
    - **游戏内规则速查抽屉**：展示 `public-summary.json`（经 `StringResolver` 渲染后的条款摘要）。
    - **一键导出复现包**：导出 `bug-replay.json`（含 `gameId`、初始配置、`seed`、完整 `actionLog`、当前 `stateHash`、当前激活资源包元信息及渲染模式，**不含任何图片二进制或用户私有文案内容**），用于阶段 D 精准复现并自动修复。
@@ -248,7 +255,7 @@ tabletop-game-factory/
 2. `tabletop-rules-verifier`：依据 `clauses.json` 生成规则引擎与全条款测试，驱动千局 Fuzz 自修复循环（对接 CLI 熔断器）。
 3. `tabletop-interactive-prototype`：基于已验证的 `rules/engine/` 快速生成低成本可交互灰盒原型应用并挂载到 `/prototype/:gameId`，跑通基础点击冒烟测试后交付人工交互审核（门禁 #2）。
 4. `asset-contract-and-mock`：抽取全品类槽位契约、生成 `full-card`/`artwork-only` 兼容占位组件与三套零版权合成测试包。
-5. `tabletop-ui-smoke-test`：在原型审核通过后生成正式 2D 桌面 UI 并接入 Portal/Server，执行 Playwright 多模式冒烟与 Gemini 截图视觉巡检闭环。
+5. `tabletop-ui-smoke-test`：在原型审核通过后生成遵循 [game-presentation-spec.md](../../standards/game-presentation-spec.md) 的 1B 独立全视口客户端（按阶段 A 选定渲染栈实现 `mountApp`）并接入 Portal/Server，执行 Playwright 多模式冒烟与 Gemini 反网页表单视觉巡检闭环。
 
 ### 6.4 版权与去主题化自动门禁（`pipeline/cli/check_copyright.py`）
 纳入仓库统一校验入口，每次阶段 B/C 门禁与交付前强制执行：
@@ -275,9 +282,8 @@ tabletop-game-factory/
 
 本项目为**完整平台级工程（Full Project）**，按依赖顺序分两个核心里程碑交付：
 
-- **里程碑 M1（统一单源底座 + 最小公版基准游戏垂直切片）**：
-  - 落地 `packages/core`、`packages/asset-kit`、`packages/asset-manager`、`packages/portal`、`packages/server` 及仓库统一验证命令。
-  - 实现 1 款内置极简无版权基准 2D 桌游（`games/reference-duel/`，刻意涵盖卡牌、骰子面、行内图标、指示物与版图子区域等代表性槽位类型）作为 Golden Template，完整包含 `/prototype/reference-duel` 交互原型模板与 `/games/reference-duel` 正式应用，端到端跑通：条款测试与千局 Fuzz、交互原型审核流、中性占位完整可玩、同源资源管理器制作/直导/导出 `.tgp`（覆盖 `full-card`、`artwork-only`、`strings.json` 与残缺回退）、单人打 Bot、双浏览器 WebSocket 联机隐藏信息隔离、Replay 快照导出。
+- **里程碑 M1（统一单源底座 + 最小公版基准游戏垂直切片）**：已合并 `main`，验证三层底座与 `games/reference-duel/` 最小垂直切片。
+- **里程碑 M1.1（游戏库平台、S2 本机目录、1B 60fps 舞台与三大规范定稿）**：升级为货架/统一建房/轻量 `node:sqlite` 账号/回环 S2 本机目录、`@factory/asset-kit` 零 React 根入口与 13 类 3D `.tgp`、多活跃玩家 `getActivePlayerIds`、`zh-CN` i18n、`reference-duel/app` 1B 全视口 60fps Canvas 2D 舞台，以及三大核心规范与 Worktree/Issue/Release 模板落盘。
 - **里程碑 M2（自动化流水线 MVP + 真实桌游端到端跑通）**：
   - 落地 `pipeline/cli/`（多源多模态解析、FTS5 本地检索、状态机/双审批锁/5 轮熔断器、版权+文本查重扫描、Playwright + Gemini 视觉验收）与 5 个 Antigravity Skills。
   - 用 1 份真实桌游的多源输入（由你在 M2 启动时放入本地 `inputs/`）端到端跑通阶段 A → 审批门 #1 → 阶段 B → 阶段 C1 交互原型 → 审批门 #2 → 阶段 C2 正式应用 → 阶段 D 最终实机测试与 1 次 Replay 回流修复闭环。

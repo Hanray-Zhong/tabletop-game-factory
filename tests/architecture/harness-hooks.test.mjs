@@ -228,7 +228,7 @@ describe('Antigravity native harness hooks', () => {
     }
   });
 
-  it('denies staging inputs/, *.local.*, or *.sqlite via git add and allows safe commands', () => {
+  it('denies staging inputs/, data/, .worktrees/, *.local.*, or *.sqlite via git add and allows safe commands', () => {
     for (const cmd of [
       'git add inputs/game1/rulebook.pdf',
       'git add inputs README.md',
@@ -237,6 +237,11 @@ describe('Antigravity native harness hooks', () => {
       'git add games/demo/rules/kb/de-theme-map.local.json',
       'git add games/demo/rules/kb/index.local.sqlite',
       'git status && git add inputs/demo/cards.png',
+      'git add data/factory.local.sqlite',
+      'git add data/users.json',
+      'git add data',
+      'git add .worktrees/x',
+      'git add .worktrees',
     ]) {
       const out = runHook('.agents/hooks/git-guard.mjs', {
         hookEventName: 'PreToolUse',
@@ -248,6 +253,8 @@ describe('Antigravity native harness hooks', () => {
     for (const cmd of [
       'git add packages/core/src/index.ts',
       'git -c color.ui=false add packages/core/src/index.ts',
+      'git add docs/standards/ai-workflow-spec.md',
+      'git -C /repo/.worktrees/feat-m1.1-platform-upgrade add packages/core/src/index.ts',
       'pnpm test',
       'git status --short',
     ]) {
@@ -365,6 +372,26 @@ describe('Antigravity native harness hooks', () => {
     ]) {
       const ruleText = fs.readFileSync(rulePath, 'utf8');
       expect(ruleText).toMatch(/^---\r?\n[\s\S]*?trigger:\s*model_decision[\s\S]*?description:\s*.+[\s\S]*?\r?\n---/);
+    }
+  });
+
+  it('keeps standards docs and M1.1 spec/plan strictly free of commercial game or storefront names', () => {
+    const commercialNameRe =
+      /(?:\b(?:steam|epic\s+games|itch\.io|boardgamearena|bga|tabletopia|tabletop\s+simulator|roll20|foundry\s*vtt|magic:\s*the\s*gathering|mtg|hearthstone|slay\s+the\s+spire|gloomhaven|catan|carcassonne|wingspan|terraforming\s+mars|scythe|arkham|dominion|splendor|azul|monopoly|warhammer|yu-gi-oh|pokemon|dungeons\s*&\s*dragons|d&d)\b|万智牌|炉石传说|杀戮尖塔|卡坦岛|幽港迷城|展翅翱翔|火星改造|大富翁|三国杀|游戏王|宝可梦|战锤|桌游模拟器|桌游竞技场)/i;
+
+    const checkedDocs = [
+      'docs/standards/ai-workflow-spec.md',
+      'docs/standards/game-presentation-spec.md',
+      'docs/standards/git-and-issue-workflow.md',
+      'docs/superpowers/specs/2026-12-16-m1.1-game-feel-and-decoupling-design.md',
+      'docs/superpowers/plans/2026-12-16-m1.1-game-feel-and-decoupling.md',
+    ];
+
+    for (const docPath of checkedDocs) {
+      const content = fs.readFileSync(docPath, 'utf8');
+      expect(content, `${docPath} must not mention commercial games or storefronts`).not.toMatch(
+        commercialNameRe,
+      );
     }
   });
 });

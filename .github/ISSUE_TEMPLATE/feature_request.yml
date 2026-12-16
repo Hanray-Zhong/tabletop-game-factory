@@ -1,0 +1,32 @@
+name: 平台功能增强（Feature Request）
+description: 提出共享底座、资源管理器、联机服务或流水线工具链的新特性或体验改进建议
+title: "[Feature]: "
+labels:
+  - "type:feature"
+  - "status:needs-triage"
+body:
+  - type: textarea
+    id: background
+    attributes:
+      label: 背景与痛点
+      description: 说明当前在平台架构、玩家体验或 AI 生产流水线中遇到的限制或痛点
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 预期行为与验收标准
+      description: 描述期望的新能力、交互边界及可验证的完成标准
+    validations:
+      required: true
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: 影响范围（可多选）
+      options:
+        - label: "`@factory/core`（规则引擎底座 / Fuzz / Replay）"
+        - label: "`@factory/asset-kit`（槽位契约 / .tgp 协议 / i18n / 宿主契约）"
+        - label: "`@factory/asset-manager`（统一资源中心）"
+        - label: "`@factory/portal`（游戏货架 / 房间大厅 / 1B 全视口宿主）"
+        - label: "`@factory/server`（账号 / S2 本机目录接口 / WebSocket 联机）"
+        - label: "`pipeline/` 或 `docs/standards/`（自动化流水线 / 规范文档）"
