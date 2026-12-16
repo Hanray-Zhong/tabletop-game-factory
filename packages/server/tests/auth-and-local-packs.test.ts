@@ -486,6 +486,44 @@ describe('S2 Local Packs API security & atomic disk storage (Review Focus #1)', 
     );
     expect([400, 403]).toContain(escapeImportRes.status);
 
+    // Reserved packIds ('active' and 'import') rejected with 400 INVALID_PACK_ID on import and PUT /active
+    for (const reservedId of ['active', 'import', 'Active']) {
+      const reservedPack = await createTgpPackData({
+        packId: reservedId,
+        gameId: 'reference-duel',
+        schemaVersion: 1,
+        name: `Reserved ${reservedId}`,
+        version: '1.0.0',
+        defaultRenderMode: 'artwork-only',
+        entries: [
+          {
+            slotId: 'CARD_01',
+            mimeType: 'image/png',
+            bytes: validDecoded.images.CARD_01!.bytes,
+          },
+        ],
+      });
+      const reservedImportRes = await fetch(
+        `${baseUrl}/api/local-packs/reference-duel/import?schemaVersion=1&activate=true`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/octet-stream', Cookie: cookie },
+          body: new Uint8Array(encodeTgpPack(reservedPack)),
+        },
+      );
+      expect(reservedImportRes.status).toBe(400);
+      expect(await reservedImportRes.json()).toMatchObject({ code: 'INVALID_PACK_ID' });
+
+      const reservedActivateRes = await fetch(`${baseUrl}/api/local-packs/reference-duel/active`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Cookie: cookie },
+        body: JSON.stringify({ packId: reservedId }),
+      });
+      expect(reservedActivateRes.status).toBe(400);
+      expect(await reservedActivateRes.json()).toMatchObject({ code: 'INVALID_PACK_ID' });
+    }
+    expect(await storage.getActivePackId('reference-duel')).toBe(validPackId);
+
     // Symlink escape inside <localPacksDir>/reference-duel/ -> 403 FORBIDDEN_PATH
     const outsideFile = path.join(await makeTempDir('factory-outside-'), 'secret.tgp');
     await fs.writeFile(outsideFile, mocks.fullCard);

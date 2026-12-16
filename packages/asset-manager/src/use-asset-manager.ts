@@ -14,7 +14,7 @@ import {
   readFileAsBytes,
   type CropAdjustment,
 } from './image-normalize.js';
-import { assetManagerI18n } from './locales/zh-CN.js';
+import { assetManagerI18n, formatAssetManagerError } from './locales/zh-CN.js';
 import {
   buildEncodedPackArchive,
   buildEphemeralPreviewPack,
@@ -38,8 +38,23 @@ export function useAssetManagerState(params: {
   initialGameId?: string;
   storage: PackStorage;
   onPackActivated?: (gameId: string, packId: string | null) => void;
+  isAuthenticated?: boolean;
+  localPacksDir?: string | null;
+  hasLocalDirConfig?: boolean;
 }) {
-  const { games, initialGameId, storage, onPackActivated } = params;
+  const {
+    games,
+    initialGameId,
+    storage,
+    onPackActivated,
+    isAuthenticated,
+    localPacksDir,
+    hasLocalDirConfig,
+  } = params;
+  const skipInitialFetch =
+    isAuthenticated === false ||
+    (isAuthenticated === true && Boolean(hasLocalDirConfig) && !localPacksDir);
+  const storageScopeKey = skipInitialFetch ? '' : (localPacksDir ?? '');
   const defaultGameId = useMemo(() => {
     if (initialGameId && games.some((g) => g.gameId === initialGameId)) return initialGameId;
     return games[0]?.gameId ?? '';
@@ -123,6 +138,13 @@ export function useAssetManagerState(params: {
     draftDirtyRef.current = false;
     setDraftDirty(false);
 
+    if (skipInitialFetch) {
+      setInstalledPacks([]);
+      setActivePack(null);
+      syncFromPack(null, targetGame);
+      return undefined;
+    }
+
     void (async () => {
       try {
         const [packs, loadedActive] = await Promise.all([
@@ -137,15 +159,13 @@ export function useAssetManagerState(params: {
         if (cancelled || activeGameIdRef.current !== activeGameId) return;
         setInstalledPacks([]);
         setActivePack(null);
-        setErrorMessage(
-          err instanceof Error ? err.message : assetManagerI18n.t('errLoadStorage'),
-        );
+        setErrorMessage(formatAssetManagerError(err, assetManagerI18n.t('errLoadStorage')));
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [activeGameId, storage, syncFromPack]);
+  }, [activeGameId, storage, syncFromPack, skipInitialFetch, storageScopeKey]);
 
   const draftStringResolver = useMemo(
     () =>
@@ -190,7 +210,7 @@ export function useAssetManagerState(params: {
       await fn();
       setErrorMessage(null);
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : fallbackMsg);
+      setErrorMessage(formatAssetManagerError(err, fallbackMsg));
     }
   };
 
@@ -236,7 +256,7 @@ export function useAssetManagerState(params: {
       );
     } catch (err) {
       if (activeGameIdRef.current !== targetGameId) return;
-      setErrorMessage(err instanceof Error ? err.message : assetManagerI18n.t('errBatchUpload'));
+      setErrorMessage(formatAssetManagerError(err, assetManagerI18n.t('errBatchUpload')));
     }
   };
 

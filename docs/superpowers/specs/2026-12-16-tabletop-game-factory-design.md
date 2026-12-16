@@ -83,7 +83,7 @@ tabletop-game-factory/
 │       ├── rulebook/        # 原版规则书（PDF / 页图 / Markdown）
 │       ├── components/      # 配件明细与参考源（卡牌/板块/指示物/骰子各面/图标字典/玩家面板 CSV/JSON/MD/图集）
 │       └── reference/       # 可选版面与比例参考图（仅用于阶段 A 提取宽高比与布局，绝不复制到 games/）
-├── data/                    # [.gitignore] 本地 SQLite 账号与偏好库（如 factory.local.sqlite，绝不入库）
+├── data/                    # [.gitignore] 本地 SQLite 账号与偏好库（默认 data/factory.db，绝不入库）
 ├── .worktrees/              # [.gitignore] 独立功能/修单 Git Worktree 目录（绝不入库）
 ├── packages/
 │   ├── core/                # 共享规则底座：状态机契约（含 getActivePlayerIds）、Seeded PRNG、PlayerView、Bot、Replay、Fuzz

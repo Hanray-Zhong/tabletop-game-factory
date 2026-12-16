@@ -1,4 +1,5 @@
 import {
+  LocalApiStorageError,
   createI18n,
   type AssetType,
   type Model3dMeta,
@@ -139,4 +140,48 @@ export const assetManagerI18n = createI18n('zh-CN', {
   errUnsupportedTextureFormat: '材质贴图槽位 {slotId} 仅支持 .png 或 .webp 格式',
   errUnsupportedEnvFormat: '环境光照槽位 {slotId} 仅支持 .hdr、.exr、.png 或 .webp 格式',
   errUnsupported2dImageFormat: '2D 槽位 {slotId} 不支持该非图像格式文件：{fileName}',
+  errApiUnauthorized: '请先登录账号后再管理本地资源包。',
+  errApiLocalDirNotSet: '尚未配置本地资源目录，请先在上方保存本机目录路径。',
+  errApiLoopbackOnly: '仅限本机回环连接（127.0.0.1 / ::1）读写本地资源目录。',
+  errApiForbiddenOrigin: '同源安全校验未通过，请求已被拒绝。',
+  errApiLocalDirNotAccessible: '配置的本地资源目录不可访问，请检查磁盘路径与权限。',
+  errApiInvalidPackId: '资源包标识无效或使用了保留名称，请更换名称后重试。',
 });
+
+export function translateLocalApiErrorCode(code: string): string | null {
+  switch (code) {
+    case 'UNAUTHORIZED':
+      return assetManagerI18n.t('errApiUnauthorized');
+    case 'LOCAL_DIR_NOT_SET':
+      return assetManagerI18n.t('errApiLocalDirNotSet');
+    case 'LOOPBACK_ONLY':
+      return assetManagerI18n.t('errApiLoopbackOnly');
+    case 'FORBIDDEN_ORIGIN':
+      return assetManagerI18n.t('errApiForbiddenOrigin');
+    case 'LOCAL_DIR_NOT_ACCESSIBLE':
+      return assetManagerI18n.t('errApiLocalDirNotAccessible');
+    case 'INVALID_PACK_ID':
+      return assetManagerI18n.t('errApiInvalidPackId');
+    default:
+      return null;
+  }
+}
+
+export function formatAssetManagerError(err: unknown, fallbackMessage: string): string {
+  const code =
+    err instanceof LocalApiStorageError
+      ? err.code
+      : typeof err === 'object' &&
+          err !== null &&
+          'code' in err &&
+          typeof (err as { code?: unknown }).code === 'string'
+        ? (err as { code: string }).code
+        : null;
+
+  if (code) {
+    const translated = translateLocalApiErrorCode(code);
+    if (translated) return translated;
+  }
+
+  return err instanceof Error && err.message.length > 0 ? err.message : fallbackMessage;
+}

@@ -10,13 +10,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- 落盘三大核心工程规范：`docs/standards/ai-workflow-spec.md`、`docs/standards/game-presentation-spec.md`、`docs/standards/git-and-issue-workflow.md`。
-- 新增 `.github/ISSUE_TEMPLATE/{bug_report,new_game,feature_request}.yml` 与 `.github/pull_request_template.md`。
-- `.gitignore` 与 `.agents/hooks/git-guard.mjs` 纳入 `data/` 与 `.worktrees/` 防误暂存拦截。
+- **平台规范与工程模板**：落盘三大正式规范（`docs/standards/ai-workflow-spec.md`、`docs/standards/game-presentation-spec.md`、`docs/standards/git-and-issue-workflow.md`），新增 `.github/ISSUE_TEMPLATE/{bug_report,new_game,feature_request}.yml` 与 `.github/pull_request_template.md`。
+- **轻量账号与 S2 本机目录后端（`@factory/server`）**：
+  - 引入 Node 24 原生 `node:sqlite` 持久化（默认 `data/factory.db`，支持 `DATA_DIR` / `DB_PATH` 覆盖与 `:memory:` 单测模式），新增 `users`、`sessions`、`user_active_packs` 表及 `/api/auth/{register,login,logout,me}`、`/api/profile` 接口。
+  - 新增 S2 本机磁盘目录接口 `/api/local-packs/*` 与 `local-pack-fs` 原子写入/读取/激活/删除能力，并支持 `createLocalApiPackStorage` 对接。
+- **顶层游戏库大厅与统一房间（`@factory/portal`）**：
+  - 新增顶层游戏货架 `/`（`ShelfPage`）、账号弹窗与会话管理（`AuthContext` / `AuthBar`）及统一房间大厅 `/rooms`、`/rooms/:roomCode`（支持 `CREATE_ROOM`、`SELECT_GAME` 房内选游与 Bot 配置后全屏开局）。
+- **框架无关宿主契约与 3D 资源扩展（`@factory/asset-kit` / `@factory/core`）**：
+  - `@factory/asset-kit` 新增 `host.ts`（`MountedHandle<TCtx>` `{ update, unmount }` 与 `FrameworkAgnosticGameAdapter`）、`i18n.ts`（`zh-CN` 强类型字典）、13 类 2D/3D 槽位扩展（新增 `model-3d`、`material-texture`、`hdri-env` 及 `model3dMeta`）与自包含 `.glb`/`.gltf` 校验。
+  - `@factory/core` 新增可选 `getActivePlayerIds` / `resolveActivePlayerIds` 多活跃玩家并发契约及千局并发 Fuzz 验证。
+- **统一资源中心升级（`@factory/asset-manager`）**：新增 `LocalDirectoryBar`（S2 目录配置）与 `Model3dSlotPanel`（非 2D 槽位跳过 Canvas 裁切并透传原字节），升级 `PreviewCompare` 通过 `mountSlotPreview` 原地热刷新。
+- **1B 全视口 60fps Canvas 2D 游戏舞台（`games/reference-duel/app`）**：基于 `requestAnimationFrame` + DPR 缩放重构 `StageCanvas`（`stage-layout.ts`、`stage-renderer.ts`、`stage-effects.ts`、`HudOverlay.tsx`），实现扇形手牌拖拽/点击出牌、立体骰盘、飞行轨迹与飘字动效及薄层透明语义辅助层。
 
 ### Changed
-- 同步更新根目录 `AGENTS.md`、子目录 `AGENTS.md` 与主设计文档，接入全量 Worktree 开发铁律、简体中文 `zh-CN` 标准语言、1B 全视口接管、`mount()` 热更新契约、13 类 3D `.tgp` 与 S2 本机目录存储规范。
-- 契约兼容性标注：本条规范与模板准备阶段暂未变更 `.tgp` `schemaVersion`（仍为 `1`）与 SQLite Schema。
+- **全站简体中文 `zh-CN` 与 1B 沉浸接管**：平台外壳、资源中心、`reference-duel`（规则/槽位/占位/原型/正式端）全面切换为简体中文 `zh-CN` i18n（无语言切换 UI）；`/games/:gameId` 彻底隐藏顶层导航栏实现 `100vw × 100vh` 全视口接管，热更新资源包与房码时原地调用 `handle.update()` 不断局。
+- **零 React `@factory/asset-kit` 根入口**：将 React 占位组件拆出至 `@factory/asset-kit/react`，保持 `@factory/asset-kit` 根入口零 React 运行时依赖。
+- **门禁与测试升级**：`.gitignore`、`.agents/hooks/`、`eslint.config.mjs`、`tests/architecture/` 与 `tests/e2e/` 同步覆盖 `data/`、`.worktrees/`、3D 静态资产拦截、账号与 S2 本机目录跨上下文恢复、房内选游联机隔离与 1B Canvas 舞台全链路冷启动验收。
+- **契约与 Schema 变更标注**：
+  - `.tgp` `schemaVersion` 保持为 `1`（向下兼容扩展 13 类 2D/3D 槽位及 `models/`、`textures/`、`env/` 归档路径）。
+  - SQLite Schema 新增 `data/factory.db` 账号库（`users`、`sessions`、`user_active_packs` 三张表，可通过 `DATA_DIR` / `DB_PATH` 配置路径）。
+
+### Security
+- **账号与 S2 本机目录防线**：口令采用 `crypto.scrypt` 加盐与 `timingSafeEqual` 比对并签发 `HttpOnly; SameSite=Lax` Cookie；`/api/local-packs/*` 严格校验回环来源（`127.0.0.1` / `::1`，忽略 `X-Forwarded-For`）、有效会话、同源防 CSRF、`fs.realpath` 严格子树越界防护、保留名称（`'active'` / `'import'`）拦截与写入前全量 `decodeAndVerifyTgpPack` 校验，绝不向联机同房玩家转发本地资源包。
 
 ## [0.1.0] - 2026-12-16
 

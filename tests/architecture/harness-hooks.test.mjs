@@ -41,13 +41,17 @@ describe('Antigravity native harness hooks', () => {
     ]);
   });
 
-  it('denies writing binary image or PDF directly into games/ or packages/', () => {
+  it('denies writing binary image, PDF, or 3D asset files directly into games/ or packages/', () => {
     for (const targetPath of [
       '/repo/games/demo/app/card.png',
       '/repo/games/demo/assets/bg.jpg',
       '/repo/games/demo/assets/art.webp',
       '/repo/packages/portal/public/manual.pdf',
       '/repo/packages/asset-kit/icon.gif',
+      '/repo/games/demo/app/pawn.glb',
+      '/repo/games/demo/assets/board.gltf',
+      '/repo/packages/portal/public/studio.hdr',
+      '/repo/games/demo/app/env.exr',
     ]) {
       const out = runHook('.agents/hooks/write-guard.mjs', {
         hookEventName: 'PreToolUse',
@@ -375,22 +379,59 @@ describe('Antigravity native harness hooks', () => {
     }
   });
 
-  it('keeps standards docs and M1.1 spec/plan strictly free of commercial game or storefront names', () => {
+  it('keeps standards docs, AGENTS, CHANGELOG, templates, and M1.1 spec/plan strictly free of commercial names and personal paths', () => {
     const commercialNameRe =
       /(?:\b(?:steam|epic\s+games|itch\.io|boardgamearena|bga|tabletopia|tabletop\s+simulator|roll20|foundry\s*vtt|magic:\s*the\s*gathering|mtg|hearthstone|slay\s+the\s+spire|gloomhaven|catan|carcassonne|wingspan|terraforming\s+mars|scythe|arkham|dominion|splendor|azul|monopoly|warhammer|yu-gi-oh|pokemon|dungeons\s*&\s*dragons|d&d)\b|万智牌|炉石传说|杀戮尖塔|卡坦岛|幽港迷城|展翅翱翔|火星改造|大富翁|三国杀|游戏王|宝可梦|战锤|桌游模拟器|桌游竞技场)/i;
 
-    const checkedDocs = [
-      'docs/standards/ai-workflow-spec.md',
-      'docs/standards/game-presentation-spec.md',
-      'docs/standards/git-and-issue-workflow.md',
+    const listMd = (dir) =>
+      fs.existsSync(dir)
+        ? fs
+            .readdirSync(dir)
+            .filter((name) => name.endsWith('.md'))
+            .map((name) => path.posix.join(dir, name))
+        : [];
+    const subDomainAgents = [
+      ...(fs.existsSync('games/AGENTS.md') ? ['games/AGENTS.md'] : []),
+      ...fs
+        .readdirSync('packages', { withFileTypes: true })
+        .filter((d) => d.isDirectory() && fs.existsSync(path.posix.join('packages', d.name, 'AGENTS.md')))
+        .map((d) => path.posix.join('packages', d.name, 'AGENTS.md')),
+    ];
+    const issueTemplates = fs
+      .readdirSync('.github/ISSUE_TEMPLATE')
+      .filter((name) => name.endsWith('.yml'))
+      .map((name) => path.posix.join('.github/ISSUE_TEMPLATE', name));
+
+    const checkedCommercialFiles = [
+      'AGENTS.md',
+      ...subDomainAgents,
+      'CHANGELOG.md',
+      '.github/pull_request_template.md',
+      ...issueTemplates,
+      ...listMd('docs/standards'),
       'docs/superpowers/specs/2026-12-16-m1.1-game-feel-and-decoupling-design.md',
       'docs/superpowers/plans/2026-12-16-m1.1-game-feel-and-decoupling.md',
     ];
 
-    for (const docPath of checkedDocs) {
+    for (const docPath of checkedCommercialFiles) {
       const content = fs.readFileSync(docPath, 'utf8');
       expect(content, `${docPath} must not mention commercial games or storefronts`).not.toMatch(
         commercialNameRe,
+      );
+    }
+
+    const checkedNoPersonalPathFiles = [
+      'AGENTS.md',
+      'CHANGELOG.md',
+      ...listMd('docs/standards'),
+      ...listMd('docs/superpowers/specs'),
+      ...listMd('docs/superpowers/plans'),
+    ];
+
+    for (const docPath of checkedNoPersonalPathFiles) {
+      const content = fs.readFileSync(docPath, 'utf8');
+      expect(content, `${docPath} must not contain personal file:///Users/ paths`).not.toMatch(
+        /file:\/\/\/Users\//,
       );
     }
   });

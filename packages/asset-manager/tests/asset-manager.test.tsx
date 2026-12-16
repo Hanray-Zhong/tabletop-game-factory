@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import userEvent from '@testing-library/user-event';
 import {
   ASSET_TYPES,
+  LocalApiStorageError,
   createMemoryPackStorage,
   createTgpPackData,
   decodeAndVerifyTgpPack,
@@ -1467,5 +1468,140 @@ describe('@factory/asset-manager AssetManagerPage', () => {
       if (originalRevoke) Object.defineProperty(URL, 'revokeObjectURL', originalRevoke);
       else Reflect.deleteProperty(URL, 'revokeObjectURL');
     }
+  });
+
+  it('skips initial S2 storage fetch when unauthenticated or localPacksDir is unset and translates LocalApiStorageError codes to zh-CN', async () => {
+    const user = userEvent.setup();
+    const mocks = await generateMockPacks(REFERENCE_DUEL_SLOTS);
+    const listPacks = vi
+      .fn()
+      .mockRejectedValue(new LocalApiStorageError(401, 'UNAUTHORIZED', 'Authentication required'));
+    const getActivePack = vi
+      .fn()
+      .mockRejectedValue(new LocalApiStorageError(400, 'LOCAL_DIR_NOT_SET', 'Local dir not set'));
+    const importPack = vi
+      .fn()
+      .mockRejectedValue(new LocalApiStorageError(401, 'UNAUTHORIZED', 'Authentication required'));
+    const setActivePack = vi
+      .fn()
+      .mockRejectedValue(new LocalApiStorageError(403, 'LOOPBACK_ONLY', 'Loopback only'));
+    const deletePack = vi.fn();
+
+    const s2Storage = {
+      importPack,
+      listPacks,
+      getActivePack,
+      getActivePackId: vi.fn().mockResolvedValue(null),
+      setActivePack,
+      deletePack,
+    };
+
+    const onSaveLocalPacksDir = vi.fn<(dirPath: string) => Promise<void>>(async () => {});
+
+    // 1. Unauthenticated mount: skips initial listPacks/getActivePack and shows zero error banner
+    const { rerender } = render(
+      <AssetManagerPage
+        games={SAMPLE_GAMES}
+        initialGameId="reference-duel"
+        storage={s2Storage}
+        isAuthenticated={false}
+        localPacksDir={null}
+        onSaveLocalPacksDir={onSaveLocalPacksDir}
+      />,
+    );
+
+    expect(listPacks).not.toHaveBeenCalled();
+    expect(getActivePack).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('am-error-banner')).toBeNull();
+
+    // 2. Authenticated without localPacksDir: still skips initial fetch and keeps zero error banner
+    rerender(
+      <AssetManagerPage
+        games={SAMPLE_GAMES}
+        initialGameId="reference-duel"
+        storage={s2Storage}
+        isAuthenticated={true}
+        localPacksDir={null}
+        onSaveLocalPacksDir={onSaveLocalPacksDir}
+      />,
+    );
+
+    expect(listPacks).not.toHaveBeenCalled();
+    expect(getActivePack).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('am-error-banner')).toBeNull();
+
+    // 3. User-triggered storage actions map each LocalApiStorageError code to Simplified Chinese
+    const expectedCases: Array<{
+      error: LocalApiStorageError;
+      expectedText: string;
+      forbiddenRaw: string;
+    }> = [
+      {
+        error: new LocalApiStorageError(401, 'UNAUTHORIZED', 'Authentication required'),
+        expectedText: '请先登录账号后再管理本地资源包',
+        forbiddenRaw: 'UNAUTHORIZED (401)',
+      },
+      {
+        error: new LocalApiStorageError(400, 'LOCAL_DIR_NOT_SET', 'Local dir not set'),
+        expectedText: '尚未配置本地资源目录',
+        forbiddenRaw: 'LOCAL_DIR_NOT_SET (400)',
+      },
+      {
+        error: new LocalApiStorageError(403, 'LOOPBACK_ONLY', 'Loopback only'),
+        expectedText: '仅限本机回环连接',
+        forbiddenRaw: 'LOOPBACK_ONLY (403)',
+      },
+      {
+        error: new LocalApiStorageError(403, 'FORBIDDEN_ORIGIN', 'Cross-origin rejected'),
+        expectedText: '同源安全校验未通过',
+        forbiddenRaw: 'FORBIDDEN_ORIGIN (403)',
+      },
+      {
+        error: new LocalApiStorageError(400, 'LOCAL_DIR_NOT_ACCESSIBLE', 'Dir missing'),
+        expectedText: '配置的本地资源目录不可访问',
+        forbiddenRaw: 'LOCAL_DIR_NOT_ACCESSIBLE (400)',
+      },
+      {
+        error: new LocalApiStorageError(400, 'INVALID_PACK_ID', 'Reserved packId'),
+        expectedText: '资源包标识无效或使用了保留名称',
+        forbiddenRaw: 'INVALID_PACK_ID (400)',
+      },
+    ];
+
+    for (const item of expectedCases) {
+      importPack.mockRejectedValueOnce(item.error);
+      await user.upload(
+        screen.getByTestId('am-import-tgp'),
+        createArchiveFile('sample.tgp', mocks.artworkOnly),
+      );
+      await waitFor(() => {
+        const banner = screen.getByTestId('am-error-banner');
+        expect(banner).toHaveTextContent(item.expectedText);
+        expect(banner.textContent).not.toContain(item.forbiddenRaw);
+      });
+    }
+
+    // 4. When localPacksDir IS configured and remote directory is inaccessible, initial fetch runs and displays Chinese error
+    listPacks.mockRejectedValueOnce(
+      new LocalApiStorageError(400, 'LOCAL_DIR_NOT_ACCESSIBLE', 'Dir missing on disk'),
+    );
+    getActivePack.mockResolvedValueOnce(null);
+    rerender(
+      <AssetManagerPage
+        games={SAMPLE_GAMES}
+        initialGameId="reference-duel"
+        storage={s2Storage}
+        isAuthenticated={true}
+        localPacksDir="/tmp/missing-packs-dir"
+        onSaveLocalPacksDir={onSaveLocalPacksDir}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(listPacks).toHaveBeenCalledWith('reference-duel');
+      expect(screen.getByTestId('am-error-banner')).toHaveTextContent(
+        '配置的本地资源目录不可访问',
+      );
+    });
   });
 });

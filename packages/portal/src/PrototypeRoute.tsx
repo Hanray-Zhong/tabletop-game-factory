@@ -3,6 +3,7 @@ import {
   createStringResolver,
   type MountedHandle,
   type PrototypeHostContext,
+  type StringResolver,
 } from '@factory/asset-kit';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { PORTAL_GAMES, getPortalGame, type PortalGameEntry } from './game-registry.js';
@@ -11,6 +12,13 @@ import { portalI18n } from './locales/zh-CN.js';
 export interface PrototypeRouteProps {
   games?: readonly PortalGameEntry[];
   resolveGame?: (gameId: string | undefined) => PortalGameEntry | null;
+}
+
+interface DispatchedPrototypeSnapshot {
+  gameId: string;
+  mountPrototype: PortalGameEntry['mountPrototype'];
+  stringResolver?: StringResolver;
+  onExitToShelf?: () => void;
 }
 
 export const PrototypeRoute: React.FC<PrototypeRouteProps> = ({
@@ -34,6 +42,7 @@ export const PrototypeRoute: React.FC<PrototypeRouteProps> = ({
 
   const hostContainerRef = useRef<HTMLDivElement | null>(null);
   const handleRef = useRef<MountedHandle<PrototypeHostContext> | null>(null);
+  const lastDispatchedRef = useRef<DispatchedPrototypeSnapshot | null>(null);
   const latestCtxRef = useRef<PrototypeHostContext | null>(null);
 
   latestCtxRef.current = game
@@ -57,25 +66,48 @@ export const PrototypeRoute: React.FC<PrototypeRouteProps> = ({
 
     const handle = mountPrototypeFn(childHost, initialCtx);
     handleRef.current = handle;
+    lastDispatchedRef.current = {
+      gameId: initialCtx.gameId,
+      mountPrototype: mountPrototypeFn,
+      stringResolver: initialCtx.stringResolver,
+      onExitToShelf: initialCtx.onExitToShelf,
+    };
 
     return () => {
       handle.unmount();
       childHost.remove();
       if (handleRef.current === handle) {
         handleRef.current = null;
+        lastDispatchedRef.current = null;
       }
     };
   }, [targetGameId, mountPrototypeFn]);
 
   useEffect(() => {
     const handle = handleRef.current;
-    if (!handle || !game) return;
+    if (!handle || !game || !mountPrototypeFn) return;
+    const last = lastDispatchedRef.current;
+    if (
+      last &&
+      last.gameId === game.gameId &&
+      last.mountPrototype === mountPrototypeFn &&
+      last.stringResolver === stringResolver &&
+      last.onExitToShelf === handleExitToShelf
+    ) {
+      return;
+    }
     handle.update({
       gameId: game.gameId,
       stringResolver,
       onExitToShelf: handleExitToShelf,
     });
-  }, [game, stringResolver, handleExitToShelf]);
+    lastDispatchedRef.current = {
+      gameId: game.gameId,
+      mountPrototype: mountPrototypeFn,
+      stringResolver,
+      onExitToShelf: handleExitToShelf,
+    };
+  }, [game, mountPrototypeFn, stringResolver, handleExitToShelf]);
 
   if (!game) {
     return (

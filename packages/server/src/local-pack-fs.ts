@@ -23,6 +23,8 @@ export function isInsideStrictSubtree(rootDir: string, targetPath: string): bool
   return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
 }
 
+const RESERVED_PACK_IDS = new Set(['active', 'import']);
+
 export function assertValidPathId(value: string, kind: 'gameId' | 'packId'): void {
   if (
     value === '.' ||
@@ -38,6 +40,13 @@ export function assertValidPathId(value: string, kind: 'gameId' | 'packId'): voi
       400,
       kind === 'gameId' ? 'INVALID_GAME_ID' : 'INVALID_PACK_ID',
       `Invalid ${kind}`,
+    );
+  }
+  if (kind === 'packId' && RESERVED_PACK_IDS.has(value.toLowerCase())) {
+    throw new LocalPacksHttpError(
+      400,
+      'INVALID_PACK_ID',
+      `Reserved packId "${value}" is not allowed`,
     );
   }
 }
@@ -158,7 +167,7 @@ export async function listVerifiedGamePacks(
       continue;
     }
     const stem = entry.name.slice(0, -4);
-    if (!isValidSlotId(stem)) continue;
+    if (!isValidSlotId(stem) || RESERVED_PACK_IDS.has(stem.toLowerCase())) continue;
 
     const fullPath = path.join(realGameDir, entry.name);
     let realFile: string;

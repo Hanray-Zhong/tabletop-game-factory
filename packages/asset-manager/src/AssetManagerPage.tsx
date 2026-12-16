@@ -31,7 +31,15 @@ export const AssetManagerPage: React.FC<AssetManagerPageProps> = ({
   onSaveLocalPacksDir,
   onRequestLogin,
 }) => {
-  const state = useAssetManagerState({ games, initialGameId, storage, onPackActivated });
+  const state = useAssetManagerState({
+    games,
+    initialGameId,
+    storage,
+    onPackActivated,
+    isAuthenticated,
+    localPacksDir,
+    hasLocalDirConfig: Boolean(onSaveLocalPacksDir),
+  });
   const { currentGame } = state;
 
   if (!currentGame) {

@@ -10,8 +10,6 @@ export const appI18n = createI18n('zh-CN', {
   replayBtn: '回放',
   resetSoloBtn: '重开对局',
   closeBtn: '关闭',
-  copyBtn: '复制',
-  copiedBtn: '已复制',
 
   modeSoloBadge: '单人演练',
   modeOnlineBadge: '联机对局',

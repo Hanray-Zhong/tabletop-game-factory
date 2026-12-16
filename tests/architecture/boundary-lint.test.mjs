@@ -32,7 +32,7 @@ describe('Three-layer ESLint boundary rules', () => {
     }
   });
 
-  it('rejects raw static image and pdf imports (including Vite query suffixes) inside a game app layer', async () => {
+  it('rejects raw static image, pdf, and 3D asset imports (including Vite query suffixes) inside a game app layer', async () => {
     const eslint = createEslint();
     const [result] = await eslint.lintText(
       `import img from './card.png';\nexport const x = img;\n`,
@@ -49,6 +49,10 @@ describe('Three-layer ESLint boundary rules', () => {
       './card.png?url',
       '../assets/manual.pdf?raw',
       './sprite.webp?inline',
+      './pawn.glb',
+      '../models/board.gltf',
+      './studio.hdr?url',
+      '../env/sky.exr?raw',
     ]) {
       const [assetResult] = await eslint.lintText(
         `import asset from '${assetPath}';\nexport const x = asset;\n`,
@@ -85,13 +89,16 @@ describe('Three-layer ESLint boundary rules', () => {
     }
   });
 
-  it('rejects static image/pdf imports across packages/*/src/** and games/*/*/** (portal, assets, rules)', async () => {
+  it('rejects static image/pdf/3D imports across packages/*/src/** and games/*/*/** (portal, assets, rules)', async () => {
     const eslint = createEslint();
     const targets = [
       ['packages/portal/src/foo.tsx', './logo.png'],
+      ['packages/portal/src/scene.tsx', './table.glb'],
       ['packages/asset-manager/src/bar.tsx', '../img/banner.webp?url'],
       ['games/sample/assets/src/index.ts', './card.jpg'],
+      ['games/sample/assets/src/env.ts', './studio.hdr'],
       ['games/sample/rules/src/index.ts', './badge.png?raw'],
+      ['games/sample/rules/src/mesh.ts', './token.gltf'],
     ];
 
     for (const [filePath, spec] of targets) {
@@ -101,6 +108,14 @@ describe('Three-layer ESLint boundary rules', () => {
       );
       expectRestrictedImport(result, `${spec} in ${filePath}`);
     }
+  });
+
+  it('ignores .worktrees/**, data/**, and inputs/** while linting packages/** sources', async () => {
+    const eslint = createEslint();
+    expect(await eslint.isPathIgnored('.worktrees/feat-x/packages/core/src/index.ts')).toBe(true);
+    expect(await eslint.isPathIgnored('data/factory.db')).toBe(true);
+    expect(await eslint.isPathIgnored('inputs/demo/rulebook.ts')).toBe(true);
+    expect(await eslint.isPathIgnored('packages/core/src/index.ts')).toBe(false);
   });
 
   it('allows valid cross-layer imports such as react, @factory/asset-manager, and rules/src in app layer', async () => {

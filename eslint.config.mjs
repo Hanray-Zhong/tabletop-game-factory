@@ -1,6 +1,6 @@
 import tseslint from 'typescript-eslint';
 
-const STATIC_ASSET_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'pdf'];
+const STATIC_ASSET_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'pdf', 'glb', 'gltf', 'hdr', 'exr'];
 const STATIC_ASSET_PATTERNS = STATIC_ASSET_EXTENSIONS.flatMap((ext) => [
   `*.${ext}`,
   `**/*.${ext}`,
@@ -10,7 +10,7 @@ const STATIC_ASSET_PATTERNS = STATIC_ASSET_EXTENSIONS.flatMap((ext) => [
 const STATIC_ASSET_RESTRICTION = {
   group: STATIC_ASSET_PATTERNS,
   message:
-    'Direct static image/PDF imports are forbidden; resolve assets through @factory/asset-manager.',
+    'Direct static image/PDF/3D-asset imports are forbidden; resolve assets through @factory/asset-manager.',
 };
 
 export default tseslint.config(
@@ -22,6 +22,9 @@ export default tseslint.config(
       '**/test-results/**',
       '**/playwright-report/**',
       '.superpowers/**',
+      '.worktrees/**',
+      'data/**',
+      'inputs/**',
     ],
   },
   ...tseslint.configs.recommended,

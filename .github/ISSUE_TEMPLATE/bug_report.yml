@@ -8,7 +8,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        **1A 版权与隐私提醒**：严禁在附件或正文中上传任何官方版权图片、PDF、私有 `inputs/` 内容、`*.local.*` 映射表或 `*.local.sqlite` 数据库文件。
+        **1A 版权与隐私提醒**：严禁在附件或正文中上传任何官方版权图片、PDF、私有 `inputs/` 或 `data/` 目录内容、`*.local.*` 映射表或 `*.sqlite` 数据库文件。
   - type: input
     id: target
     attributes:

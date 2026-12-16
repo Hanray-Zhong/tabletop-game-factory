@@ -8,7 +8,7 @@
 
 **Tech Stack:** Node.js 24, pnpm 11 workspace, TypeScript 5 (strict), React 19, Vite 6, React Router 7, Tailwind CSS v4, Zod, `fflate` (ZIP/.tgp), `idb` (IndexedDB), `ws` + Node `http`, ESLint 9 (flat config), Vitest, Testing Library, Playwright.
 
-**Spec:** [2026-12-16-tabletop-game-factory-design.md](file:///Users/zhongzichen/workspace/github/tabletop-game-factory/docs/superpowers/specs/2026-12-16-tabletop-game-factory-design.md)
+**Spec:** [2026-12-16-tabletop-game-factory-design.md](../specs/2026-12-16-tabletop-game-factory-design.md)
 
 > **范围拆分说明（Scope Check）**：主设计文档包含 M1（统一单源平台底座 + 基准游戏 `reference-duel`）与 M2（Python `google-genai` 流水线 CLI + 版权查重 + 5 个 Antigravity Skills）两个可独立验收的子系统。本计划专注交付 **M1**，形成完整可运行、可联机、可换包的平台与 Golden Template；M1 门禁全绿后再另起 **M2** 实施计划，使流水线技能严格锚定 M1 验证过的契约。
 

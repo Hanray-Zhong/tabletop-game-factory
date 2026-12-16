@@ -9,7 +9,7 @@
 
 ### 1.1 规范优先级（从高到低）
 1. 用户当前会话明确指令；
-2. 仓库根宪章 [AGENTS.md](file:///Users/zhongzichen/workspace/github/tabletop-game-factory/AGENTS.md)；
+2. 仓库根宪章 [AGENTS.md](../../AGENTS.md)；
 3. 子目录渐进式 `AGENTS.md`（按工作路径向上继承，单文件 ≤ 80 行）；
 4. 正式标准规范：`docs/standards/ai-workflow-spec.md`（本文件）、`docs/standards/game-presentation-spec.md` 与 `docs/standards/git-and-issue-workflow.md`；
 5. 按需规则 `.agents/rules/*.md`（`trigger: model_decision` 渐进披露）；
@@ -35,7 +35,7 @@
 ### 2.2 1A 严格去主题化与隐私红线
 - 源码、规范文档、JSON 契约、测试与前端构建产物中**零商业桌游名称、商标、原版卡名/派系名/角色名、原书原句、官方图片或官方模型**；
 - 一律使用中性代号与模板键（如 `{{CARD_01}}`、`{{TOKEN_HP}}`），正式主题名称与素材仅允许用户通过本地目录中的 `.tgp` 资源包（含 `strings.json`）在本地注入；
-- `inputs/`、`*.local.*`、`*.sqlite`、`data/*.sqlite` 强制保留在 `.gitignore`，严禁入库或暴露给前端构建产物；
+- `inputs/`、`*.local.*`、`*.sqlite`、`data/` 强制保留在 `.gitignore`，严禁入库或暴露给前端构建产物；
 - 本机本地资源目录读写接口强制校验回环地址（`127.0.0.1` / `::1`）与已登录用户会话，绝不向联机同房他人转发本地资源包；`bug-replay.json` 严禁包含二进制图片或用户私有文案。
 
 ### 2.3 语言、代码规模与交付验证

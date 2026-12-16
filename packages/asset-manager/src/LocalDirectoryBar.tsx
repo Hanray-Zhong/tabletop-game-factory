@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { assetManagerI18n } from './locales/zh-CN.js';
+import { assetManagerI18n, formatAssetManagerError } from './locales/zh-CN.js';
 
 export interface LocalDirectoryBarProps {
   localPacksDir?: string | null;
@@ -67,7 +67,7 @@ export const LocalDirectoryBar: React.FC<LocalDirectoryBarProps> = ({
       }
     } catch (err) {
       if (mountedRef.current) {
-        onReportError?.(err instanceof Error ? err.message : assetManagerI18n.t('localDirSaveError'));
+        onReportError?.(formatAssetManagerError(err, assetManagerI18n.t('localDirSaveError')));
       }
     } finally {
       if (mountedRef.current) {

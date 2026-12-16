@@ -21,6 +21,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../src/App.js';
 import { AuthProvider } from '../src/AuthContext.js';
 import { GameRoute } from '../src/GameRoute.js';
+import { PrototypeRoute } from '../src/PrototypeRoute.js';
 import { getPortalGame, type PortalGameEntry } from '../src/game-registry.js';
 
 function createArchiveFile(filename: string, bytes: Uint8Array): File {
@@ -99,7 +100,39 @@ describe('@factory/portal 平台外壳、货架、统一大厅与 1B 全视口�
     const user = userEvent.setup();
     const storage = createMemoryPackStorage();
     const mocks = await generateMockPacks(REFERENCE_DUEL_SLOTS);
-    const guestFetch = createGuestFetchMock();
+    let sessionUser: {
+      id: string;
+      username: string;
+      nickname: string;
+      localPacksDir: string | null;
+      activePacks: Record<string, string>;
+    } | null = null;
+    const sessionFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith('/api/auth/me')) {
+        return new Response(JSON.stringify({ user: sessionUser }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.endsWith('/api/auth/login')) {
+        sessionUser = {
+          id: 'u-portal-1',
+          username: 'tester',
+          nickname: '测试员',
+          localPacksDir: '/tmp/portal-test-packs',
+          activePacks: {},
+        };
+        return new Response(JSON.stringify({ user: sessionUser }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ code: 'NOT_FOUND', message: 'Not Found' }), {
+        status: 404,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as unknown as typeof fetch;
 
     const originalCreate = Object.getOwnPropertyDescriptor(URL, 'createObjectURL');
     const originalRevoke = Object.getOwnPropertyDescriptor(URL, 'revokeObjectURL');
@@ -124,7 +157,7 @@ describe('@factory/portal 平台外壳、货架、统一大厅与 1B 全视口�
       render(
         <React.StrictMode>
           <MemoryRouter initialEntries={['/']}>
-            <App storage={storage} fetchImpl={guestFetch} />
+            <App storage={storage} fetchImpl={sessionFetch} />
           </MemoryRouter>
         </React.StrictMode>,
       );
@@ -146,8 +179,17 @@ describe('@factory/portal 平台外壳、货架、统一大厅与 1B 全视口�
       expect(screen.getByTestId('prototype-phase')).toBeInTheDocument();
       expect(screen.getByTestId('nav-shelf')).toBeInTheDocument();
 
-      // 3. 跳转统一资源中心导入 artworkOnly 资源包
+      // 3. 跳转统一资源中心（未登录时零错误横幅），登录后导入 artworkOnly 资源包
       await user.click(screen.getByTestId('nav-asset-manager'));
+      expect(screen.queryByTestId('am-error-banner')).toBeNull();
+      await user.click(screen.getByTestId('am-request-login-btn'));
+      await user.type(screen.getByTestId('auth-username-input'), 'tester');
+      await user.type(screen.getByTestId('auth-password-input'), 'secret123');
+      await user.click(screen.getByTestId('auth-login-submit'));
+      await waitFor(() => {
+        expect(screen.getByTestId('auth-user-badge')).toHaveTextContent('测试员');
+      });
+
       const importInput = screen.getByTestId('am-import-tgp') as HTMLInputElement;
       await user.upload(importInput, createArchiveFile('artwork.tgp', mocks.artworkOnly));
 
@@ -163,12 +205,13 @@ describe('@factory/portal 平台外壳、货架、统一大厅与 1B 全视口�
         );
       });
 
-      // 4. 进入 /games/reference-duel：1B 全视口接管，顶层导航栏 100% 隐藏
+      // 4. 进入 /games/reference-duel：1B 全视口接管，顶层导航栏与账号栏 100% 隐藏
       await user.click(screen.getByTestId('shelf-play-solo-reference-duel'));
       expect(screen.queryByTestId('nav-shelf')).toBeNull();
       expect(screen.queryByTestId('nav-rooms')).toBeNull();
       expect(screen.queryByTestId('nav-asset-manager')).toBeNull();
       expect(screen.queryByTestId('auth-open-btn')).toBeNull();
+      expect(screen.queryByTestId('auth-user-badge')).toBeNull();
 
       const viewport = screen.getByTestId('game-route-viewport');
       expect(viewport.className).toMatch(/h-screen/);
@@ -843,5 +886,102 @@ describe('@factory/portal 平台外壳、货架、统一大厅与 1B 全视口�
         'mock-reference-duel-artwork-only',
       );
     });
+  });
+
+  it('PrototypeRoute mounts once without redundant immediate update() and updates in place on context changes', async () => {
+    let mountCount = 0;
+    let updateCount = 0;
+    let unmountCount = 0;
+
+    const protoSlots = validateSlotsManifest({
+      gameId: 'proto-guard-game',
+      schemaVersion: 1,
+      defaultStrings: { TOKEN_A: '初始标记' },
+      slots: [
+        {
+          slotId: 'TOKEN_A',
+          assetType: 'token',
+          aspectRatio: 1,
+          allowedRenderModes: ['artwork-only'],
+          placeholder: { label: '初始标记', colorGroup: 'amber', symbol: 'TA' },
+        },
+      ],
+    });
+
+    const mountPrototype = vi.fn((container: HTMLElement, initialCtx) => {
+      mountCount += 1;
+      const el = document.createElement('div');
+      el.setAttribute('data-testid', 'proto-guard-node');
+      el.textContent = initialCtx.stringResolver.resolve('TOKEN_A');
+      container.appendChild(el);
+      return {
+        update(nextCtx: typeof initialCtx) {
+          updateCount += 1;
+          el.textContent = nextCtx.stringResolver.resolve('TOKEN_A');
+        },
+        unmount() {
+          unmountCount += 1;
+          el.remove();
+        },
+      };
+    });
+
+    const baseGame: PortalGameEntry = {
+      gameId: 'proto-guard-game',
+      title: '原型守卫测试',
+      subtitle: '挂载守卫测试',
+      playerRange: '2 人',
+      rendererKind: 'spatial-dom',
+      slots: protoSlots,
+      mountPrototype,
+      mountSlotPreview: mountReferenceDuelSlotPreview,
+      mountApp: vi.fn(),
+    };
+
+    const { rerender, unmount } = render(
+      <MemoryRouter initialEntries={['/prototype/proto-guard-game']}>
+        <Routes>
+          <Route path="/prototype/:gameId" element={<PrototypeRoute games={[baseGame]} />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByTestId('proto-guard-node')).toHaveTextContent('初始标记');
+    expect(mountCount).toBe(1);
+    expect(updateCount).toBe(0);
+    expect(unmountCount).toBe(0);
+
+    // Rerendering with equivalent game snapshot should not trigger redundant update
+    rerender(
+      <MemoryRouter initialEntries={['/prototype/proto-guard-game']}>
+        <Routes>
+          <Route path="/prototype/:gameId" element={<PrototypeRoute games={[baseGame]} />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(mountCount).toBe(1);
+    expect(updateCount).toBe(0);
+
+    // Updating slots triggers handle.update() in place without remounting
+    const updatedGame: PortalGameEntry = {
+      ...baseGame,
+      slots: validateSlotsManifest({
+        ...protoSlots,
+        defaultStrings: { TOKEN_A: '更新标记' },
+      }),
+    };
+    rerender(
+      <MemoryRouter initialEntries={['/prototype/proto-guard-game']}>
+        <Routes>
+          <Route path="/prototype/:gameId" element={<PrototypeRoute games={[updatedGame]} />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(mountCount).toBe(1);
+    expect(updateCount).toBe(1);
+    expect(screen.getByTestId('proto-guard-node')).toHaveTextContent('更新标记');
+
+    unmount();
+    expect(unmountCount).toBe(1);
   });
 });

@@ -15,7 +15,7 @@
 
 ## 3. `node:sqlite` 账号与 S2 本机目录安全守卫
 
-- **账号存储（`src/auth/`）**：基于 Node 24 内置 `node:sqlite`（`data/factory.local.sqlite`，支持 `DATA_DIR` 覆盖与测试 `:memory:`）持久化 `users`、`sessions` 与 `user_active_packs`，口令使用 `crypto.scrypt` 加盐与 `timingSafeEqual` 比对，`HttpOnly; SameSite=Lax` Cookie 鉴权。
+- **账号存储（`src/auth/`）**：基于 Node 24 内置 `node:sqlite`（默认 `data/factory.db`，支持 `DATA_DIR` / `DB_PATH` 覆盖与测试 `:memory:`）持久化 `users`、`sessions` 与 `user_active_packs`，口令使用 `crypto.scrypt` 加盐与 `timingSafeEqual` 比对，`HttpOnly; SameSite=Lax` Cookie 鉴权。
 - **S2 本地目录守卫（`src/local-packs.ts`）**：`/api/local-packs/*` 强制校验三道防线——① `req.socket.remoteAddress` 严格为回环（`127.0.0.1` / `::1`，忽略 `X-Forwarded-For`，非回环返回 `403 LOOPBACK_ONLY`）；② 有效登录 Session 与同源校验；③ `fs.realpath` 严格位于 `localPacksDir` 子树内且写入前过 `decodeAndVerifyTgpPack`。绝不向联机同房他人转发本地 `.tgp`。
 
 ## 4. HTTP、静态托管与生命周期

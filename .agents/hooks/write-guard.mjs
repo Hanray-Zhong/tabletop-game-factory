@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 
-const BINARY_ASSET_RE = /\.(png|jpe?g|webp|gif|pdf)$/i;
+const BINARY_ASSET_RE = /\.(png|jpe?g|webp|gif|pdf|glb|gltf|hdr|exr)$/i;
 const PROTECTED_TREE_RE = /(?:^|\/)(games|packages)\//;
 const SOURCE_DIR_RE = /(?:^|\/)(games|packages)\/.*\/src\//;
 const HANDWRITTEN_SOURCE_RE =
@@ -104,7 +104,7 @@ function main() {
   if (PROTECTED_TREE_RE.test(normalizedPath) && BINARY_ASSET_RE.test(normalizedPath)) {
     respond({
       decision: 'deny',
-      reason: `Forbidden binary asset write in ${normalizedPath}: games/ and packages/ must stay free of static images and PDFs.`,
+      reason: `Forbidden binary asset write in ${normalizedPath}: games/ and packages/ must stay free of static images, PDFs, and 3D assets.`,
     });
     return;
   }
