@@ -42,6 +42,15 @@ interface SlotPreviewPaneProps {
   mountSlotPreview: AssetManagerGameEntry['mountSlotPreview'];
 }
 
+interface DispatchedPreviewSnapshot {
+  gameId: string;
+  mountSlotPreview: AssetManagerGameEntry['mountSlotPreview'];
+  slots: GameSlotsManifest;
+  slotId: string;
+  pack: TgpPackData | null;
+  strings: StringResolver;
+}
+
 const SlotPreviewPane: React.FC<SlotPreviewPaneProps> = ({
   testId,
   title,
@@ -59,7 +68,7 @@ const SlotPreviewPane: React.FC<SlotPreviewPaneProps> = ({
   const resolverInputsRef = useRef<{ slots: GameSlotsManifest; pack: TgpPackData | null } | null>(
     null,
   );
-  const justMountedRef = useRef<boolean>(false);
+  const lastDispatchedRef = useRef<DispatchedPreviewSnapshot | null>(null);
   const latestInputsRef = useRef({ gameId, slots, slotId, pack, strings });
   latestInputsRef.current = { gameId, slots, slotId, pack, strings };
 
@@ -81,7 +90,14 @@ const SlotPreviewPane: React.FC<SlotPreviewPaneProps> = ({
       strings: inputs.strings,
     });
     handleRef.current = handle;
-    justMountedRef.current = true;
+    lastDispatchedRef.current = {
+      gameId: inputs.gameId,
+      mountSlotPreview,
+      slots: inputs.slots,
+      slotId: inputs.slotId,
+      pack: inputs.pack,
+      strings: inputs.strings,
+    };
 
     return () => {
       handle.unmount();
@@ -90,17 +106,26 @@ const SlotPreviewPane: React.FC<SlotPreviewPaneProps> = ({
       resolverRef.current = null;
       resolverInputsRef.current = null;
       handleRef.current = null;
-      justMountedRef.current = false;
+      lastDispatchedRef.current = null;
     };
   }, [gameId, mountSlotPreview]);
 
   useEffect(() => {
-    if (justMountedRef.current) {
-      justMountedRef.current = false;
-      return;
-    }
     const handle = handleRef.current;
     if (!handle) return;
+
+    const last = lastDispatchedRef.current;
+    if (
+      last &&
+      last.gameId === gameId &&
+      last.mountSlotPreview === mountSlotPreview &&
+      last.slots === slots &&
+      last.slotId === slotId &&
+      last.pack === pack &&
+      last.strings === strings
+    ) {
+      return;
+    }
 
     const prev = resolverInputsRef.current;
     let activeResolver = resolverRef.current;
@@ -113,13 +138,21 @@ const SlotPreviewPane: React.FC<SlotPreviewPaneProps> = ({
     }
 
     handle.update({
-      gameId: latestInputsRef.current.gameId,
+      gameId,
       slotId,
       resolved: activeResolver.resolve(slotId),
       strings,
     });
+    lastDispatchedRef.current = {
+      gameId,
+      mountSlotPreview,
+      slots,
+      slotId,
+      pack,
+      strings,
+    };
     oldResolverToDispose?.dispose();
-  }, [slots, slotId, pack, strings]);
+  }, [gameId, mountSlotPreview, slots, slotId, pack, strings]);
 
   return (
     <div

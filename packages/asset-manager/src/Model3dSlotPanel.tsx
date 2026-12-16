@@ -25,6 +25,13 @@ const ACCEPT_BY_NON_2D_TYPE: Record<Non2dAssetType, string> = {
 };
 
 function acceptAttributeForSlot(slot: AssetSlotSpec): string {
+  if (slot.assetType === 'model-3d') {
+    const formats = slot.model3dMeta?.allowedFormats;
+    if (formats && formats.length > 0) {
+      return formats.map((fmt) => `.${fmt}`).join(',');
+    }
+    return '.glb,.gltf';
+  }
   if (slot.assetType in ACCEPT_BY_NON_2D_TYPE) {
     return ACCEPT_BY_NON_2D_TYPE[slot.assetType as Non2dAssetType];
   }

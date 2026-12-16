@@ -53,7 +53,7 @@ function mountSimpleTextSlotPreview(
   };
 }
 
-function buildValidGlbWithPayload(binPayload: Uint8Array): Uint8Array {
+function buildValidGlbWithPayload(binPayload: Uint8Array): Uint8Array<ArrayBuffer> {
   const jsonBytes = textEncoder.encode(
     JSON.stringify({
       asset: { version: '2.0' },
@@ -771,18 +771,44 @@ describe('@factory/asset-manager AssetManagerPage', () => {
     );
     expect(screen.getByTestId('am-local-dir-status')).toHaveTextContent('未配置本地资源目录');
 
-    await user.type(screen.getByTestId('am-local-dir-input'), '/tmp/factory-packs');
+    await user.type(screen.getByTestId('am-local-dir-input'), '  /tmp/factory-packs  ');
     await user.click(screen.getByTestId('am-local-dir-save'));
     await waitFor(() => {
       expect(onSaveLocalPacksDir).toHaveBeenCalledWith('/tmp/factory-packs');
+      expect(screen.getByTestId('am-local-dir-input')).toHaveValue('/tmp/factory-packs');
     });
 
     // Save error surfaces cleanly in am-error-banner
     onSaveLocalPacksDir.mockRejectedValueOnce(new Error('本地目录不可写'));
+    await user.type(screen.getByTestId('am-local-dir-input'), '/unsaved');
     await user.click(screen.getByTestId('am-local-dir-save'));
     await waitFor(() => {
       expect(screen.getByTestId('am-error-banner')).toHaveTextContent('本地目录不可写');
     });
+
+    // Signing out clears unsaved draft input so signing back in starts clean
+    rerender(
+      <AssetManagerPage
+        games={SAMPLE_GAMES}
+        initialGameId="reference-duel"
+        storage={storage}
+        isAuthenticated={false}
+        localPacksDir={null}
+        onSaveLocalPacksDir={onSaveLocalPacksDir}
+        onRequestLogin={onRequestLogin}
+      />,
+    );
+    rerender(
+      <AssetManagerPage
+        games={SAMPLE_GAMES}
+        initialGameId="reference-duel"
+        storage={storage}
+        isAuthenticated={true}
+        localPacksDir={null}
+        onSaveLocalPacksDir={onSaveLocalPacksDir}
+      />,
+    );
+    expect(screen.getByTestId('am-local-dir-input')).toHaveValue('');
 
     // Configured localPacksDir displays in am-local-dir-status
     rerender(
@@ -1130,6 +1156,308 @@ describe('@factory/asset-manager AssetManagerPage', () => {
     expect(secondStats.mounts.length).toBeGreaterThanOrEqual(2);
     for (const secondEl of secondStats.mounts) {
       expect(refStats.mounts).not.toContain(secondEl);
+    }
+  });
+
+  it('validates .gltf/.glb content, enforces allowedFormats and slot path compatibility on upload/import, and preserves bytes across active pack reload + re-export', async () => {
+    const user = userEvent.setup();
+    const unvalidatedUser = userEvent.setup({ applyAccept: false });
+    const storage = createMemoryPackStorage();
+
+    const strict3dSlots: GameSlotsManifest = validateSlotsManifest({
+      gameId: 'strict-3d-game',
+      schemaVersion: 1,
+      defaultStrings: {
+        MODEL_FLEX: '通用模型',
+        MODEL_GLB_ONLY: '仅GLB模型',
+        TEX_SURFACE: '表面贴图',
+        ENV_LIGHT: '环境光贴图',
+      },
+      slots: [
+        {
+          slotId: 'MODEL_FLEX',
+          assetType: 'model-3d',
+          aspectRatio: 1,
+          allowedRenderModes: ['artwork-only'],
+          placeholder: { label: '通用模型', colorGroup: 'sky', symbol: 'MF' },
+          model3dMeta: {
+            boundsCm: [2.5, 2.5, 4.0],
+            upAxis: 'Z',
+            pivot: 'center',
+            allowedFormats: ['glb', 'gltf'],
+            maxTriangles: 8000,
+          },
+        },
+        {
+          slotId: 'MODEL_GLB_ONLY',
+          assetType: 'model-3d',
+          aspectRatio: 1,
+          allowedRenderModes: ['artwork-only'],
+          placeholder: { label: '仅GLB模型', colorGroup: 'amber', symbol: 'MG' },
+          model3dMeta: {
+            boundsCm: [1.5, 1.5, 3.0],
+            upAxis: 'Y',
+            pivot: 'bottom-center',
+            allowedFormats: ['glb'],
+          },
+        },
+        {
+          slotId: 'TEX_SURFACE',
+          assetType: 'material-texture',
+          aspectRatio: 1,
+          allowedRenderModes: ['artwork-only'],
+          placeholder: { label: '表面贴图', colorGroup: 'emerald', symbol: 'TX' },
+        },
+        {
+          slotId: 'ENV_LIGHT',
+          assetType: 'hdri-env',
+          aspectRatio: 2,
+          allowedRenderModes: ['artwork-only'],
+          placeholder: { label: '环境光贴图', colorGroup: 'indigo', symbol: 'EV' },
+        },
+      ],
+    });
+
+    const strictGames: AssetManagerGameEntry[] = [
+      {
+        gameId: strict3dSlots.gameId,
+        title: '严格3D检验',
+        slots: strict3dSlots,
+        mountSlotPreview: mountSimpleTextSlotPreview,
+      },
+    ];
+
+    const validGlbBytes = buildValidGlbWithPayload(new Uint8Array([11, 22, 33, 44]));
+    const embeddedGltfBytes = textEncoder.encode(
+      JSON.stringify({
+        asset: { version: '2.0' },
+        buffers: [{ uri: 'data:application/octet-stream;base64,AAAA', byteLength: 3 }],
+        images: [{ uri: 'data:image/png;base64,AAAA' }],
+      }),
+    );
+    const externalUriGltfBytes = textEncoder.encode(
+      JSON.stringify({
+        asset: { version: '2.0' },
+        buffers: [{ uri: 'mesh.bin', byteLength: 16 }],
+      }),
+    );
+    const corruptGlbBytes = new Uint8Array([0x00, 0x01, 0x02, 0x03, 0x04]);
+    const rawTexBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 7, 8, 9, 10]);
+    const rawEnvBytes = textEncoder.encode('#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 1\nXYZ!');
+
+    render(
+      <AssetManagerPage
+        games={strictGames}
+        initialGameId="strict-3d-game"
+        storage={storage}
+      />,
+    );
+
+    // 1. MODEL_FLEX rejects external-URI .gltf and corrupted .glb immediately on upload
+    const flexUpload = screen.getByTestId('am-model3d-upload') as HTMLInputElement;
+    expect(flexUpload).toHaveAttribute('accept', '.glb,.gltf');
+
+    await user.upload(flexUpload, new File([externalUriGltfBytes], 'MODEL_FLEX.gltf', { type: '' }));
+    await waitFor(() => {
+      expect(screen.getByTestId('am-error-banner')).toBeInTheDocument();
+    });
+    expect(screen.getByTestId('am-slot-group-model-3d')).toHaveTextContent(/0\s*\/\s*2/);
+
+    await user.upload(flexUpload, new File([corruptGlbBytes], 'MODEL_FLEX.glb', { type: '' }));
+    await waitFor(() => {
+      expect(screen.getByTestId('am-error-banner')).toBeInTheDocument();
+    });
+    expect(screen.getByTestId('am-slot-group-model-3d')).toHaveTextContent(/0\s*\/\s*2/);
+
+    // Self-contained .gltf upload succeeds and clears error
+    await user.upload(flexUpload, new File([embeddedGltfBytes], 'MODEL_FLEX.gltf', { type: '' }));
+    await waitFor(() => {
+      expect(screen.queryByTestId('am-error-banner')).toBeNull();
+      expect(screen.getByTestId('am-model3d-panel')).toHaveTextContent('model/gltf+json');
+      expect(screen.getByTestId('am-model3d-panel')).toHaveTextContent(
+        `${embeddedGltfBytes.byteLength}`,
+      );
+    });
+
+    // 2. MODEL_GLB_ONLY derives accept=".glb" and rejects .gltf on upload
+    await user.click(screen.getByTestId('am-slot-item-MODEL_GLB_ONLY'));
+    const glbOnlyUpload = screen.getByTestId('am-model3d-upload') as HTMLInputElement;
+    expect(glbOnlyUpload).toHaveAttribute('accept', '.glb');
+
+    await unvalidatedUser.upload(
+      glbOnlyUpload,
+      new File([embeddedGltfBytes], 'MODEL_GLB_ONLY.gltf', { type: '' }),
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId('am-error-banner')).toHaveTextContent(/MODEL_GLB_ONLY/);
+    });
+    expect(screen.getByTestId('am-slot-group-model-3d')).toHaveTextContent(/1\s*\/\s*2/);
+
+    await user.upload(glbOnlyUpload, new File([validGlbBytes], 'MODEL_GLB_ONLY.glb', { type: '' }));
+    await waitFor(() => {
+      expect(screen.queryByTestId('am-error-banner')).toBeNull();
+      expect(screen.getByTestId('am-model3d-panel')).toHaveTextContent('model/gltf-binary');
+    });
+
+    // Bind TEX_SURFACE + ENV_LIGHT, activate, and export round-trip
+    await user.click(screen.getByTestId('am-slot-item-TEX_SURFACE'));
+    await user.upload(
+      screen.getByTestId('am-model3d-upload'),
+      new File([rawTexBytes], 'TEX_SURFACE.png', { type: 'image/png' }),
+    );
+    await user.click(screen.getByTestId('am-slot-item-ENV_LIGHT'));
+    await user.upload(
+      screen.getByTestId('am-model3d-upload'),
+      new File([rawEnvBytes], 'ENV_LIGHT.hdr', { type: '' }),
+    );
+
+    await user.click(screen.getByTestId('am-activate-btn'));
+    await waitFor(async () => {
+      const active = await storage.getActivePack('strict-3d-game');
+      expect(active?.manifest.slotMappings.MODEL_FLEX?.path).toBe('models/MODEL_FLEX.gltf');
+      expect(active?.manifest.slotMappings.MODEL_GLB_ONLY?.path).toBe('models/MODEL_GLB_ONLY.glb');
+    });
+
+    // 3. Reject invalid .tgp imports without touching active pack:
+    // (a) .gltf mapped to allowedFormats: ['glb'] slot
+    const gltfForGlbOnlyPack = encodeTgpPack(
+      await createTgpPackData({
+        packId: 'bad-gltf-for-glb-only',
+        gameId: 'strict-3d-game',
+        schemaVersion: 1,
+        name: 'Bad Format Pack',
+        version: '1.0.0',
+        defaultRenderMode: 'artwork-only',
+        entries: [
+          {
+            slotId: 'MODEL_GLB_ONLY',
+            path: 'models/MODEL_GLB_ONLY.gltf',
+            mimeType: 'model/gltf+json',
+            bytes: embeddedGltfBytes,
+          },
+        ],
+      }),
+    );
+    await unvalidatedUser.upload(
+      screen.getByTestId('am-import-tgp'),
+      createArchiveFile('bad-format.tgp', gltfForGlbOnlyPack),
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId('am-error-banner')).toHaveTextContent(/MODEL_GLB_ONLY/);
+    });
+    expect((await storage.getActivePack('strict-3d-game'))?.images.MODEL_FLEX?.mimeType).toBe(
+      'model/gltf+json',
+    );
+
+    // (b) 2D image path images/MODEL_GLB_ONLY.png mapped to model-3d slot
+    const pngMappedTo3dPack = encodeTgpPack(
+      await createTgpPackData({
+        packId: 'bad-2d-in-3d',
+        gameId: 'strict-3d-game',
+        schemaVersion: 1,
+        name: 'Bad 2D In 3D',
+        version: '1.0.0',
+        defaultRenderMode: 'artwork-only',
+        entries: [
+          {
+            slotId: 'MODEL_GLB_ONLY',
+            path: 'images/MODEL_GLB_ONLY.png',
+            mimeType: 'image/png',
+            bytes: rawTexBytes,
+          },
+        ],
+      }),
+    );
+    await unvalidatedUser.upload(
+      screen.getByTestId('am-import-tgp'),
+      createArchiveFile('bad-2d-in-3d.tgp', pngMappedTo3dPack),
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId('am-error-banner')).toHaveTextContent(/MODEL_GLB_ONLY/);
+    });
+    expect((await storage.getActivePack('strict-3d-game'))?.images.MODEL_GLB_ONLY?.mimeType).toBe(
+      'model/gltf-binary',
+    );
+
+    // 4. Reload active pack in fresh AssetManagerPage mount -> verify Model3dSlotPanel & re-export byte parity
+    cleanup();
+    let reExportedBytes: Uint8Array | null = null;
+    const originalCreate = Object.getOwnPropertyDescriptor(URL, 'createObjectURL');
+    const originalRevoke = Object.getOwnPropertyDescriptor(URL, 'revokeObjectURL');
+    const revokeMock = vi.fn();
+    Object.defineProperty(URL, 'createObjectURL', {
+      value: vi.fn((blob: Blob) => {
+        if (blob.type === 'application/zip') {
+          const reader = new FileReader();
+          reader.onload = () => {
+            reExportedBytes = new Uint8Array(reader.result as ArrayBuffer);
+          };
+          reader.readAsArrayBuffer(blob);
+        }
+        return 'blob:reexport-3d';
+      }),
+      configurable: true,
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', { value: revokeMock, configurable: true });
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+    try {
+      render(
+        <AssetManagerPage
+          games={strictGames}
+          initialGameId="strict-3d-game"
+          storage={storage}
+        />,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('am-model3d-panel')).toHaveTextContent('model/gltf+json');
+        expect(screen.getByTestId('am-model3d-panel')).toHaveTextContent(
+          `${embeddedGltfBytes.byteLength}`,
+        );
+      });
+      expect(screen.getByTestId('am-model3d-meta')).toHaveTextContent('8000');
+      expect(screen.getByTestId('am-model3d-meta')).toHaveTextContent(/center/);
+
+      await user.click(screen.getByTestId('am-slot-item-TEX_SURFACE'));
+      expect(screen.getByTestId('am-model3d-panel')).toHaveTextContent('image/png');
+      expect(screen.getByTestId('am-model3d-panel')).toHaveTextContent(`${rawTexBytes.byteLength}`);
+
+      await user.click(screen.getByTestId('am-slot-item-ENV_LIGHT'));
+      expect(screen.getByTestId('am-model3d-panel')).toHaveTextContent('image/vnd.radiance');
+      expect(screen.getByTestId('am-model3d-panel')).toHaveTextContent(`${rawEnvBytes.byteLength}`);
+
+      await user.click(screen.getByTestId('am-export-tgp'));
+      await waitFor(() => {
+        expect(reExportedBytes).not.toBeNull();
+        expect(revokeMock).toHaveBeenCalledWith('blob:reexport-3d');
+      });
+
+      const reVerified = await decodeAndVerifyTgpPack(reExportedBytes!, 'strict-3d-game', 1);
+      expect(reVerified.images.MODEL_FLEX?.mimeType).toBe('model/gltf+json');
+      expect(Array.from(reVerified.images.MODEL_FLEX?.bytes ?? [])).toEqual(
+        Array.from(embeddedGltfBytes),
+      );
+      expect(reVerified.images.MODEL_GLB_ONLY?.mimeType).toBe('model/gltf-binary');
+      expect(Array.from(reVerified.images.MODEL_GLB_ONLY?.bytes ?? [])).toEqual(
+        Array.from(validGlbBytes),
+      );
+      expect(reVerified.images.TEX_SURFACE?.mimeType).toBe('image/png');
+      expect(Array.from(reVerified.images.TEX_SURFACE?.bytes ?? [])).toEqual(
+        Array.from(rawTexBytes),
+      );
+      expect(reVerified.images.ENV_LIGHT?.mimeType).toBe('image/vnd.radiance');
+      expect(Array.from(reVerified.images.ENV_LIGHT?.bytes ?? [])).toEqual(
+        Array.from(rawEnvBytes),
+      );
+      expect(reVerified.images.MODEL_FLEX?.cropMeta).toBeUndefined();
+      expect(reVerified.images.TEX_SURFACE?.cropMeta).toBeUndefined();
+      expect(reVerified.images.ENV_LIGHT?.cropMeta).toBeUndefined();
+    } finally {
+      if (originalCreate) Object.defineProperty(URL, 'createObjectURL', originalCreate);
+      else Reflect.deleteProperty(URL, 'createObjectURL');
+      if (originalRevoke) Object.defineProperty(URL, 'revokeObjectURL', originalRevoke);
+      else Reflect.deleteProperty(URL, 'revokeObjectURL');
     }
   });
 });

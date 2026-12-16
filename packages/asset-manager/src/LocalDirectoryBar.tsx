@@ -40,8 +40,8 @@ export const LocalDirectoryBar: React.FC<LocalDirectoryBarProps> = ({
   }, []);
 
   useEffect(() => {
-    setDraftDir(localPacksDir ?? '');
-  }, [localPacksDir]);
+    setDraftDir(isAuthenticated === false ? '' : (localPacksDir ?? ''));
+  }, [localPacksDir, isAuthenticated]);
 
   const unauthenticated = isAuthenticated === false;
   const statusText = unauthenticated
@@ -62,6 +62,7 @@ export const LocalDirectoryBar: React.FC<LocalDirectoryBarProps> = ({
     try {
       await onSaveLocalPacksDir(trimmed);
       if (mountedRef.current) {
+        setDraftDir(trimmed);
         onReportError?.(null);
       }
     } catch (err) {

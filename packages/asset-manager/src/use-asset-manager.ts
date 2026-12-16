@@ -24,6 +24,7 @@ import {
   packToDraftEntries,
   triggerArchiveDownload,
 } from './pack-draft.js';
+import { verifyImportedPackForGame } from './pack-validation.js';
 import type { AssetManagerGameEntry } from './PreviewCompare.js';
 
 function defaultPackTitle(game: AssetManagerGameEntry | null): string {
@@ -72,6 +73,12 @@ export function useAssetManagerState(params: {
   const draftEntriesRef = useRef(draftEntries);
   draftEntriesRef.current = draftEntries;
   const cropRevisionRef = useRef<Record<string, number>>({});
+
+  const bumpCropRevision = useCallback((slotId: string): number => {
+    const next = (cropRevisionRef.current[slotId] ?? 0) + 1;
+    cropRevisionRef.current[slotId] = next;
+    return next;
+  }, []);
 
   const commitDraftEntries = useCallback(
     (updater: (prev: Record<string, DraftSlotEntry>) => Record<string, DraftSlotEntry>) => {
@@ -158,7 +165,9 @@ export function useAssetManagerState(params: {
 
   const previewPack = useMemo(() => {
     if (!currentGame) return null;
-    if (!draftDirty) return activePack;
+    if (!draftDirty) {
+      return activePack && activePack.manifest.gameId === currentGame.gameId ? activePack : null;
+    }
     return buildEphemeralPreviewPack(currentGame, draftPackName, draftRenderMode, draftEntries, draftStrings);
   }, [activePack, currentGame, draftDirty, draftEntries, draftPackName, draftRenderMode, draftStrings]);
 
@@ -187,12 +196,16 @@ export function useAssetManagerState(params: {
 
   const handleUploadSlotAsset = (slotId: string, file: File): Promise<void> =>
     runPackAction(async () => {
-      const slot = currentGameRef.current?.slots.slots.find((item) => item.slotId === slotId);
-      if (!slot) return;
+      const targetGame = currentGameRef.current;
+      const slot = targetGame?.slots.slots.find((item) => item.slotId === slotId);
+      if (!targetGame || !slot) return;
+      const targetGameId = targetGame.gameId;
       const existingMode = Object.hasOwn(draftEntriesRef.current, slotId)
         ? draftEntriesRef.current[slotId]?.renderMode
         : undefined;
       const entry = await createDraftEntryFromFile(slot, file, existingMode);
+      if (activeGameIdRef.current !== targetGameId) return;
+      bumpCropRevision(slot.slotId);
       commitDraftEntries((prev) => ({ ...prev, [slot.slotId]: entry }));
       setDraftDirty(true);
     }, assetManagerI18n.t('errLoadSlotAsset'));
@@ -200,13 +213,18 @@ export function useAssetManagerState(params: {
   const handleBatchUpload = async (fileList: FileList): Promise<void> => {
     const game = currentGameRef.current;
     if (!game) return;
+    const targetGameId = game.gameId;
     try {
       const { boundEntries, unmatched, firstMatchedId } = await matchBatchFilesToSlots(
         game.slots.slots,
         fileList,
         draftEntriesRef.current,
       );
+      if (activeGameIdRef.current !== targetGameId) return;
       if (Object.keys(boundEntries).length > 0) {
+        for (const slotId of Object.keys(boundEntries)) {
+          bumpCropRevision(slotId);
+        }
         commitDraftEntries((prev) => ({ ...prev, ...boundEntries }));
         setDraftDirty(true);
       }
@@ -217,24 +235,26 @@ export function useAssetManagerState(params: {
           : null,
       );
     } catch (err) {
+      if (activeGameIdRef.current !== targetGameId) return;
       setErrorMessage(err instanceof Error ? err.message : assetManagerI18n.t('errBatchUpload'));
     }
   };
 
   const handleChangeCrop = (slotId: string, crop: CropAdjustment): void => {
-    const slot = currentGameRef.current?.slots.slots.find((item) => item.slotId === slotId);
+    const targetGame = currentGameRef.current;
+    const slot = targetGame?.slots.slots.find((item) => item.slotId === slotId);
     const current = Object.hasOwn(draftEntriesRef.current, slotId) ? draftEntriesRef.current[slotId] : undefined;
-    if (!slot || !current || isNon2dAssetType(slot.assetType)) return;
+    if (!targetGame || !slot || !current || isNon2dAssetType(slot.assetType)) return;
+    const targetGameId = targetGame.gameId;
     const cropMeta = computeCropMeta(crop);
     commitDraftEntries((prev) => {
       const target = prev[slotId];
       return target ? { ...prev, [slotId]: { ...target, crop, cropMeta, needsCropFlush: true } } : prev;
     });
     setDraftDirty(true);
-    const nextRev = (cropRevisionRef.current[slotId] ?? 0) + 1;
-    cropRevisionRef.current[slotId] = nextRev;
+    const nextRev = bumpCropRevision(slotId);
     void normalizeImageForSlot(current.sourceBytes, current.sourceMimeType, slot.aspectRatio, crop).then((res) => {
-      if (cropRevisionRef.current[slotId] !== nextRev) return;
+      if (activeGameIdRef.current !== targetGameId || cropRevisionRef.current[slotId] !== nextRev) return;
       commitDraftEntries((prev) => {
         const target = prev[slotId];
         return target
@@ -257,6 +277,7 @@ export function useAssetManagerState(params: {
   };
 
   const handleClearSlotAsset = (slotId: string): void => {
+    bumpCropRevision(slotId);
     commitDraftEntries((prev) => {
       const next = { ...prev };
       delete next[slotId];
@@ -323,6 +344,7 @@ export function useAssetManagerState(params: {
       const game = currentGameRef.current;
       if (!game) return;
       const bytes = await readFileAsBytes(file);
+      await verifyImportedPackForGame(bytes, game);
       const summary = await storage.importPack(bytes, game.gameId, game.slots.schemaVersion, { activate: true });
       await reloadStorageState(game, true);
       onPackActivated?.(game.gameId, summary.packId);

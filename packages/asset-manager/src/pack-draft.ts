@@ -1,10 +1,10 @@
 import {
   createTgpPackData,
+  decodeAndVerifyTgpPack,
   encodeTgpPack,
   isNon2dAssetType,
   type AssetSlotSpec,
   type RenderMode,
-  type TgpAssetMimeType,
   type TgpImageAsset,
   type TgpPackData,
   type TgpSlotMapping,
@@ -22,7 +22,16 @@ import {
   readFileAsBytes,
 } from './image-normalize.js';
 import { assetManagerI18n } from './locales/zh-CN.js';
+import {
+  assertValidModel3dContent,
+  isNon2dPath,
+  isSupported2dMime,
+  resolveTargetPathForSlot,
+  validateNon2dMime,
+} from './pack-validation.js';
 import type { AssetManagerGameEntry } from './PreviewCompare.js';
+
+export { resolveTargetPathForSlot } from './pack-validation.js';
 
 export function derivePackId(
   gameId: string,
@@ -46,87 +55,6 @@ export function derivePackId(
     hash = Math.imul(hash, 16777619);
   }
   return `custom-${gameId}-${(hash >>> 0).toString(36)}`;
-}
-
-function extensionForMime(mimeType: TgpAssetMimeType): string {
-  switch (mimeType) {
-    case 'image/svg+xml':
-      return 'svg';
-    case 'image/webp':
-      return 'webp';
-    case 'image/png':
-      return 'png';
-    case 'model/gltf-binary':
-      return 'glb';
-    case 'model/gltf+json':
-      return 'gltf';
-    case 'image/vnd.radiance':
-      return 'hdr';
-    case 'image/x-exr':
-      return 'exr';
-  }
-}
-
-export function resolveTargetPathForSlot(
-  slot: AssetSlotSpec | undefined,
-  slotId: string,
-  mimeType: TgpAssetMimeType,
-): string {
-  const ext = extensionForMime(mimeType);
-  if (slot?.assetType === 'model-3d') return `models/${slotId}.${ext}`;
-  if (slot?.assetType === 'material-texture') return `textures/${slotId}.${ext}`;
-  if (slot?.assetType === 'hdri-env') return `env/${slotId}.${ext}`;
-  if (mimeType === 'model/gltf-binary' || mimeType === 'model/gltf+json') {
-    return `models/${slotId}.${ext}`;
-  }
-  if (mimeType === 'image/vnd.radiance' || mimeType === 'image/x-exr') {
-    return `env/${slotId}.${ext}`;
-  }
-  return `images/${slotId}.${ext}`;
-}
-
-function isNon2dPath(path: string): boolean {
-  return path.startsWith('models/') || path.startsWith('textures/') || path.startsWith('env/');
-}
-
-function validateNon2dMime(slot: AssetSlotSpec, mimeType: string): TgpAssetMimeType {
-  if (slot.assetType === 'model-3d') {
-    const allowedFormats = slot.model3dMeta?.allowedFormats ?? ['glb', 'gltf'];
-    if (mimeType === 'model/gltf-binary' && allowedFormats.includes('glb')) {
-      return 'model/gltf-binary';
-    }
-    if (mimeType === 'model/gltf+json' && allowedFormats.includes('gltf')) {
-      return 'model/gltf+json';
-    }
-    throw new Error(
-      assetManagerI18n.t('errUnsupportedModelFormat', {
-        slotId: slot.slotId,
-        formats: allowedFormats.join(', '),
-      }),
-    );
-  }
-  if (slot.assetType === 'material-texture') {
-    if (mimeType === 'image/png' || mimeType === 'image/webp') {
-      return mimeType;
-    }
-    throw new Error(
-      assetManagerI18n.t('errUnsupportedTextureFormat', { slotId: slot.slotId }),
-    );
-  }
-  if (
-    mimeType === 'image/vnd.radiance' ||
-    mimeType === 'image/x-exr' ||
-    mimeType === 'image/png' ||
-    mimeType === 'image/webp'
-  ) {
-    return mimeType;
-  }
-  throw new Error(assetManagerI18n.t('errUnsupportedEnvFormat', { slotId: slot.slotId }));
-}
-
-function isSupported2dMime(mimeType: string): boolean {
-  if (mimeType === 'image/vnd.radiance' || mimeType === 'image/x-exr') return false;
-  return mimeType.startsWith('image/');
 }
 
 export function packToDraftEntries(
@@ -279,10 +207,11 @@ export async function buildEncodedPackArchive(params: {
     strings: params.strings,
     entries: Object.values(params.entries).map((entry) => {
       const slot = slotById.get(entry.slotId);
-      const non2d = slot ? isNon2dAssetType(slot.assetType) : isNon2dPath(resolveTargetPathForSlot(slot, entry.slotId, entry.mimeType));
+      const targetPath = resolveTargetPathForSlot(slot, entry.slotId, entry.mimeType);
+      const non2d = slot ? isNon2dAssetType(slot.assetType) : isNon2dPath(targetPath);
       return {
         slotId: entry.slotId,
-        path: resolveTargetPathForSlot(slot, entry.slotId, entry.mimeType),
+        path: targetPath,
         mimeType: entry.mimeType,
         bytes: entry.bytes,
         ...(!non2d && entry.cropMeta ? { cropMeta: entry.cropMeta } : {}),
@@ -290,7 +219,9 @@ export async function buildEncodedPackArchive(params: {
       };
     }),
   });
-  return { packId, bytes: encodeTgpPack(packData) };
+  const encoded = encodeTgpPack(packData);
+  await decodeAndVerifyTgpPack(encoded, params.game.gameId, params.game.slots.schemaVersion);
+  return { packId, bytes: encoded };
 }
 
 export async function createDraftEntryFromFile(
@@ -303,6 +234,7 @@ export async function createDraftEntryFromFile(
 
   if (isNon2dAssetType(slot.assetType)) {
     const validatedMime = validateNon2dMime(slot, sourceMimeType);
+    await assertValidModel3dContent(slot, validatedMime, sourceBytes);
     return {
       slotId: slot.slotId,
       mimeType: validatedMime,
