@@ -73,7 +73,10 @@ function computeEditTexts(rawPath, args) {
   let resultingText = baseText;
   if (baseText) {
     for (const edit of edits) {
-      if (edit.target) {
+      // Intentionally replace every occurrence of non-empty edit.target to mirror
+      // Antigravity edit_file semantics ("If a Target appears multiple times in the file,
+      // every occurrence is replaced"). Skip empty or absent targets without splitting.
+      if (edit.target.length > 0 && resultingText.includes(edit.target)) {
         resultingText = resultingText.split(edit.target).join(edit.replacement);
       }
     }

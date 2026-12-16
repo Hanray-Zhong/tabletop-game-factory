@@ -3,11 +3,13 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { evaluateStopPayload } from '../../.agents/hooks/stop-process-guard.mjs';
 
-function runHook(script, payload) {
+function runHook(script, payload, envOverrides = {}) {
   const res = spawnSync('node', [script], {
     input: JSON.stringify(payload),
     encoding: 'utf8',
+    env: { ...process.env, ...envOverrides },
   });
   expect(res.status, `hook ${script} exited with ${res.status}: ${res.stderr}`).toBe(0);
   return JSON.parse(res.stdout);
@@ -99,6 +101,52 @@ describe('Antigravity native harness hooks', () => {
         },
       });
       expect(outEdits.decision).toBe('deny');
+
+      // Multi-occurrence replacement (mirrors Antigravity edit_file replacing every occurrence):
+      // 450 lines + 5 occurrences of '// MARKER' replaced by 12 lines each => 505 lines (> 500 -> deny).
+      const multiFile = path.join(tmpDir, 'packages', 'core', 'src', 'multi.ts');
+      const multiContent = `${'const keep = 1;\n'.repeat(445)}${'// MARKER\n'.repeat(5)}`;
+      fs.writeFileSync(multiFile, multiContent, 'utf8');
+
+      const outMultiDeny = runHook('.agents/hooks/write-guard.mjs', {
+        hookEventName: 'PreToolUse',
+        toolCall: {
+          name: 'edit_file',
+          args: {
+            Path: multiFile,
+            Target: '// MARKER',
+            Replacement: 'const expanded = true;\n'.repeat(12).trimEnd(),
+          },
+        },
+      });
+      expect(outMultiDeny.decision).toBe('deny');
+
+      // Safe edit_file staying <= 500 lines and empty Target guard
+      const outSafeEdit = runHook('.agents/hooks/write-guard.mjs', {
+        hookEventName: 'PreToolUse',
+        toolCall: {
+          name: 'edit_file',
+          args: {
+            Path: multiFile,
+            Target: '// MARKER',
+            Replacement: '// DONE',
+          },
+        },
+      });
+      expect(outSafeEdit).toEqual({ decision: 'allow' });
+
+      const outEmptyTarget = runHook('.agents/hooks/write-guard.mjs', {
+        hookEventName: 'PreToolUse',
+        toolCall: {
+          name: 'edit_file',
+          args: {
+            Path: multiFile,
+            Target: '',
+            Replacement: 'const x = 1;\n'.repeat(20),
+          },
+        },
+      });
+      expect(outEmptyTarget).toEqual({ decision: 'allow' });
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -217,6 +265,53 @@ describe('Antigravity native harness hooks', () => {
       cwd: '/tmp/nonexistent-workspace-xyz-99999',
     });
     expect(outClean).toEqual({ decision: 'allow' });
+  });
+
+  it('returns continue when lingering packages/server or vite matches cwd and allow otherwise', () => {
+    const workspace = '/Users/dev/workspace/tabletop-game-factory';
+
+    const serverOut = evaluateStopPayload(
+      { hookEventName: 'Stop', continuationActive: false, cwd: workspace },
+      `43210 node ${workspace}/packages/server/dist/index.js\n`,
+    );
+    expect(serverOut.decision).toBe('continue');
+    expect(serverOut.reason).toContain('PID 43210');
+
+    const viteOut = evaluateStopPayload(
+      { hookEventName: 'Stop', continuationActive: false, cwd: workspace },
+      `54321 node ${workspace}/node_modules/.bin/vite --port 5173\n`,
+    );
+    expect(viteOut.decision).toBe('continue');
+    expect(viteOut.reason).toContain('PID 54321');
+
+    const nonMatchingOut = evaluateStopPayload(
+      { hookEventName: 'Stop', continuationActive: false, cwd: workspace },
+      [
+        `11111 node ${workspace}/node_modules/.bin/vitest run`,
+        '22222 node /other/repo/packages/server/dist/index.js',
+      ].join('\n'),
+    );
+    expect(nonMatchingOut).toEqual({ decision: 'allow' });
+
+    // Full CLI invocation with a temporary stubbed `ps` binary on PATH
+    const tmpBin = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-ps-stub-'));
+    try {
+      const stubPs = path.join(tmpBin, 'ps');
+      fs.writeFileSync(
+        stubPs,
+        `#!/bin/sh\necho "67890 node ${workspace}/packages/server/src/index.ts"\n`,
+        { mode: 0o755 },
+      );
+      const cliOut = runHook(
+        '.agents/hooks/stop-process-guard.mjs',
+        { hookEventName: 'Stop', continuationActive: false, cwd: workspace },
+        { PATH: `${tmpBin}:${process.env.PATH}` },
+      );
+      expect(cliOut.decision).toBe('continue');
+      expect(cliOut.reason).toContain('PID 67890');
+    } finally {
+      fs.rmSync(tmpBin, { recursive: true, force: true });
+    }
   });
 
   it('keeps root AGENTS.md concise and scoped rules configured with model_decision trigger', () => {
