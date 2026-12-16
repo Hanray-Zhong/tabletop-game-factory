@@ -1,0 +1,67 @@
+{
+  "gameId": "reference-duel",
+  "schemaVersion": 1,
+  "titleTemplate": "{{GAME_TITLE}} — Rules Summary",
+  "sections": [
+    {
+      "clauseId": "R-SETUP-01",
+      "headingTemplate": "Setup",
+      "summaryTemplate": "Each player starts with 10 {{TOKEN_HP}}, 2 {{TOKEN_RES}}, 0 {{TOKEN_SHD}}, an 18-card deck (3 each of {{CARD_01}}..{{CARD_06}}), and 3 cards in hand."
+    },
+    {
+      "clauseId": "R-TURN-01",
+      "headingTemplate": "Roll Phase",
+      "summaryTemplate": "Roll 1d6 ({{DIE_1_FACE_1}}..{{DIE_1_FACE_6}}): 1-2 = +1 {{TOKEN_RES}}, 3-4 = +2 {{TOKEN_RES}}, 5 = +1 {{TOKEN_SHD}}, 6 = +1 {{TOKEN_RES}} & +1 {{TOKEN_SHD}}."
+    },
+    {
+      "clauseId": "R-TURN-02",
+      "headingTemplate": "Main Phase",
+      "summaryTemplate": "Play cards by paying {{TOKEN_RES}}, optionally use DRAW_CARD once per turn (1 {{TOKEN_RES}}, max hand 6, auto-reshuffle discard), or END_MAIN."
+    },
+    {
+      "clauseId": "R-CARD-01",
+      "headingTemplate": "{{CARD_01}} (Cost 2)",
+      "summaryTemplate": "Instant: deal 3 {{ICON_ATK}} damage ({{TOKEN_SHD}} absorbs first, then {{TOKEN_HP}})."
+    },
+    {
+      "clauseId": "R-CARD-02",
+      "headingTemplate": "{{CARD_02}} (Cost 1)",
+      "summaryTemplate": "Instant: gain +2 {{TOKEN_SHD}} ({{ICON_SHD}})."
+    },
+    {
+      "clauseId": "R-CARD-03",
+      "headingTemplate": "{{CARD_03}} (Cost 0)",
+      "summaryTemplate": "Instant: gain +1 {{TOKEN_RES}} ({{ICON_RES}})."
+    },
+    {
+      "clauseId": "R-CARD-04",
+      "headingTemplate": "{{CARD_04}} (Cost 2)",
+      "summaryTemplate": "Deploy to {{ZONE_FRONTLINE}}: deals 1 {{ICON_ATK}} damage at the end of each of your turns."
+    },
+    {
+      "clauseId": "R-CARD-05",
+      "headingTemplate": "{{CARD_05}} (Cost 2)",
+      "summaryTemplate": "Deploy to {{ZONE_RESERVE}}: grants +1 {{TOKEN_RES}} ({{ICON_RES}}) at the end of each of your turns."
+    },
+    {
+      "clauseId": "R-CARD-06",
+      "headingTemplate": "{{CARD_06}} (Cost 2)",
+      "summaryTemplate": "Instant: draw up to 2 cards (up to hand limit 6)."
+    },
+    {
+      "clauseId": "R-END-01",
+      "headingTemplate": "End Phase",
+      "summaryTemplate": "Resolve {{ZONE_FRONTLINE}} damage and {{ZONE_RESERVE}} gains, then pass turn to the opponent."
+    },
+    {
+      "clauseId": "R-END-02",
+      "headingTemplate": "Winning the Match",
+      "summaryTemplate": "Match ends immediately at 0 {{TOKEN_HP}} or after 8 full rounds. Higher {{TOKEN_HP}} wins; equal {{TOKEN_HP}} is a draw."
+    },
+    {
+      "clauseId": "R-VIEW-01",
+      "headingTemplate": "Hidden Information",
+      "summaryTemplate": "Opponent hands and both decks remain hidden; only hand counts and deck counts are visible."
+    }
+  ]
+}

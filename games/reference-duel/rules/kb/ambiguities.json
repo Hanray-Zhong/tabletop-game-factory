@@ -1,0 +1,20 @@
+{
+  "gameId": "reference-duel",
+  "schemaVersion": 1,
+  "items": [
+    {
+      "ambiguityId": "AMB-01",
+      "clauseId": "R-TURN-02",
+      "questionTemplate": "Can DRAW_CARD and {{CARD_03}} loop indefinitely if discard is reshuffled into deck in the same MAIN phase?",
+      "resolutionTemplate": "Limit DRAW_CARD to once per turn and set {{CARD_03}} to +1 net {{TOKEN_RES}} with {{CARD_06}} costing 2 {{TOKEN_RES}}, guaranteeing strictly decreasing turn potential and bounded turn termination.",
+      "status": "resolved"
+    },
+    {
+      "ambiguityId": "AMB-02",
+      "clauseId": "R-END-02",
+      "questionTemplate": "If {{CARD_01}} reduces opponent {{TOKEN_HP}} to 0 during MAIN phase, does the match end immediately or wait until END phase?",
+      "resolutionTemplate": "Match terminates immediately when either player {{TOKEN_HP}} reaches 0, clamping {{TOKEN_HP}} to 0 and setting phase to END.",
+      "status": "resolved"
+    }
+  ]
+}
