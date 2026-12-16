@@ -1,0 +1,163 @@
+import type { AssetSlotSpec, CropMeta, GameSlotsManifest, RenderMode } from './schema.js';
+import { TgpValidationError, type TgpImageAsset, type TgpPackData } from './tgp.js';
+
+export type ResolvedAsset =
+  | {
+      mode: 'placeholder';
+      slot: AssetSlotSpec;
+    }
+  | {
+      mode: 'pack';
+      renderMode: RenderMode;
+      objectUrl: string;
+      slot: AssetSlotSpec;
+      cropMeta?: CropMeta;
+    };
+
+export interface ActivePackMeta {
+  packId: string;
+  renderMode: RenderMode;
+}
+
+export interface AssetResolver {
+  resolve(slotId: string): ResolvedAsset;
+  getActivePackMeta(): ActivePackMeta | null;
+  dispose(): void;
+}
+
+const BASE64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+function bytesToBase64(bytes: Uint8Array): string {
+  if (typeof globalThis.btoa === 'function') {
+    let binary = '';
+    const chunkSize = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+    }
+    return globalThis.btoa(binary);
+  }
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const b0 = bytes[i] ?? 0;
+    const b1 = bytes[i + 1];
+    const b2 = bytes[i + 2];
+    const triple = (b0 << 16) | ((b1 ?? 0) << 8) | (b2 ?? 0);
+    out += BASE64_ALPHABET[(triple >> 18) & 0x3f];
+    out += BASE64_ALPHABET[(triple >> 12) & 0x3f];
+    out += b1 === undefined ? '=' : BASE64_ALPHABET[(triple >> 6) & 0x3f];
+    out += b2 === undefined ? '=' : BASE64_ALPHABET[triple & 0x3f];
+  }
+  return out;
+}
+
+function createAssetUrl(asset: TgpImageAsset, createdBlobUrls: string[]): string {
+  if (
+    typeof Blob !== 'undefined' &&
+    typeof URL !== 'undefined' &&
+    typeof URL.createObjectURL === 'function'
+  ) {
+    const copy = new Uint8Array(asset.bytes.byteLength);
+    copy.set(asset.bytes);
+    const blob = new Blob([copy], { type: asset.mimeType });
+    const objectUrl = URL.createObjectURL(blob);
+    createdBlobUrls.push(objectUrl);
+    return objectUrl;
+  }
+  return `data:${asset.mimeType};base64,${bytesToBase64(asset.bytes)}`;
+}
+
+function resolveEffectiveRenderMode(
+  slot: AssetSlotSpec,
+  mappingMode: RenderMode | undefined,
+  defaultMode: RenderMode,
+): RenderMode {
+  const preferred = mappingMode ?? defaultMode;
+  if (slot.allowedRenderModes.includes(preferred)) {
+    return preferred;
+  }
+  return slot.allowedRenderModes[0] ?? 'artwork-only';
+}
+
+/**
+ * Resolves game slots against an optional active .tgp pack, falling back to placeholders
+ * when a pack is absent or omits specific slots, and revoking Blob URLs on dispose().
+ */
+export function createAssetResolver(
+  slots: GameSlotsManifest,
+  activePack: TgpPackData | null,
+): AssetResolver {
+  if (activePack && activePack.manifest.gameId !== slots.gameId) {
+    throw new TgpValidationError(
+      'GAME_ID_MISMATCH',
+      `Active pack gameId "${activePack.manifest.gameId}" does not match slots "${slots.gameId}"`,
+    );
+  }
+
+  const slotMap = new Map<string, AssetSlotSpec>(
+    slots.slots.map((slot) => [slot.slotId, slot]),
+  );
+  const urlCache = new Map<string, string>();
+  const createdBlobUrls: string[] = [];
+
+  const resolve = (slotId: string): ResolvedAsset => {
+    const slot = slotMap.get(slotId);
+    if (!slot) {
+      throw new Error(`Unknown asset slot "${slotId}" for game "${slots.gameId}"`);
+    }
+
+    if (!activePack) {
+      return { mode: 'placeholder', slot };
+    }
+
+    const asset = activePack.images[slotId];
+    const mapping = activePack.manifest.slotMappings[slotId];
+    if (!asset || !mapping) {
+      return { mode: 'placeholder', slot };
+    }
+
+    let objectUrl = urlCache.get(slotId);
+    if (!objectUrl) {
+      objectUrl = createAssetUrl(asset, createdBlobUrls);
+      urlCache.set(slotId, objectUrl);
+    }
+
+    const renderMode = resolveEffectiveRenderMode(
+      slot,
+      mapping.renderMode ?? asset.renderMode,
+      activePack.manifest.defaultRenderMode,
+    );
+
+    const cropMeta = mapping.cropMeta ?? asset.cropMeta;
+    return {
+      mode: 'pack',
+      renderMode,
+      objectUrl,
+      slot,
+      ...(cropMeta ? { cropMeta } : {}),
+    };
+  };
+
+  const getActivePackMeta = (): ActivePackMeta | null => {
+    if (!activePack) return null;
+    return {
+      packId: activePack.manifest.packId,
+      renderMode: activePack.manifest.defaultRenderMode,
+    };
+  };
+
+  const dispose = (): void => {
+    if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+      for (const url of createdBlobUrls) {
+        URL.revokeObjectURL(url);
+      }
+    }
+    createdBlobUrls.length = 0;
+    urlCache.clear();
+  };
+
+  return {
+    resolve,
+    getActivePackMeta,
+    dispose,
+  };
+}
