@@ -265,6 +265,9 @@ importers:
 
   packages/server:
     dependencies:
+      '@factory/asset-kit':
+        specifier: workspace:*
+        version: link:../asset-kit
       '@factory/core':
         specifier: workspace:*
         version: link:../core

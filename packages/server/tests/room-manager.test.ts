@@ -333,4 +333,216 @@ describe('RoomManager authoritative validation, hidden-info isolation & seatToke
       expect(failedReplay.error.code).toBe('INTERNAL_ERROR');
     }
   });
+
+  it('supports top-level CREATE_ROOM without gameId, host-only SELECT_GAME, and bot seat adjustment', () => {
+    const registry = createDefaultGameRegistry();
+    const manager = new RoomManager({ registry });
+
+    const created = manager.createRoom({
+      nickname: 'LobbyHost',
+      mode: 'solo',
+      seed: 'lobby-seed',
+    });
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+
+    expect(created.seat.gameId).toBeNull();
+    expect(created.roomState.gameId).toBeNull();
+    expect(created.roomState.mode).toBe('solo');
+    expect(created.roomState.seats).toHaveLength(1);
+
+    // Cannot start before selecting a game
+    const unreadyStart = manager.startGame({ roomCode: created.roomCode, actorId: 'p1' });
+    expect(unreadyStart.ok).toBe(false);
+    if (!unreadyStart.ok) {
+      expect(unreadyStart.error.code).toBe('GAME_NOT_SELECTED');
+    }
+
+    // Join second human before game selection
+    const joined = manager.joinRoom({ roomCode: created.roomCode, nickname: 'Guest' });
+    expect(joined.ok).toBe(true);
+    if (!joined.ok) return;
+    expect(joined.seat.gameId).toBeNull();
+
+    // Non-host cannot SELECT_GAME
+    const nonHostSelect = manager.selectGame({
+      roomCode: created.roomCode,
+      actorId: 'p2',
+      gameId: 'reference-duel',
+    });
+    expect(nonHostSelect.ok).toBe(false);
+    if (!nonHostSelect.ok) {
+      expect(nonHostSelect.error.code).toBe('NOT_HOST');
+    }
+
+    // Unknown gameId rejected
+    const unknownSelect = manager.selectGame({
+      roomCode: created.roomCode,
+      actorId: 'p1',
+      gameId: 'no-such-game',
+    });
+    expect(unknownSelect.ok).toBe(false);
+    if (!unknownSelect.ok) {
+      expect(unknownSelect.error.code).toBe('UNKNOWN_GAME');
+    }
+
+    // Host selects reference-duel with 0 bots (since 2 humans are present)
+    const hostSelect = manager.selectGame({
+      roomCode: created.roomCode,
+      actorId: 'p1',
+      gameId: 'reference-duel',
+      botSeats: 0,
+    });
+    expect(hostSelect.ok).toBe(true);
+    if (!hostSelect.ok) return;
+    expect(hostSelect.roomState.gameId).toBe('reference-duel');
+    expect(hostSelect.roomState.seats).toHaveLength(2);
+
+    const started = manager.startGame({ roomCode: created.roomCode, actorId: 'p1' });
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+
+    // Cannot SELECT_GAME after game started
+    const lateSelect = manager.selectGame({
+      roomCode: created.roomCode,
+      actorId: 'p1',
+      gameId: 'reference-duel',
+    });
+    expect(lateSelect.ok).toBe(false);
+    if (!lateSelect.ok) {
+      expect(lateSelect.error.code).toBe('GAME_ALREADY_STARTED');
+    }
+  });
+
+  it('supports concurrent multi-active-player turns and multi-bot resolution via resolveActivePlayerIds', () => {
+    type Choice = 0 | 1 | 2;
+    interface SimState {
+      playerIds: string[];
+      submissions: Record<string, Choice | null>;
+      resolved: boolean;
+    }
+    type SimAction = { type: 'CHOOSE'; payload: Choice };
+    interface SimView {
+      viewerId: string;
+      myChoice: Choice | null;
+      opponentSubmittedCount: number;
+      revealedChoices: Record<string, Choice> | null;
+    }
+
+    const simDef: GameDefinition<SimState, SimAction, SimView> = {
+      id: 'sim-blind-duel',
+      minPlayers: 2,
+      maxPlayers: 3,
+      createInitialState: (config) => {
+        const submissions: Record<string, Choice | null> = {};
+        for (const id of config.playerIds) {
+          submissions[id] = null;
+        }
+        return { playerIds: [...config.playerIds], submissions, resolved: false };
+      },
+      getActivePlayerId: (state) =>
+        state.resolved ? null : (state.playerIds.find((id) => state.submissions[id] === null) ?? null),
+      getActivePlayerIds: (state) =>
+        state.resolved ? [] : state.playerIds.filter((id) => state.submissions[id] === null),
+      validateAction: (state, action, actorId) => {
+        if (state.resolved) return { valid: false, reason: 'Resolved', clauseId: 'R-SIM-01' };
+        if (state.submissions[actorId] !== null) {
+          return { valid: false, reason: 'Already submitted', clauseId: 'R-SIM-02' };
+        }
+        if (action.type !== 'CHOOSE' || ![0, 1, 2].includes(action.payload)) {
+          return { valid: false, reason: 'Bad choice', clauseId: 'R-SIM-03' };
+        }
+        return { valid: true };
+      },
+      getLegalActions: () => [
+        { type: 'CHOOSE', payload: 0 },
+        { type: 'CHOOSE', payload: 1 },
+        { type: 'CHOOSE', payload: 2 },
+      ],
+      applyAction: (state, action, actorId) => {
+        const nextSubmissions = { ...state.submissions, [actorId]: action.payload };
+        const resolved = state.playerIds.every((id) => nextSubmissions[id] !== null);
+        return {
+          state: { ...state, submissions: nextSubmissions, resolved },
+          events: [],
+        };
+      },
+      projectPlayerView: (state, viewerId) => ({
+        viewerId,
+        myChoice: state.submissions[viewerId] ?? null,
+        opponentSubmittedCount: state.playerIds.filter(
+          (id) => id !== viewerId && state.submissions[id] !== null,
+        ).length,
+        revealedChoices: state.resolved
+          ? (Object.fromEntries(
+              state.playerIds.map((id) => [id, state.submissions[id] as Choice]),
+            ) as Record<string, Choice>)
+          : null,
+      }),
+      getOutcome: (state) =>
+        state.resolved ? { status: 'draw', winnerId: null } : null,
+    };
+
+    const registry = createGameRegistry().register(simDef);
+    const manager = new RoomManager({ registry });
+
+    // 1. Two humans act concurrently in reverse order (p2 before p1)
+    const room = manager.createRoom({ gameId: 'sim-blind-duel', nickname: 'P1', seed: 'sim-1' });
+    if (!room.ok) throw new Error(room.error.message);
+    const join = manager.joinRoom({ roomCode: room.roomCode, nickname: 'P2' });
+    if (!join.ok) throw new Error(join.error.message);
+    const start = manager.startGame({ roomCode: room.roomCode, actorId: 'p1' });
+    if (!start.ok) throw new Error(start.error.message);
+
+    // Both p1 and p2 receive non-empty legalActions even though getActivePlayerId only names p1
+    expect(start.views.find((v) => v.playerId === 'p1')?.legalActions).toHaveLength(3);
+    expect(start.views.find((v) => v.playerId === 'p2')?.legalActions).toHaveLength(3);
+
+    const p2Move = manager.dispatchAction({
+      roomCode: room.roomCode,
+      actorId: 'p2',
+      action: { type: 'CHOOSE', payload: 2 },
+    });
+    expect(p2Move.kind).toBe('applied');
+    if (p2Move.kind !== 'applied') return;
+
+    const p1Mid = p2Move.views.find((v) => v.playerId === 'p1');
+    const p2Mid = p2Move.views.find((v) => v.playerId === 'p2');
+    expect(p1Mid?.legalActions).toHaveLength(3);
+    expect(p2Mid?.legalActions).toEqual([]);
+    expect((p1Mid?.view as SimView).opponentSubmittedCount).toBe(1);
+    expect((p1Mid?.view as SimView).revealedChoices).toBeNull();
+
+    const p1Move = manager.dispatchAction({
+      roomCode: room.roomCode,
+      actorId: 'p1',
+      action: { type: 'CHOOSE', payload: 0 },
+    });
+    expect(p1Move.kind).toBe('applied');
+    if (p1Move.kind !== 'applied') return;
+    expect(p1Move.roomState.status).toBe('FINISHED');
+    expect((p1Move.views[0]?.view as SimView).revealedChoices).toEqual({ p1: 0, p2: 2 });
+
+    // 2. Multi-bot room (1 human + 2 bots): startGame advances both active bots
+    const botRoom = manager.createRoom({
+      gameId: 'sim-blind-duel',
+      nickname: 'Solo',
+      botSeats: 2,
+      seed: 'sim-bots',
+    });
+    if (!botRoom.ok) throw new Error(botRoom.error.message);
+    const botStart = manager.startGame({ roomCode: botRoom.roomCode, actorId: 'p1' });
+    if (!botStart.ok) throw new Error(botStart.error.message);
+    expect((botStart.views[0]?.view as SimView).opponentSubmittedCount).toBe(2);
+    expect(botStart.views[0]?.legalActions).toHaveLength(3);
+
+    const humanMove = manager.dispatchAction({
+      roomCode: botRoom.roomCode,
+      actorId: 'p1',
+      action: { type: 'CHOOSE', payload: 1 },
+    });
+    expect(humanMove.kind).toBe('applied');
+    if (humanMove.kind !== 'applied') return;
+    expect(humanMove.roomState.status).toBe('FINISHED');
+  });
 });

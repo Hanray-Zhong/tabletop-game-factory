@@ -16,6 +16,7 @@
     "start": "node dist/cli.js"
   },
   "dependencies": {
+    "@factory/asset-kit": "workspace:*",
     "@factory/core": "workspace:*",
     "@game/reference-duel-rules": "workspace:*",
     "ws": "^8.18.0",

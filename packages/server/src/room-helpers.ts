@@ -3,6 +3,8 @@ import {
   computeStateHash,
   createPrng,
   createRandomBot,
+  resolveActivePlayerIds,
+  type GameAction,
   type ReplayActionEntry,
 } from '@factory/core';
 import type {
@@ -11,6 +13,7 @@ import type {
   GameViewMessage,
   ReplayDataMessage,
   RoomJoinedMessage,
+  RoomMode,
   RoomSeatInfo,
   RoomStateMessage,
   RoomStatus,
@@ -28,8 +31,9 @@ export interface RoomSeatRecord {
 
 export interface RoomRecord {
   roomCode: string;
-  gameId: string;
-  def: ErasedGameDefinition;
+  gameId: string | null;
+  def: ErasedGameDefinition | null;
+  mode: RoomMode;
   status: RoomStatus;
   seed: string;
   seats: RoomSeatRecord[];
@@ -45,6 +49,10 @@ export interface RoomManagerOptions {
 
 export type CreateRoomResult =
   | { ok: true; roomCode: string; seat: RoomJoinedMessage; roomState: RoomStateMessage }
+  | { ok: false; error: ErrorMessage };
+
+export type SelectGameResult =
+  | { ok: true; roomState: RoomStateMessage }
   | { ok: false; error: ErrorMessage };
 
 export type JoinRoomResult =
@@ -93,6 +101,83 @@ export function makeError(code: string, message: string): ErrorMessage {
   return { type: 'ERROR', code, message };
 }
 
+export function allocateNextPlayerId(seats: readonly RoomSeatRecord[]): string {
+  const used = new Set(seats.map((seat) => seat.playerId));
+  let index = 1;
+  while (used.has(`p${index}`)) {
+    index += 1;
+  }
+  return `p${index}`;
+}
+
+export function rebuildSeatsWithBots(
+  humanSeats: readonly RoomSeatRecord[],
+  botCount: number,
+): RoomSeatRecord[] {
+  const nextSeats: RoomSeatRecord[] = humanSeats.map((seat) => ({ ...seat }));
+  const used = new Set(nextSeats.map((seat) => seat.playerId));
+  let nextBotNum = 2;
+
+  for (let i = 0; i < botCount; i += 1) {
+    while (used.has(`p${nextBotNum}`)) {
+      nextBotNum += 1;
+    }
+    const playerId = `p${nextBotNum}`;
+    used.add(playerId);
+    nextSeats.push({
+      playerId,
+      nickname: `Bot ${nextBotNum}`,
+      isBot: true,
+      connected: true,
+      isHost: false,
+      seatToken: null,
+    });
+    nextBotNum += 1;
+  }
+
+  return nextSeats;
+}
+
+export function resolveTargetBotCount(
+  room: RoomRecord,
+  def: ErasedGameDefinition,
+  humanCount: number,
+  requestedBotSeats?: number,
+): { ok: true; botCount: number } | { ok: false; error: ErrorMessage } {
+  if (humanCount > def.maxPlayers) {
+    return {
+      ok: false,
+      error: makeError(
+        'TOO_MANY_PLAYERS',
+        `Game "${def.id}" allows at most ${def.maxPlayers} players, but ${humanCount} humans are already seated`,
+      ),
+    };
+  }
+  if (requestedBotSeats !== undefined) {
+    if (
+      !Number.isInteger(requestedBotSeats) ||
+      requestedBotSeats < 0 ||
+      humanCount + requestedBotSeats > def.maxPlayers
+    ) {
+      return {
+        ok: false,
+        error: makeError(
+          'INVALID_BOT_SEATS',
+          `botSeats (${requestedBotSeats}) invalid for game "${def.id}" with ${humanCount} humans and maxPlayers=${def.maxPlayers}`,
+        ),
+      };
+    }
+    return { ok: true, botCount: requestedBotSeats };
+  }
+  const currentBots = room.seats.filter((seat) => seat.isBot).length;
+  const maxBots = Math.max(0, def.maxPlayers - humanCount);
+  let targetBots = Math.min(currentBots, maxBots);
+  if (room.mode === 'solo' && humanCount + targetBots < def.minPlayers) {
+    targetBots = Math.min(maxBots, def.minPlayers - humanCount);
+  }
+  return { ok: true, botCount: targetBots };
+}
+
 export function toPublicSeats(seats: readonly RoomSeatRecord[]): RoomSeatInfo[] {
   return seats.map((seat) => ({
     playerId: seat.playerId,
@@ -108,22 +193,27 @@ export function buildRoomState(room: RoomRecord): RoomStateMessage {
     type: 'ROOM_STATE',
     roomCode: room.roomCode,
     gameId: room.gameId,
+    mode: room.mode,
     status: room.status,
     seats: toPublicSeats(room.seats),
   };
 }
 
 export function buildGameView(room: RoomRecord, playerId: string): GameViewMessage {
-  if (room.state === null) {
+  if (room.state === null || room.def === null || room.gameId === null) {
     throw new Error(`Cannot build GAME_VIEW before game starts in room ${room.roomCode}`);
   }
+  const activePlayerIds = resolveActivePlayerIds(room.def, room.state);
+  const legalActions = activePlayerIds.includes(playerId)
+    ? room.def.getLegalActions(room.state, playerId)
+    : [];
   return {
     type: 'GAME_VIEW',
     roomCode: room.roomCode,
     gameId: room.gameId,
     playerId,
     view: room.def.projectPlayerView(room.state, playerId),
-    legalActions: room.def.getLegalActions(room.state, playerId),
+    legalActions,
     outcome: room.def.getOutcome(room.state),
   };
 }
@@ -135,9 +225,10 @@ export function buildHumanViews(room: RoomRecord): GameViewMessage[] {
 }
 
 /**
- * Executes consecutive bot turns deterministically via createRandomBot + createPrng, capped by maxSteps.
+ * Executes consecutive bot turns deterministically for all active bot seats via resolveActivePlayerIds.
  */
 export function driveBotTurns(room: RoomRecord, maxSteps: number): void {
+  if (!room.def) return;
   const bot = createRandomBot();
   let steps = 0;
 
@@ -145,15 +236,26 @@ export function driveBotTurns(room: RoomRecord, maxSteps: number): void {
     if (room.state === null) break;
     if (room.def.getOutcome(room.state) !== null) break;
 
-    const activePlayerId = room.def.getActivePlayerId(room.state);
-    if (!activePlayerId) break;
+    const activePlayerIds = resolveActivePlayerIds(room.def, room.state);
+    if (activePlayerIds.length === 0) break;
 
-    const activeSeat = room.seats.find((s) => s.playerId === activePlayerId);
-    if (!activeSeat || !activeSeat.isBot) break;
+    let chosenBotSeat: RoomSeatRecord | undefined;
+    let legalActions: GameAction[] = [];
 
-    const legalActions = room.def.getLegalActions(room.state, activePlayerId);
-    if (legalActions.length === 0) break;
+    for (const activeId of activePlayerIds) {
+      const seat = room.seats.find((s) => s.playerId === activeId);
+      if (!seat || !seat.isBot) continue;
+      const actions = room.def.getLegalActions(room.state, activeId);
+      if (actions.length > 0) {
+        chosenBotSeat = seat;
+        legalActions = actions;
+        break;
+      }
+    }
 
+    if (!chosenBotSeat) break;
+
+    const activePlayerId = chosenBotSeat.playerId;
     const botView = room.def.projectPlayerView(room.state, activePlayerId);
     const prng = createPrng(`${room.seed}:bot:${room.actionLog.length}`);
     const chosen = bot.chooseAction({

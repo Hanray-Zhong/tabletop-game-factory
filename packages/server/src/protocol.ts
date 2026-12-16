@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { GameAction, GameOutcome, ReplaySnapshot } from '@factory/core';
 
 export type RoomStatus = 'WAITING' | 'PLAYING' | 'FINISHED';
+export type RoomMode = 'solo' | 'online';
 
 export interface RoomSeatInfo {
   playerId: string;
@@ -15,10 +16,18 @@ export const GameActionSchema = z.object({ type: z.string().min(1) }).passthroug
 
 export const CreateRoomMessageSchema = z.object({
   type: z.literal('CREATE_ROOM'),
-  gameId: z.string().min(1),
+  gameId: z.string().min(1).optional(),
+  mode: z.enum(['solo', 'online']).optional(),
   nickname: z.string().trim().min(1).max(64),
   botSeats: z.number().int().min(0).max(16).optional(),
   seed: z.string().min(1).max(128).optional(),
+});
+
+export const SelectGameMessageSchema = z.object({
+  type: z.literal('SELECT_GAME'),
+  roomCode: z.string().trim().min(1),
+  gameId: z.string().min(1),
+  botSeats: z.number().int().min(0).max(16).optional(),
 });
 
 export const JoinRoomMessageSchema = z.object({
@@ -54,6 +63,7 @@ export const RequestReplayMessageSchema = z.object({
 
 export const ClientMessageSchema = z.discriminatedUnion('type', [
   CreateRoomMessageSchema,
+  SelectGameMessageSchema,
   JoinRoomMessageSchema,
   ReconnectMessageSchema,
   StartGameMessageSchema,
@@ -66,7 +76,7 @@ export type ClientMessage = z.infer<typeof ClientMessageSchema>;
 export interface RoomJoinedMessage {
   type: 'ROOM_JOINED';
   roomCode: string;
-  gameId: string;
+  gameId: string | null;
   playerId: string;
   seatToken: string;
   isHost: boolean;
@@ -75,7 +85,8 @@ export interface RoomJoinedMessage {
 export interface RoomStateMessage {
   type: 'ROOM_STATE';
   roomCode: string;
-  gameId: string;
+  gameId: string | null;
+  mode: RoomMode;
   status: RoomStatus;
   seats: RoomSeatInfo[];
 }

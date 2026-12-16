@@ -148,6 +148,7 @@ describe('WebSocket authoritative server (Review Focus #2 & #3)', () => {
   it('isolates hidden hands/decks, blocks spoofed actorId and out-of-turn actions, and enforces seatToken reconnect', async () => {
     const server = await createFactoryServer({
       registry: createDefaultGameRegistry(),
+      dbPath: ':memory:',
       port: 0,
       host: '127.0.0.1',
     });
@@ -287,6 +288,7 @@ describe('WebSocket authoritative server (Review Focus #2 & #3)', () => {
   it('plays a Human + Bot room over WebSocket', async () => {
     const server = await createFactoryServer({
       registry: createDefaultGameRegistry(),
+      dbPath: ':memory:',
       port: 0,
       host: '127.0.0.1',
     });
@@ -336,6 +338,7 @@ describe('WebSocket authoritative server (Review Focus #2 & #3)', () => {
     const server = await createFactoryServer({
       registry: createDefaultGameRegistry(),
       staticDir,
+      dbPath: ':memory:',
       port: 0,
       host: '127.0.0.1',
     });
@@ -396,6 +399,7 @@ describe('WebSocket authoritative server (Review Focus #2 & #3)', () => {
   it('supersedes an open socket on RECONNECT without flapping connected=false', async () => {
     const server = await createFactoryServer({
       registry: createDefaultGameRegistry(),
+      dbPath: ':memory:',
       port: 0,
       host: '127.0.0.1',
     });
@@ -449,6 +453,7 @@ describe('WebSocket authoritative server (Review Focus #2 & #3)', () => {
     const registry = createGameRegistry().register(referenceDuelDefinition).register(throwingDef);
     const server = await createFactoryServer({
       registry,
+      dbPath: ':memory:',
       port: 0,
       host: '127.0.0.1',
     });
@@ -496,12 +501,15 @@ describe('WebSocket authoritative server (Review Focus #2 & #3)', () => {
     tempDirs.push(staticDir);
     await fs.writeFile(path.join(staticDir, 'index.html'), '<html>CLI SPA</html>', 'utf8');
 
+    const cliDataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'factory-cli-data-'));
+    tempDirs.push(cliDataDir);
+
     const baseSigInt = process.listenerCount('SIGINT');
     const baseSigTerm = process.listenerCount('SIGTERM');
 
     // Empty STATIC_DIR explicitly disables static hosting even if portal/dist exists
     const cliDisabledStatic = await startCliServer({
-      env: { PORT: '0', HOST: '127.0.0.1', STATIC_DIR: '' },
+      env: { PORT: '0', HOST: '127.0.0.1', STATIC_DIR: '', DATA_DIR: cliDataDir },
     });
     activeServers.push(cliDisabledStatic);
 
@@ -522,7 +530,7 @@ describe('WebSocket authoritative server (Review Focus #2 & #3)', () => {
 
     // Explicit STATIC_DIR serves SPA routes
     const cliWithStatic = await startCliServer({
-      env: { PORT: '0', HOST: '127.0.0.1', STATIC_DIR: staticDir },
+      env: { PORT: '0', HOST: '127.0.0.1', STATIC_DIR: staticDir, DATA_DIR: cliDataDir },
     });
     activeServers.push(cliWithStatic);
 
@@ -533,5 +541,223 @@ describe('WebSocket authoritative server (Review Focus #2 & #3)', () => {
     await cliWithStatic.close();
     expect(process.listenerCount('SIGINT')).toBe(baseSigInt);
     expect(process.listenerCount('SIGTERM')).toBe(baseSigTerm);
+  });
+
+  it('supports top-level CREATE_ROOM without gameId, host-only SELECT_GAME with botSeats, and START_GAME over WS', async () => {
+    const server = await createFactoryServer({
+      registry: createDefaultGameRegistry(),
+      dbPath: ':memory:',
+      port: 0,
+      host: '127.0.0.1',
+    });
+    activeServers.push(server);
+
+    const hostWs = await connectClient(server.port);
+    hostWs.sendJson({
+      type: 'CREATE_ROOM',
+      mode: 'solo',
+      nickname: 'TopHost',
+      seed: 'ws-lobby-seed',
+    });
+    const joinedHost = await hostWs.nextMessage((m) => m.type === 'ROOM_JOINED');
+    if (joinedHost.type !== 'ROOM_JOINED') throw new Error('Expected ROOM_JOINED');
+    expect(joinedHost.gameId).toBeNull();
+    const roomCode = joinedHost.roomCode;
+
+    const initialState = await hostWs.nextMessage((m) => m.type === 'ROOM_STATE');
+    if (initialState.type !== 'ROOM_STATE') throw new Error('Expected ROOM_STATE');
+    expect(initialState.gameId).toBeNull();
+    expect(initialState.mode).toBe('solo');
+    expect(initialState.seats).toHaveLength(1);
+
+    // Join a second client in an online room to test non-host SELECT_GAME rejection
+    const peerWs = await connectClient(server.port);
+    peerWs.sendJson({ type: 'JOIN_ROOM', roomCode, nickname: 'GuestPeer' });
+    const joinedPeer = await peerWs.nextMessage((m) => m.type === 'ROOM_JOINED');
+    expect(joinedPeer.type).toBe('ROOM_JOINED');
+
+    peerWs.sendJson({
+      type: 'SELECT_GAME',
+      roomCode,
+      gameId: 'reference-duel',
+    });
+    const nonHostErr = await peerWs.nextMessage((m) => m.type === 'ERROR');
+    if (nonHostErr.type !== 'ERROR') throw new Error('Expected ERROR');
+    expect(nonHostErr.code).toBe('NOT_HOST');
+
+    // Host opens a fresh solo room without gameId, selects reference-duel + botSeats: 1, then starts
+    const soloWs = await connectClient(server.port);
+    soloWs.sendJson({
+      type: 'CREATE_ROOM',
+      mode: 'solo',
+      nickname: 'SoloLobby',
+      seed: 'ws-solo-lobby',
+    });
+    const soloJoined = await soloWs.nextMessage((m) => m.type === 'ROOM_JOINED');
+    if (soloJoined.type !== 'ROOM_JOINED') throw new Error('Expected ROOM_JOINED');
+    await soloWs.nextMessage((m) => m.type === 'ROOM_STATE');
+
+    soloWs.sendJson({
+      type: 'SELECT_GAME',
+      roomCode: soloJoined.roomCode,
+      gameId: 'reference-duel',
+      botSeats: 1,
+    });
+    const selectedState = await soloWs.nextMessage(
+      (m) => m.type === 'ROOM_STATE' && m.gameId === 'reference-duel',
+    );
+    if (selectedState.type !== 'ROOM_STATE') throw new Error('Expected ROOM_STATE');
+    expect(selectedState.seats).toHaveLength(2);
+    expect(selectedState.seats[1]?.isBot).toBe(true);
+
+    soloWs.sendJson({ type: 'START_GAME', roomCode: soloJoined.roomCode });
+    const playingState = await soloWs.nextMessage(
+      (m) => m.type === 'ROOM_STATE' && m.status === 'PLAYING',
+    );
+    expect(playingState.type).toBe('ROOM_STATE');
+    const gameView = await soloWs.nextMessage((m) => m.type === 'GAME_VIEW');
+    expect(gameView.type).toBe('GAME_VIEW');
+  });
+
+  it('handles concurrent dual-client simultaneous blind-choice actions without leaking unrevealed choices (Review Focus #4)', async () => {
+    interface BlindState {
+      choices: Record<string, string | null>;
+      resolved: boolean;
+    }
+    type BlindAction = { type: 'SECRET_PICK'; secretToken: string };
+    interface BlindView {
+      myChoice: string | null;
+      opponentReady: boolean;
+      revealed: Record<string, string> | null;
+    }
+
+    const blindDef: GameDefinition<BlindState, BlindAction, BlindView> = {
+      id: 'ws-simultaneous-blind',
+      minPlayers: 2,
+      maxPlayers: 2,
+      createInitialState: () => ({
+        choices: { p1: null, p2: null },
+        resolved: false,
+      }),
+      getActivePlayerId: (state) =>
+        state.resolved ? null : state.choices.p1 === null ? 'p1' : state.choices.p2 === null ? 'p2' : null,
+      getActivePlayerIds: (state) => {
+        if (state.resolved) return [];
+        const active: string[] = [];
+        if (state.choices.p1 === null) active.push('p1');
+        if (state.choices.p2 === null) active.push('p2');
+        return active;
+      },
+      validateAction: (state, action, actorId) => {
+        if (state.resolved) return { valid: false, reason: 'Already resolved', clauseId: 'R-BLIND-01' };
+        if (state.choices[actorId] !== null) {
+          return { valid: false, reason: 'Already picked', clauseId: 'R-BLIND-02' };
+        }
+        if (action.type !== 'SECRET_PICK' || !action.secretToken) {
+          return { valid: false, reason: 'Invalid pick', clauseId: 'R-BLIND-03' };
+        }
+        return { valid: true };
+      },
+      getLegalActions: () => [
+        { type: 'SECRET_PICK', secretToken: 'ROCK_TOKEN' },
+        { type: 'SECRET_PICK', secretToken: 'PAPER_TOKEN' },
+      ],
+      applyAction: (state, action, actorId) => {
+        const nextChoices = { ...state.choices, [actorId]: action.secretToken };
+        const resolved = nextChoices.p1 !== null && nextChoices.p2 !== null;
+        return {
+          state: { choices: nextChoices, resolved },
+          events: [],
+        };
+      },
+      projectPlayerView: (state, viewerId) => {
+        const opponentId = viewerId === 'p1' ? 'p2' : 'p1';
+        return {
+          myChoice: state.choices[viewerId] ?? null,
+          opponentReady: state.choices[opponentId] !== null,
+          revealed: state.resolved
+            ? { p1: state.choices.p1 ?? '', p2: state.choices.p2 ?? '' }
+            : null,
+        };
+      },
+      getOutcome: (state) => (state.resolved ? { status: 'draw', winnerId: null } : null),
+    };
+
+    const registry = createGameRegistry().register(referenceDuelDefinition).register(blindDef);
+    const server = await createFactoryServer({
+      registry,
+      dbPath: ':memory:',
+      port: 0,
+      host: '127.0.0.1',
+    });
+    activeServers.push(server);
+
+    const clientP1 = await connectClient(server.port);
+    const clientP2 = await connectClient(server.port);
+
+    clientP1.sendJson({
+      type: 'CREATE_ROOM',
+      gameId: 'ws-simultaneous-blind',
+      mode: 'online',
+      nickname: 'P1',
+    });
+    const joined1 = await clientP1.nextMessage((m) => m.type === 'ROOM_JOINED');
+    if (joined1.type !== 'ROOM_JOINED') throw new Error('Expected ROOM_JOINED');
+
+    clientP2.sendJson({ type: 'JOIN_ROOM', roomCode: joined1.roomCode, nickname: 'P2' });
+    await clientP2.nextMessage((m) => m.type === 'ROOM_JOINED');
+
+    clientP1.sendJson({ type: 'START_GAME', roomCode: joined1.roomCode });
+    const startView1 = await clientP1.nextMessage((m) => m.type === 'GAME_VIEW');
+    const startView2 = await clientP2.nextMessage((m) => m.type === 'GAME_VIEW');
+    if (startView1.type !== 'GAME_VIEW' || startView2.type !== 'GAME_VIEW') {
+      throw new Error('Expected GAME_VIEW');
+    }
+    expect(startView1.legalActions).toHaveLength(2);
+    expect(startView2.legalActions).toHaveLength(2);
+
+    // P2 submits secret choice first (concurrently before P1)
+    clientP2.sendJson({
+      type: 'DISPATCH_ACTION',
+      roomCode: joined1.roomCode,
+      action: { type: 'SECRET_PICK', secretToken: 'HIDDEN_P2_CHOICE_999' },
+    });
+
+    const p1AfterP2Pick = await clientP1.nextMessage((m) => m.type === 'GAME_VIEW');
+    const p2AfterP2Pick = await clientP2.nextMessage((m) => m.type === 'GAME_VIEW');
+    if (p1AfterP2Pick.type !== 'GAME_VIEW' || p2AfterP2Pick.type !== 'GAME_VIEW') {
+      throw new Error('Expected GAME_VIEW after P2 pick');
+    }
+
+    // P1's raw frames MUST NOT leak P2's unrevealed secretToken, while P1 still has legalActions
+    expect((p1AfterP2Pick.view as BlindView).opponentReady).toBe(true);
+    expect((p1AfterP2Pick.view as BlindView).revealed).toBeNull();
+    expect(p1AfterP2Pick.legalActions).toHaveLength(2);
+    expect(p2AfterP2Pick.legalActions).toEqual([]);
+    expect(clientP1.rawMessages.join('\n')).not.toContain('HIDDEN_P2_CHOICE_999');
+
+    // P1 now submits choice -> both receive revealed state & outcome
+    clientP1.sendJson({
+      type: 'DISPATCH_ACTION',
+      roomCode: joined1.roomCode,
+      action: { type: 'SECRET_PICK', secretToken: 'HIDDEN_P1_CHOICE_111' },
+    });
+    const finalView1 = await clientP1.nextMessage(
+      (m) => m.type === 'GAME_VIEW' && m.outcome !== null,
+    );
+    const finalView2 = await clientP2.nextMessage(
+      (m) => m.type === 'GAME_VIEW' && m.outcome !== null,
+    );
+    if (finalView1.type !== 'GAME_VIEW' || finalView2.type !== 'GAME_VIEW') {
+      throw new Error('Expected final GAME_VIEW');
+    }
+    expect((finalView1.view as BlindView).revealed).toEqual({
+      p1: 'HIDDEN_P1_CHOICE_111',
+      p2: 'HIDDEN_P2_CHOICE_999',
+    });
+    expect((finalView2.view as BlindView).revealed).toEqual({
+      p1: 'HIDDEN_P1_CHOICE_111',
+      p2: 'HIDDEN_P2_CHOICE_999',
+    });
   });
 });

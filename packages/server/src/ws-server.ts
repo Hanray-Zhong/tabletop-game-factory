@@ -1,6 +1,9 @@
-import http, { type IncomingMessage, type Server as HttpServer, type ServerResponse } from 'node:http';
+import http, { type IncomingMessage, type Server as HttpServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { WebSocket, WebSocketServer } from 'ws';
+import { AuthService } from './auth/auth-service.js';
+import { openAuthDatabase } from './auth/db.js';
+import { createHttpRequestHandler } from './http-api.js';
 import {
   parseClientMessage,
   type ClientMessage,
@@ -8,16 +11,17 @@ import {
 } from './protocol.js';
 import type { GameRegistry } from './registry.js';
 import { RoomManager } from './room-manager.js';
-import { serveStaticOrSpa } from './static-files.js';
 
 const MAX_WS_PAYLOAD_BYTES = 256 * 1024;
 
 export interface FactoryServerOptions {
   registry: GameRegistry;
   staticDir?: string;
+  dbPath?: string;
   port?: number;
   host?: string;
   maxBotStepsPerTurn?: number;
+  resolveRemoteAddress?: (req: IncomingMessage) => string | undefined;
 }
 
 export interface FactoryServer {
@@ -26,6 +30,8 @@ export interface FactoryServer {
   port: number;
   host: string;
   roomManager: RoomManager;
+  authService: AuthService;
+  dbPath: string;
   close: () => Promise<void>;
 }
 
@@ -47,7 +53,7 @@ function sendError(ws: WebSocket, code: string, message: string): void {
   sendWsMessage(ws, { type: 'ERROR', code, message });
 }
 
-function parseUrlPathname(rawUrl: string | undefined): string | null {
+function parseUpgradePathname(rawUrl: string | undefined): string | null {
   try {
     const rawPath = (rawUrl ?? '/').split('?')[0] ?? '/';
     const decoded = decodeURIComponent(rawPath);
@@ -60,29 +66,19 @@ function parseUrlPathname(rawUrl: string | undefined): string | null {
   }
 }
 
-function sendHealthResponse(req: IncomingMessage, res: ServerResponse): void {
-  const method = req.method ?? 'GET';
-  if (method !== 'GET' && method !== 'HEAD') {
-    res.writeHead(405, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify({ error: 'Method Not Allowed' }));
-    return;
-  }
-  const body = JSON.stringify({ ok: true });
-  res.writeHead(200, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': 'no-store',
-  });
-  res.end(method === 'HEAD' ? undefined : body);
-}
-
 /**
- * Starts the unified HTTP + WebSocket authoritative server on /ws, /health, and optional staticDir.
+ * Starts the unified HTTP + WebSocket authoritative server on /ws, /health, /api/*, and optional staticDir.
  */
 export async function createFactoryServer(
   options: FactoryServerOptions,
 ): Promise<FactoryServer> {
   const host = options.host ?? '127.0.0.1';
   const requestedPort = options.port ?? 3001;
+  const authDb = openAuthDatabase(options.dbPath);
+  const authService = new AuthService(authDb.db);
+  const resolveRemoteAddress =
+    options.resolveRemoteAddress ?? ((req: IncomingMessage) => req.socket?.remoteAddress);
+
   const roomManager = new RoomManager({
     registry: options.registry,
     maxBotStepsPerTurn: options.maxBotStepsPerTurn,
@@ -161,6 +157,22 @@ export async function createFactoryServer(
         bindSeatSocket(ws, res.roomCode, res.seat.playerId);
         sendWsMessage(ws, res.seat);
         broadcastToRoom(res.roomCode, res.roomState);
+        return;
+      }
+      case 'SELECT_GAME': {
+        const session = requireRoomSession(ws, msg.roomCode);
+        if (!session) return;
+        const res = roomManager.selectGame({
+          roomCode: session.roomCode,
+          actorId: session.playerId,
+          gameId: msg.gameId,
+          botSeats: msg.botSeats,
+        });
+        if (!res.ok) {
+          sendWsMessage(ws, res.error);
+          return;
+        }
+        broadcastToRoom(session.roomCode, res.roomState);
         return;
       }
       case 'JOIN_ROOM': {
@@ -250,24 +262,12 @@ export async function createFactoryServer(
     }
   };
 
-  const httpServer = http.createServer((req, res) => {
-    const pathname = parseUrlPathname(req.url);
-    if (pathname === '/health') {
-      sendHealthResponse(req, res);
-      return;
-    }
-    if (!options.staticDir) {
-      res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({ error: 'Not Found' }));
-      return;
-    }
-    void serveStaticOrSpa(options.staticDir, req, res).catch(() => {
-      if (!res.headersSent) {
-        res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
-        res.end('Internal Server Error');
-      }
-    });
+  const httpHandler = createHttpRequestHandler({
+    authService,
+    staticDir: options.staticDir,
+    resolveRemoteAddress,
   });
+  const httpServer = http.createServer(httpHandler);
 
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_WS_PAYLOAD_BYTES });
 
@@ -303,7 +303,7 @@ export async function createFactoryServer(
     };
     socket.on('error', onSocketError);
 
-    const pathname = parseUrlPathname(request.url);
+    const pathname = parseUpgradePathname(request.url);
     if (pathname !== '/ws') {
       socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
       socket.destroy();
@@ -352,20 +352,25 @@ export async function createFactoryServer(
     });
   });
 
-  await new Promise<void>((resolve, reject) => {
-    const onError = (err: Error) => {
-      httpServer.removeListener('listening', onListening);
-      wss.close();
-      reject(err);
-    };
-    const onListening = () => {
-      httpServer.removeListener('error', onError);
-      resolve();
-    };
-    httpServer.once('error', onError);
-    httpServer.once('listening', onListening);
-    httpServer.listen(requestedPort, host);
-  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const onError = (err: Error) => {
+        httpServer.removeListener('listening', onListening);
+        wss.close();
+        reject(err);
+      };
+      const onListening = () => {
+        httpServer.removeListener('error', onError);
+        resolve();
+      };
+      httpServer.once('error', onError);
+      httpServer.once('listening', onListening);
+      httpServer.listen(requestedPort, host);
+    });
+  } catch (err) {
+    authDb.close();
+    throw err;
+  }
 
   const address = httpServer.address() as AddressInfo | null;
   const boundPort = address?.port ?? requestedPort;
@@ -374,18 +379,22 @@ export async function createFactoryServer(
   const close = (): Promise<void> => {
     if (closePromise) return closePromise;
     closePromise = (async () => {
-      for (const client of wss.clients) {
-        socketToSession.delete(client);
-        client.terminate();
+      try {
+        for (const client of wss.clients) {
+          socketToSession.delete(client);
+          client.terminate();
+        }
+        roomSockets.clear();
+        await new Promise<void>((resolve) => {
+          wss.close(() => resolve());
+        });
+        httpServer.closeAllConnections?.();
+        await new Promise<void>((resolve, reject) => {
+          httpServer.close((err) => (err ? reject(err) : resolve()));
+        });
+      } finally {
+        authDb.close();
       }
-      roomSockets.clear();
-      await new Promise<void>((resolve) => {
-        wss.close(() => resolve());
-      });
-      httpServer.closeAllConnections?.();
-      await new Promise<void>((resolve, reject) => {
-        httpServer.close((err) => (err ? reject(err) : resolve()));
-      });
     })();
     return closePromise;
   };
@@ -396,6 +405,8 @@ export async function createFactoryServer(
     port: boundPort,
     host,
     roomManager,
+    authService,
+    dbPath: authDb.dbPath,
     close,
   };
 }

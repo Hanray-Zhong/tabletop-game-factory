@@ -4,9 +4,10 @@ import {
   exportReplaySnapshot,
   type GameAction,
 } from '@factory/core';
-import type { ActionRejectedMessage, RoomStateMessage } from './protocol.js';
-import type { GameRegistry } from './registry.js';
+import type { ActionRejectedMessage, RoomMode, RoomStateMessage } from './protocol.js';
+import type { ErasedGameDefinition, GameRegistry } from './registry.js';
 import {
+  allocateNextPlayerId,
   buildGameView,
   buildHumanViews,
   buildRoomState,
@@ -14,6 +15,8 @@ import {
   generateSeatToken,
   makeError,
   normalizeRoomCode,
+  rebuildSeatsWithBots,
+  resolveTargetBotCount,
   tokensMatch,
   type CreateRoomResult,
   type DispatchActionResult,
@@ -23,6 +26,7 @@ import {
   type RoomManagerOptions,
   type RoomRecord,
   type RoomSeatRecord,
+  type SelectGameResult,
   type StartGameResult,
 } from './room-helpers.js';
 
@@ -33,6 +37,7 @@ export type {
   ReconnectResult,
   RequestReplayResult,
   RoomManagerOptions,
+  SelectGameResult,
   StartGameResult,
 } from './room-helpers.js';
 
@@ -40,9 +45,10 @@ const ROOM_CODE_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
 const ROOM_CODE_LENGTH = 6;
 const DEFAULT_MAX_BOT_STEPS_PER_TURN = 200;
 const DEFAULT_MAX_ROOM_CODE_ATTEMPTS = 100;
+const MAX_LOBBY_SEATS_WITHOUT_GAME = 16;
 
 /**
- * Authoritative room state machine managing room codes, seats, bots, and hidden-info projection.
+ * Authoritative room state machine managing room codes, lobby game selection, seats, bots, and views.
  */
 export class RoomManager {
   private readonly registry: GameRegistry;
@@ -71,23 +77,31 @@ export class RoomManager {
   }
 
   createRoom(input: {
-    gameId: string;
+    gameId?: string;
+    mode?: RoomMode;
     nickname: string;
     botSeats?: number;
     seed?: string;
   }): CreateRoomResult {
-    const def = this.registry.get(input.gameId);
-    if (!def) {
-      return { ok: false, error: makeError('UNKNOWN_GAME', `Unknown gameId "${input.gameId}"`) };
+    let def: ErasedGameDefinition | null = null;
+    if (input.gameId !== undefined) {
+      const found = this.registry.get(input.gameId);
+      if (!found) {
+        return { ok: false, error: makeError('UNKNOWN_GAME', `Unknown gameId "${input.gameId}"`) };
+      }
+      def = found;
     }
 
     const botSeats = input.botSeats ?? 0;
-    if (!Number.isInteger(botSeats) || botSeats < 0 || 1 + botSeats > def.maxPlayers) {
+    const maxAllowedTotal = def ? def.maxPlayers : MAX_LOBBY_SEATS_WITHOUT_GAME;
+    if (!Number.isInteger(botSeats) || botSeats < 0 || 1 + botSeats > maxAllowedTotal) {
       return {
         ok: false,
         error: makeError(
           'INVALID_BOT_SEATS',
-          `botSeats (${botSeats}) invalid for game "${def.id}" with maxPlayers=${def.maxPlayers}`,
+          def
+            ? `botSeats (${botSeats}) invalid for game "${def.id}" with maxPlayers=${def.maxPlayers}`
+            : `botSeats (${botSeats}) exceeds maximum lobby capacity (${maxAllowedTotal})`,
         ),
       };
     }
@@ -101,31 +115,21 @@ export class RoomManager {
     }
 
     const hostToken = generateSeatToken();
-    const seats: RoomSeatRecord[] = [
-      {
-        playerId: 'p1',
-        nickname: input.nickname,
-        isBot: false,
-        connected: true,
-        isHost: true,
-        seatToken: hostToken,
-      },
-    ];
-    for (let i = 0; i < botSeats; i += 1) {
-      seats.push({
-        playerId: `p${i + 2}`,
-        nickname: `Bot ${i + 2}`,
-        isBot: true,
-        connected: true,
-        isHost: false,
-        seatToken: null,
-      });
-    }
+    const hostSeat: RoomSeatRecord = {
+      playerId: 'p1',
+      nickname: input.nickname,
+      isBot: false,
+      connected: true,
+      isHost: true,
+      seatToken: hostToken,
+    };
+    const seats = rebuildSeatsWithBots([hostSeat], botSeats);
 
     const room: RoomRecord = {
       roomCode,
-      gameId: def.id,
+      gameId: def ? def.id : null,
       def,
+      mode: input.mode ?? 'online',
       status: 'WAITING',
       seed: input.seed ?? crypto.randomBytes(16).toString('hex'),
       seats,
@@ -140,11 +144,56 @@ export class RoomManager {
       seat: {
         type: 'ROOM_JOINED',
         roomCode,
-        gameId: def.id,
+        gameId: room.gameId,
         playerId: 'p1',
         seatToken: hostToken,
         isHost: true,
       },
+      roomState: buildRoomState(room),
+    };
+  }
+
+  selectGame(input: {
+    roomCode: string;
+    actorId: string;
+    gameId: string;
+    botSeats?: number;
+  }): SelectGameResult {
+    const room = this.rooms.get(normalizeRoomCode(input.roomCode));
+    if (!room) {
+      return { ok: false, error: makeError('ROOM_NOT_FOUND', 'Room not found') };
+    }
+    const actorSeat = room.seats.find((s) => s.playerId === input.actorId && !s.isBot);
+    if (!actorSeat) {
+      return { ok: false, error: makeError('UNAUTHORIZED_SEAT', 'Seat not found in room') };
+    }
+    if (!actorSeat.isHost) {
+      return { ok: false, error: makeError('NOT_HOST', 'Only the room host can select a game') };
+    }
+    if (room.status !== 'WAITING') {
+      return {
+        ok: false,
+        error: makeError('GAME_ALREADY_STARTED', 'Cannot select game after the game has started'),
+      };
+    }
+
+    const def = this.registry.get(input.gameId);
+    if (!def) {
+      return { ok: false, error: makeError('UNKNOWN_GAME', `Unknown gameId "${input.gameId}"`) };
+    }
+
+    const humanSeats = room.seats.filter((seat) => !seat.isBot);
+    const botPlan = resolveTargetBotCount(room, def, humanSeats.length, input.botSeats);
+    if (!botPlan.ok) {
+      return botPlan;
+    }
+
+    room.gameId = def.id;
+    room.def = def;
+    room.seats = rebuildSeatsWithBots(humanSeats, botPlan.botCount);
+
+    return {
+      ok: true,
       roomState: buildRoomState(room),
     };
   }
@@ -160,11 +209,12 @@ export class RoomManager {
         error: makeError('ROOM_NOT_JOINABLE', 'Cannot join a room after the game has started'),
       };
     }
-    if (room.seats.length >= room.def.maxPlayers) {
+    const maxPlayers = room.def ? room.def.maxPlayers : MAX_LOBBY_SEATS_WITHOUT_GAME;
+    if (room.seats.length >= maxPlayers) {
       return { ok: false, error: makeError('ROOM_FULL', 'Room is already full') };
     }
 
-    const playerId = `p${room.seats.length + 1}`;
+    const playerId = allocateNextPlayerId(room.seats);
     const seatToken = generateSeatToken();
     room.seats.push({
       playerId,
@@ -256,6 +306,12 @@ export class RoomManager {
         error: makeError('GAME_ALREADY_STARTED', 'Game has already been started'),
       };
     }
+    if (room.def === null || room.gameId === null) {
+      return {
+        ok: false,
+        error: makeError('GAME_NOT_SELECTED', 'No game has been selected for this room'),
+      };
+    }
     if (room.seats.length < room.def.minPlayers || room.seats.length > room.def.maxPlayers) {
       return {
         ok: false,
@@ -310,7 +366,7 @@ export class RoomManager {
     if (!actorSeat) {
       return { kind: 'error', error: makeError('UNAUTHORIZED_SEAT', 'Seat not found in room') };
     }
-    if (room.status === 'WAITING' || room.state === null) {
+    if (room.status === 'WAITING' || room.state === null || room.def === null) {
       return { kind: 'error', error: makeError('GAME_NOT_STARTED', 'Game has not started yet') };
     }
 
@@ -373,7 +429,7 @@ export class RoomManager {
     if (!actorSeat) {
       return { ok: false, error: makeError('UNAUTHORIZED_SEAT', 'Seat not found in room') };
     }
-    if (room.state === null) {
+    if (room.state === null || room.gameId === null) {
       return { ok: false, error: makeError('GAME_NOT_STARTED', 'Game has not started yet') };
     }
 

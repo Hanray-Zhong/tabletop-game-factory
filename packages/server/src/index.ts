@@ -6,6 +6,7 @@ export {
   JoinRoomMessageSchema,
   ReconnectMessageSchema,
   RequestReplayMessageSchema,
+  SelectGameMessageSchema,
   StartGameMessageSchema,
   parseClientMessage,
   type ActionRejectedMessage,
@@ -14,6 +15,7 @@ export {
   type GameViewMessage,
   type ReplayDataMessage,
   type RoomJoinedMessage,
+  type RoomMode,
   type RoomSeatInfo,
   type RoomStateMessage,
   type RoomStatus,
@@ -35,6 +37,7 @@ export {
   type ReconnectResult,
   type RequestReplayResult,
   type RoomManagerOptions,
+  type SelectGameResult,
   type StartGameResult,
 } from './room-manager.js';
 
@@ -43,3 +46,6 @@ export {
   type FactoryServer,
   type FactoryServerOptions,
 } from './ws-server.js';
+
+export { AuthService, type UserProfile } from './auth/auth-service.js';
+export { openAuthDatabase, resolveDefaultDbPath, type AuthDatabase } from './auth/db.js';
