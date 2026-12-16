@@ -32,6 +32,10 @@ function assertHiddenIdsAbsent(
   secretIds: readonly string[],
 ): void {
   expect(frames.length, `${label} should have captured WebSocket frames`).toBeGreaterThan(0);
+  expect(
+    frames.some((frame) => frame.includes('"GAME_VIEW"')),
+    `${label} should have captured GAME_VIEW WebSocket frame(s)`,
+  ).toBe(true);
   for (const secretId of secretIds) {
     for (const frame of frames) {
       expect(frame, `${label} WS frame leaked ${secretId}`).not.toContain(secretId);
@@ -158,6 +162,7 @@ test('unified /rooms lobby SELECT_GAME -> 1B full-viewport multiplayer isolates 
     await expect(pageA.getByTestId('game-phase')).toHaveAttribute('data-phase', 'ROLL');
     await expect(pageA.getByTestId('game-phase')).toContainText('第 2 / 8 轮');
     await expect(pageB.getByTestId('game-active-player')).toHaveText('p1');
+    await expect(pageB.getByTestId('game-phase')).toHaveAttribute('data-phase', 'ROLL');
     await expect(pageB.getByTestId('game-phase')).toContainText('第 2 / 8 轮');
 
     assertHiddenIdsAbsent('Page A (post-turns)', framesA, await pageA.locator('body').innerHTML(), handIdsB);

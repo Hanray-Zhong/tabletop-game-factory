@@ -173,6 +173,7 @@ test('1B full-viewport stage, mid-game hot-swap preserving MAIN, full-card anti-
     await expectLoadedImage(page.getByTestId('card-full-img').first());
     await expect(page.getByTestId('card-overlay-title')).toHaveCount(0);
     await expect(page.getByTestId('card-artwork-img')).toHaveCount(0);
+    expect(await collectHandInstanceIds(page)).toEqual(handIdsBefore);
 
     const firstCard = page.locator('[data-testid^="game-hand-card-"]').first();
     const firstAria = (await firstCard.getAttribute('aria-label')) ?? '';
@@ -251,14 +252,13 @@ test('1B full-viewport stage, mid-game hot-swap preserving MAIN, full-card anti-
     expect(sawPlaceholderCard).toBe(true);
 
     // Inspect CARD_01 in CardInspector to confirm mixed packed ICON_ATK <img> + omitted TOKEN_RES <svg>
-    if (packedInspectInstanceId) {
-      await page.getByTestId(`card-inspect-btn-${packedInspectInstanceId}`).click();
-      const partialInspector = page.getByTestId('card-inspector');
-      await expect(partialInspector).toBeVisible();
-      await expectLoadedImage(partialInspector.locator('img[data-slot-id="ICON_ATK"]'));
-      await expect(partialInspector.locator('svg[data-slot-id="TOKEN_RES"]')).toBeVisible();
-      await page.getByTestId('close-card-inspector').click();
-    }
+    expect(packedInspectInstanceId).toBeTruthy();
+    await page.getByTestId(`card-inspect-btn-${packedInspectInstanceId!}`).click();
+    const partialInspector = page.getByTestId('card-inspector');
+    await expect(partialInspector).toBeVisible();
+    await expectLoadedImage(partialInspector.locator('img[data-slot-id="ICON_ATK"]'));
+    await expect(partialInspector.locator('svg[data-slot-id="TOKEN_RES"]')).toBeVisible();
+    await page.getByTestId('close-card-inspector').click();
 
     // 6. Tampered .tgp SHA-256 rejection keeps partial50 active, then uninstall returns to placeholder
     await page.getByTestId('game-open-asset-manager').click();
