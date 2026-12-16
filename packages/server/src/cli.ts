@@ -4,10 +4,22 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createDefaultGameRegistry } from './registry.js';
 import { createFactoryServer, type FactoryServer } from './ws-server.js';
 
+export interface CliStartOptions {
+  env?: NodeJS.ProcessEnv;
+  registerSignalHandlers?: boolean;
+}
+
 function resolveDefaultStaticDir(): string | undefined {
   const currentDir = path.dirname(fileURLToPath(import.meta.url));
   const candidate = path.resolve(currentDir, '../../portal/dist');
   return fs.existsSync(candidate) ? candidate : undefined;
+}
+
+function resolveStaticDir(rawStaticDir: string | undefined): string | undefined {
+  if (rawStaticDir !== undefined) {
+    return rawStaticDir.trim() === '' ? undefined : path.resolve(rawStaticDir);
+  }
+  return resolveDefaultStaticDir();
 }
 
 function parsePort(rawPort: string | undefined): number {
@@ -22,12 +34,11 @@ function parsePort(rawPort: string | undefined): number {
 /**
  * Starts the @factory/server CLI process and hooks SIGINT/SIGTERM graceful shutdown.
  */
-export async function startCliServer(): Promise<FactoryServer> {
-  const port = parsePort(process.env.PORT);
-  const host = process.env.HOST || '127.0.0.1';
-  const staticDir = process.env.STATIC_DIR
-    ? path.resolve(process.env.STATIC_DIR)
-    : resolveDefaultStaticDir();
+export async function startCliServer(options: CliStartOptions = {}): Promise<FactoryServer> {
+  const env = options.env ?? process.env;
+  const port = parsePort(env.PORT);
+  const host = env.HOST || '127.0.0.1';
+  const staticDir = resolveStaticDir(env.STATIC_DIR);
 
   const server = await createFactoryServer({
     registry: createDefaultGameRegistry(),
@@ -36,18 +47,30 @@ export async function startCliServer(): Promise<FactoryServer> {
     host,
   });
 
-  const shutdown = async () => {
-    await server.close();
+  const originalClose = server.close;
+  let cleanupSignals = () => {};
+
+  const wrappedClose = async (): Promise<void> => {
+    cleanupSignals();
+    await originalClose();
   };
 
-  process.once('SIGINT', () => {
-    void shutdown();
-  });
-  process.once('SIGTERM', () => {
-    void shutdown();
-  });
+  if (options.registerSignalHandlers !== false) {
+    const onSignal = () => {
+      void wrappedClose();
+    };
+    process.once('SIGINT', onSignal);
+    process.once('SIGTERM', onSignal);
+    cleanupSignals = () => {
+      process.removeListener('SIGINT', onSignal);
+      process.removeListener('SIGTERM', onSignal);
+    };
+  }
 
-  return server;
+  return {
+    ...server,
+    close: wrappedClose,
+  };
 }
 
 const isEntrypoint =

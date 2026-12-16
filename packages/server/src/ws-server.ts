@@ -35,8 +35,11 @@ interface SocketSession {
 }
 
 function sendWsMessage(ws: WebSocket, message: ServerMessage): void {
-  if (ws.readyState === WebSocket.OPEN) {
+  if (ws.readyState !== WebSocket.OPEN) return;
+  try {
     ws.send(JSON.stringify(message));
+  } catch {
+    ws.terminate();
   }
 }
 
@@ -268,7 +271,38 @@ export async function createFactoryServer(
 
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_WS_PAYLOAD_BYTES });
 
+  const detachSocket = (ws: WebSocket): void => {
+    const session = socketToSession.get(ws);
+    if (!session) return;
+    socketToSession.delete(ws);
+    const map = roomSockets.get(session.roomCode);
+    if (map?.get(session.playerId) === ws) {
+      map.delete(session.playerId);
+      const updatedRoomState = roomManager.setSeatConnected(
+        session.roomCode,
+        session.playerId,
+        false,
+      );
+      if (updatedRoomState) {
+        broadcastToRoom(session.roomCode, updatedRoomState);
+      }
+    }
+  };
+
+  httpServer.on('clientError', (_err, socket) => {
+    if (!socket.destroyed) {
+      socket.destroy();
+    }
+  });
+
   httpServer.on('upgrade', (request, socket, head) => {
+    const onSocketError = () => {
+      if (!socket.destroyed) {
+        socket.destroy();
+      }
+    };
+    socket.on('error', onSocketError);
+
     const pathname = parseUrlPathname(request.url);
     if (pathname !== '/ws') {
       socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
@@ -276,11 +310,21 @@ export async function createFactoryServer(
       return;
     }
     wss.handleUpgrade(request, socket, head, (ws) => {
+      socket.removeListener('error', onSocketError);
       wss.emit('connection', ws, request);
     });
   });
 
+  wss.on('error', () => {
+    // Isolate WebSocketServer-level errors to keep HTTP/remaining sockets alive.
+  });
+
   wss.on('connection', (ws) => {
+    ws.on('error', () => {
+      detachSocket(ws);
+      ws.terminate();
+    });
+
     ws.on('message', (data) => {
       const rawText = typeof data === 'string' ? data : data.toString('utf8');
       let rawJson: unknown;
@@ -295,25 +339,16 @@ export async function createFactoryServer(
         sendError(ws, 'INVALID_MESSAGE', parsed.error.issues[0]?.message ?? 'Invalid message');
         return;
       }
-      handleClientMessage(ws, parsed.data);
+      try {
+        handleClientMessage(ws, parsed.data);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        sendError(ws, 'INTERNAL_ERROR', msg);
+      }
     });
 
     ws.on('close', () => {
-      const session = socketToSession.get(ws);
-      if (!session) return;
-      socketToSession.delete(ws);
-      const map = roomSockets.get(session.roomCode);
-      if (map?.get(session.playerId) === ws) {
-        map.delete(session.playerId);
-        const updatedRoomState = roomManager.setSeatConnected(
-          session.roomCode,
-          session.playerId,
-          false,
-        );
-        if (updatedRoomState) {
-          broadcastToRoom(session.roomCode, updatedRoomState);
-        }
-      }
+      detachSocket(ws);
     });
   });
 

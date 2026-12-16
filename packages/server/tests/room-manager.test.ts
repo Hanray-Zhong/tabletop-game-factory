@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { verifyReplay, type GameDefinition } from '@factory/core';
+import { computeStateHash, verifyReplay, type GameDefinition } from '@factory/core';
 import { referenceDuelDefinition, type ReferenceDuelView } from '@game/reference-duel-rules';
 import {
   ClientMessageSchema,
@@ -229,5 +229,108 @@ describe('RoomManager authoritative validation, hidden-info isolation & seatToke
     const started = cappedManager.startGame({ roomCode: room.roomCode, actorId: 'p1' });
     if (!started.ok) throw new Error(started.error.message);
     expect((started.views[0]?.view as { count: number }).count).toBe(7);
+  });
+
+  it('isolates exceptions in GameDefinition hooks and rolls back room state atomically', () => {
+    let throwInView = false;
+    let throwInBotStep = false;
+
+    const flakyDef: GameDefinition<
+      { count: number },
+      { type: string },
+      { count: number }
+    > = {
+      id: 'flaky-game',
+      minPlayers: 2,
+      maxPlayers: 2,
+      createInitialState: () => ({ count: 0 }),
+      getActivePlayerId: (state) => (state.count % 2 === 0 ? 'p1' : 'p2'),
+      getOutcome: () => null,
+      validateAction: () => ({ valid: true }),
+      getLegalActions: () => [{ type: 'INC' }],
+      applyAction: (state, _action, actorId) => {
+        if (throwInBotStep && actorId === 'p2') {
+          throw new Error('bot step exploded');
+        }
+        return {
+          state: { count: state.count + 1 },
+          events: [],
+        };
+      },
+      projectPlayerView: (state) => {
+        if (throwInView) {
+          throw new Error('view projection exploded');
+        }
+        return { count: state.count };
+      },
+    };
+
+    const registry = createGameRegistry().register(flakyDef);
+    const manager = new RoomManager({ registry });
+    const created = manager.createRoom({
+      gameId: 'flaky-game',
+      nickname: 'Alice',
+      botSeats: 1,
+      seed: 'flaky-seed',
+    });
+    if (!created.ok) throw new Error(created.error.message);
+
+    // 1. Throwing in startGame's projectPlayerView rolls back status to WAITING
+    throwInView = true;
+    const failedStart = manager.startGame({ roomCode: created.roomCode, actorId: 'p1' });
+    expect(failedStart.ok).toBe(false);
+    if (!failedStart.ok) {
+      expect(failedStart.error.code).toBe('INTERNAL_ERROR');
+      expect(failedStart.error.message).toContain('view projection exploded');
+    }
+    expect(manager.getRoomState(created.roomCode)?.status).toBe('WAITING');
+
+    // 2. Clean startGame succeeds
+    throwInView = false;
+    const okStart = manager.startGame({ roomCode: created.roomCode, actorId: 'p1' });
+    expect(okStart.ok).toBe(true);
+    const initialHash = computeStateHash({ count: 0 });
+
+    // 3. Throwing mid-turn during Bot step rolls back BOTH human action and bot turn
+    throwInBotStep = true;
+    const failedDispatch = manager.dispatchAction({
+      roomCode: created.roomCode,
+      actorId: 'p1',
+      action: { type: 'INC' },
+    });
+    expect(failedDispatch.kind).toBe('error');
+    if (failedDispatch.kind === 'error') {
+      expect(failedDispatch.error.code).toBe('INTERNAL_ERROR');
+      expect(failedDispatch.error.message).toContain('bot step exploded');
+    }
+    expect(manager.getRoomState(created.roomCode)?.status).toBe('PLAYING');
+
+    const replayAfterRollback = manager.requestReplay({
+      roomCode: created.roomCode,
+      actorId: 'p1',
+    });
+    expect(replayAfterRollback.ok).toBe(true);
+    if (replayAfterRollback.ok) {
+      expect(replayAfterRollback.replay.snapshot.actionLog).toEqual([]);
+      expect(replayAfterRollback.replay.snapshot.finalStateHash).toBe(initialHash);
+    }
+
+    // 4. Throwing in requestReplay (e.g. data:image URI in action.type rejected by exportReplaySnapshot)
+    //    returns structured INTERNAL_ERROR
+    throwInBotStep = false;
+    const okDispatch = manager.dispatchAction({
+      roomCode: created.roomCode,
+      actorId: 'p1',
+      action: { type: 'INC:data:image/png;base64,abc' },
+    });
+    expect(okDispatch.kind).toBe('applied');
+    const failedReplay = manager.requestReplay({
+      roomCode: created.roomCode,
+      actorId: 'p1',
+    });
+    expect(failedReplay.ok).toBe(false);
+    if (!failedReplay.ok) {
+      expect(failedReplay.error.code).toBe('INTERNAL_ERROR');
+    }
   });
 });

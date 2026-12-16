@@ -1,16 +1,16 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import WebSocket from 'ws';
-import { verifyReplay } from '@factory/core';
+import { verifyReplay, type GameDefinition } from '@factory/core';
 import { referenceDuelDefinition, type ReferenceDuelView } from '@game/reference-duel-rules';
+import { startCliServer } from '../src/cli.js';
 import {
   createDefaultGameRegistry,
   createFactoryServer,
+  createGameRegistry,
   type FactoryServer,
   type ServerMessage,
 } from '../src/index.js';
@@ -55,8 +55,15 @@ async function connectClient(port: number, wsPath = '/ws'): Promise<TestWsClient
   });
 
   await new Promise<void>((resolve, reject) => {
-    ws.once('open', () => resolve());
-    ws.once('error', (err) => reject(err));
+    const onOpenError = (err: Error) => reject(err);
+    ws.once('open', () => {
+      ws.removeListener('error', onOpenError);
+      ws.on('error', () => {
+        // Ignore client-side ECONNRESET when server terminates an abusive connection.
+      });
+      resolve();
+    });
+    ws.once('error', onOpenError);
   });
 
   const client: TestWsClient = {
@@ -91,7 +98,9 @@ async function connectClient(port: number, wsPath = '/ws'): Promise<TestWsClient
       if (ws.readyState === WebSocket.CLOSED) return;
       await new Promise<void>((resolve) => {
         ws.once('close', () => resolve());
-        ws.close();
+        if (ws.readyState !== WebSocket.CLOSING) {
+          ws.close();
+        }
       });
     },
   };
@@ -384,7 +393,7 @@ describe('WebSocket authoritative server (Review Focus #2 & #3)', () => {
     expect(jsonErr.code).toBe('INVALID_JSON');
   });
 
-  it('supersedes an open socket on RECONNECT without flapping connected=false and cleanly stops CLI on SIGTERM', async () => {
+  it('supersedes an open socket on RECONNECT without flapping connected=false', async () => {
     const server = await createFactoryServer({
       registry: createDefaultGameRegistry(),
       port: 0,
@@ -418,49 +427,111 @@ describe('WebSocket authoritative server (Review Focus #2 & #3)', () => {
     // Wait a tick and verify p1 remained connected=true
     await new Promise((r) => setTimeout(r, 30));
     expect(server.roomManager.getRoomState(joined.roomCode)?.seats.find((s) => s.playerId === 'p1')?.connected).toBe(true);
+  });
 
-    // Smoke-test built dist/cli.js startup and SIGTERM graceful exit
-    const testDir = path.dirname(fileURLToPath(import.meta.url));
-    const cliDistPath = path.resolve(testDir, '../dist/cli.js');
-    const child = spawn(process.execPath, [cliDistPath], {
-      env: { ...process.env, PORT: '0', HOST: '127.0.0.1', STATIC_DIR: '' },
-      stdio: ['ignore', 'pipe', 'pipe'],
+  it('survives oversized (> 256 KB) WebSocket payloads and unexpected WS handler errors without crashing', async () => {
+    const throwingDef: GameDefinition<{ ok: boolean }, { type: 'THROW_NOW' }, { ok: boolean }> = {
+      id: 'ws-throw-game',
+      minPlayers: 1,
+      maxPlayers: 2,
+      createInitialState: () => ({ ok: true }),
+      getActivePlayerId: () => 'p1',
+      getOutcome: () => null,
+      validateAction: () => ({ valid: true }),
+      getLegalActions: () => [{ type: 'THROW_NOW' }],
+      applyAction: () => {
+        throw new Error('unexpected apply boom');
+      },
+      projectPlayerView: () => {
+        throw new Error('unexpected view boom');
+      },
+    };
+    const registry = createGameRegistry().register(referenceDuelDefinition).register(throwingDef);
+    const server = await createFactoryServer({
+      registry,
+      port: 0,
+      host: '127.0.0.1',
     });
+    activeServers.push(server);
 
-    try {
-      const listeningLine = await new Promise<string>((resolve, reject) => {
-        let buffer = '';
-        const timer = setTimeout(() => reject(new Error(`CLI startup timeout; stdout="${buffer}"`)), 4000);
-        child.stdout.on('data', (chunk: Buffer) => {
-          buffer += chunk.toString('utf8');
-          const match = buffer.match(/http:\/\/127\.0\.0\.1:(\d+)/);
-          if (match) {
-            clearTimeout(timer);
-            resolve(match[1] ?? '');
-          }
-        });
-        child.once('exit', (code) => {
-          clearTimeout(timer);
-          reject(new Error(`CLI exited prematurely with code ${String(code)}`));
-        });
-      });
+    const wsHealthy = await connectClient(server.port);
+    const wsEvil = await connectClient(server.port);
 
-      const cliPort = Number(listeningLine);
-      expect(cliPort).toBeGreaterThan(0);
-      const res = await fetch(`http://127.0.0.1:${cliPort}/health`);
-      expect(res.status).toBe(200);
-      expect(await res.json()).toEqual({ ok: true });
+    wsHealthy.sendJson({ type: 'CREATE_ROOM', gameId: 'reference-duel', nickname: 'SafeUser' });
+    const joined = await wsHealthy.nextMessage((m) => m.type === 'ROOM_JOINED');
+    expect(joined.type).toBe('ROOM_JOINED');
 
-      const exitPromise = new Promise<number | null>((resolve) => {
-        child.once('exit', (code) => resolve(code));
-      });
-      child.kill('SIGTERM');
-      const exitCode = await exitPromise;
-      expect(exitCode).toBe(0);
-    } finally {
-      if (child.exitCode === null && child.signalCode === null) {
-        child.kill('SIGKILL');
-      }
-    }
+    // Trigger maxPayload violation (> 256 * 1024 bytes) on wsEvil
+    const evilClosePromise = new Promise<number>((resolve) => {
+      wsEvil.ws.once('close', (code) => resolve(code));
+    });
+    wsEvil.ws.send('x'.repeat(300 * 1024));
+    const evilCloseCode = await evilClosePromise;
+    expect(evilCloseCode).toBeGreaterThanOrEqual(1000);
+
+    // Server must still serve /health and healthy clients
+    const healthRes = await fetch(`http://127.0.0.1:${server.port}/health`);
+    expect(healthRes.status).toBe(200);
+    expect(await healthRes.json()).toEqual({ ok: true });
+
+    const wsSecond = await connectClient(server.port);
+    if (joined.type !== 'ROOM_JOINED') throw new Error('Expected ROOM_JOINED');
+    wsSecond.sendJson({ type: 'JOIN_ROOM', roomCode: joined.roomCode, nickname: 'Peer' });
+    const peerJoined = await wsSecond.nextMessage((m) => m.type === 'ROOM_JOINED');
+    expect(peerJoined.type).toBe('ROOM_JOINED');
+
+    // Throwing GameDefinition over WS returns structured INTERNAL_ERROR and keeps server alive
+    const wsThrow = await connectClient(server.port);
+    wsThrow.sendJson({ type: 'CREATE_ROOM', gameId: 'ws-throw-game', nickname: 'ThrowTester' });
+    const throwRoom = await wsThrow.nextMessage((m) => m.type === 'ROOM_JOINED');
+    if (throwRoom.type !== 'ROOM_JOINED') throw new Error('Expected ROOM_JOINED');
+    wsThrow.sendJson({ type: 'START_GAME', roomCode: throwRoom.roomCode });
+    const errMsg = await wsThrow.nextMessage((m) => m.type === 'ERROR');
+    if (errMsg.type !== 'ERROR') throw new Error('Expected ERROR');
+    expect(errMsg.code).toBe('INTERNAL_ERROR');
+  });
+
+  it('starts CLI server directly via startCliServer, honors STATIC_DIR empty vs path, and cleans up signal listeners', async () => {
+    const staticDir = await fs.mkdtemp(path.join(os.tmpdir(), 'factory-cli-static-'));
+    tempDirs.push(staticDir);
+    await fs.writeFile(path.join(staticDir, 'index.html'), '<html>CLI SPA</html>', 'utf8');
+
+    const baseSigInt = process.listenerCount('SIGINT');
+    const baseSigTerm = process.listenerCount('SIGTERM');
+
+    // Empty STATIC_DIR explicitly disables static hosting even if portal/dist exists
+    const cliDisabledStatic = await startCliServer({
+      env: { PORT: '0', HOST: '127.0.0.1', STATIC_DIR: '' },
+    });
+    activeServers.push(cliDisabledStatic);
+
+    expect(cliDisabledStatic.port).toBeGreaterThan(0);
+    expect(process.listenerCount('SIGINT')).toBe(baseSigInt + 1);
+    expect(process.listenerCount('SIGTERM')).toBe(baseSigTerm + 1);
+
+    const healthDisabled = await fetch(`http://127.0.0.1:${cliDisabledStatic.port}/health`);
+    expect(healthDisabled.status).toBe(200);
+    expect(await healthDisabled.json()).toEqual({ ok: true });
+
+    const rootDisabled = await fetch(`http://127.0.0.1:${cliDisabledStatic.port}/`);
+    expect(rootDisabled.status).toBe(404);
+
+    await cliDisabledStatic.close();
+    expect(process.listenerCount('SIGINT')).toBe(baseSigInt);
+    expect(process.listenerCount('SIGTERM')).toBe(baseSigTerm);
+
+    // Explicit STATIC_DIR serves SPA routes
+    const cliWithStatic = await startCliServer({
+      env: { PORT: '0', HOST: '127.0.0.1', STATIC_DIR: staticDir },
+    });
+    activeServers.push(cliWithStatic);
+
+    const spaRes = await fetch(`http://127.0.0.1:${cliWithStatic.port}/games/reference-duel`);
+    expect(spaRes.status).toBe(200);
+    expect(await spaRes.text()).toContain('CLI SPA');
+
+    await cliWithStatic.close();
+    expect(process.listenerCount('SIGINT')).toBe(baseSigInt);
+    expect(process.listenerCount('SIGTERM')).toBe(baseSigTerm);
   });
 });

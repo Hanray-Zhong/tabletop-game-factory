@@ -205,20 +205,28 @@ export class RoomManager {
       };
     }
 
-    matchedSeat.connected = true;
-    return {
-      ok: true,
-      seat: {
-        type: 'ROOM_JOINED',
-        roomCode: room.roomCode,
-        gameId: room.gameId,
-        playerId: matchedSeat.playerId,
-        seatToken: matchedSeat.seatToken,
-        isHost: matchedSeat.isHost,
-      },
-      roomState: buildRoomState(room),
-      gameView: room.state !== null ? buildGameView(room, matchedSeat.playerId) : null,
-    };
+    const prevConnected = matchedSeat.connected;
+    try {
+      matchedSeat.connected = true;
+      const gameView = room.state !== null ? buildGameView(room, matchedSeat.playerId) : null;
+      return {
+        ok: true,
+        seat: {
+          type: 'ROOM_JOINED',
+          roomCode: room.roomCode,
+          gameId: room.gameId,
+          playerId: matchedSeat.playerId,
+          seatToken: matchedSeat.seatToken,
+          isHost: matchedSeat.isHost,
+        },
+        roomState: buildRoomState(room),
+        gameView,
+      };
+    } catch (err) {
+      matchedSeat.connected = prevConnected;
+      const msg = err instanceof Error ? err.message : String(err);
+      return { ok: false, error: makeError('INTERNAL_ERROR', msg) };
+    }
   }
 
   setSeatConnected(roomCode: string, playerId: string, connected: boolean): RoomStateMessage | null {
@@ -258,23 +266,35 @@ export class RoomManager {
       };
     }
 
-    room.state = room.def.createInitialState(
-      { playerIds: room.seats.map((s) => s.playerId) },
-      room.seed,
-    );
-    room.actionLog = [];
-    room.status = 'PLAYING';
-    driveBotTurns(room, this.maxBotStepsPerTurn);
+    const prevState = room.state;
+    const prevActionLog = [...room.actionLog];
+    const prevStatus = room.status;
 
-    if (room.def.getOutcome(room.state) !== null) {
-      room.status = 'FINISHED';
+    try {
+      room.state = room.def.createInitialState(
+        { playerIds: room.seats.map((s) => s.playerId) },
+        room.seed,
+      );
+      room.actionLog = [];
+      room.status = 'PLAYING';
+      driveBotTurns(room, this.maxBotStepsPerTurn);
+
+      if (room.def.getOutcome(room.state) !== null) {
+        room.status = 'FINISHED';
+      }
+
+      return {
+        ok: true,
+        roomState: buildRoomState(room),
+        views: buildHumanViews(room),
+      };
+    } catch (err) {
+      room.state = prevState;
+      room.actionLog = prevActionLog;
+      room.status = prevStatus;
+      const msg = err instanceof Error ? err.message : String(err);
+      return { ok: false, error: makeError('INTERNAL_ERROR', msg) };
     }
-
-    return {
-      ok: true,
-      roomState: buildRoomState(room),
-      views: buildHumanViews(room),
-    };
   }
 
   dispatchAction(input: {
@@ -299,7 +319,7 @@ export class RoomManager {
       validation = room.def.validateAction(room.state, input.action, actorSeat.playerId);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      return { kind: 'error', error: makeError('VALIDATION_FAILED', msg) };
+      return { kind: 'error', error: makeError('INTERNAL_ERROR', msg) };
     }
 
     if (!validation.valid) {
@@ -312,6 +332,10 @@ export class RoomManager {
       return { kind: 'rejected', rejected };
     }
 
+    const prevState = room.state;
+    const prevActionLog = [...room.actionLog];
+    const prevStatus = room.status;
+
     try {
       const applied = room.def.applyAction(room.state, input.action, actorSeat.playerId);
       room.state = applied.state;
@@ -320,21 +344,24 @@ export class RoomManager {
         action: input.action,
         stateHashAfter: computeStateHash(room.state),
       });
+
+      driveBotTurns(room, this.maxBotStepsPerTurn);
+      if (room.def.getOutcome(room.state) !== null) {
+        room.status = 'FINISHED';
+      }
+
+      return {
+        kind: 'applied',
+        roomState: buildRoomState(room),
+        views: buildHumanViews(room),
+      };
     } catch (err) {
+      room.state = prevState;
+      room.actionLog = prevActionLog;
+      room.status = prevStatus;
       const msg = err instanceof Error ? err.message : String(err);
-      return { kind: 'error', error: makeError('APPLY_FAILED', msg) };
+      return { kind: 'error', error: makeError('INTERNAL_ERROR', msg) };
     }
-
-    driveBotTurns(room, this.maxBotStepsPerTurn);
-    if (room.def.getOutcome(room.state) !== null) {
-      room.status = 'FINISHED';
-    }
-
-    return {
-      kind: 'applied',
-      roomState: buildRoomState(room),
-      views: buildHumanViews(room),
-    };
   }
 
   requestReplay(input: { roomCode: string; actorId: string }): RequestReplayResult {
@@ -350,23 +377,28 @@ export class RoomManager {
       return { ok: false, error: makeError('GAME_NOT_STARTED', 'Game has not started yet') };
     }
 
-    const snapshot = exportReplaySnapshot({
-      gameId: room.gameId,
-      config: { playerIds: room.seats.map((s) => s.playerId) },
-      seed: room.seed,
-      actionLog: room.actionLog,
-      finalStateHash: computeStateHash(room.state),
-      activePackMeta: null,
-    });
+    try {
+      const snapshot = exportReplaySnapshot({
+        gameId: room.gameId,
+        config: { playerIds: room.seats.map((s) => s.playerId) },
+        seed: room.seed,
+        actionLog: room.actionLog,
+        finalStateHash: computeStateHash(room.state),
+        activePackMeta: null,
+      });
 
-    return {
-      ok: true,
-      replay: {
-        type: 'REPLAY_DATA',
-        roomCode: room.roomCode,
-        snapshot,
-      },
-    };
+      return {
+        ok: true,
+        replay: {
+          type: 'REPLAY_DATA',
+          roomCode: room.roomCode,
+          snapshot,
+        },
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return { ok: false, error: makeError('INTERNAL_ERROR', msg) };
+    }
   }
 
   getRoomState(roomCode: string): RoomStateMessage | null {
