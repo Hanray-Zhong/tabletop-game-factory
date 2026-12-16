@@ -1,0 +1,466 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs/promises';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import WebSocket from 'ws';
+import { verifyReplay } from '@factory/core';
+import { referenceDuelDefinition, type ReferenceDuelView } from '@game/reference-duel-rules';
+import {
+  createDefaultGameRegistry,
+  createFactoryServer,
+  type FactoryServer,
+  type ServerMessage,
+} from '../src/index.js';
+
+interface TestWsClient {
+  ws: WebSocket;
+  rawMessages: string[];
+  messages: ServerMessage[];
+  sendJson: (payload: unknown) => void;
+  nextMessage: (predicate: (msg: ServerMessage) => boolean, timeoutMs?: number) => Promise<ServerMessage>;
+  close: () => Promise<void>;
+}
+
+const activeServers: FactoryServer[] = [];
+const activeClients: TestWsClient[] = [];
+const tempDirs: string[] = [];
+
+async function connectClient(port: number, wsPath = '/ws'): Promise<TestWsClient> {
+  const ws = new WebSocket(`ws://127.0.0.1:${port}${wsPath}`);
+  const rawMessages: string[] = [];
+  const messages: ServerMessage[] = [];
+  const waiters: Array<{
+    predicate: (msg: ServerMessage) => boolean;
+    resolve: (msg: ServerMessage) => void;
+  }> = [];
+  let readCursor = 0;
+
+  ws.on('message', (data) => {
+    const text = typeof data === 'string' ? data : data.toString('utf8');
+    rawMessages.push(text);
+    const parsed = JSON.parse(text) as ServerMessage;
+    messages.push(parsed);
+
+    for (let i = waiters.length - 1; i >= 0; i -= 1) {
+      const waiter = waiters[i];
+      if (waiter && waiter.predicate(parsed)) {
+        waiters.splice(i, 1);
+        readCursor = messages.length;
+        waiter.resolve(parsed);
+      }
+    }
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    ws.once('open', () => resolve());
+    ws.once('error', (err) => reject(err));
+  });
+
+  const client: TestWsClient = {
+    ws,
+    rawMessages,
+    messages,
+    sendJson(payload: unknown) {
+      ws.send(JSON.stringify(payload));
+    },
+    nextMessage(predicate, timeoutMs = 2000) {
+      for (let i = readCursor; i < messages.length; i += 1) {
+        const msg = messages[i];
+        if (msg && predicate(msg)) {
+          readCursor = i + 1;
+          return Promise.resolve(msg);
+        }
+      }
+      return new Promise<ServerMessage>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          reject(new Error(`Timed out waiting for WebSocket message; received: ${rawMessages.join(' | ')}`));
+        }, timeoutMs);
+        waiters.push({
+          predicate,
+          resolve: (msg) => {
+            clearTimeout(timer);
+            resolve(msg);
+          },
+        });
+      });
+    },
+    async close() {
+      if (ws.readyState === WebSocket.CLOSED) return;
+      await new Promise<void>((resolve) => {
+        ws.once('close', () => resolve());
+        ws.close();
+      });
+    },
+  };
+
+  activeClients.push(client);
+  return client;
+}
+
+async function rawHttpGet(port: number, rawPath: string): Promise<{ status: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      { host: '127.0.0.1', port, method: 'GET', path: rawPath },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (chunk: Buffer) => chunks.push(chunk));
+        res.on('end', () => {
+          resolve({
+            status: res.statusCode ?? 0,
+            body: Buffer.concat(chunks).toString('utf8'),
+          });
+        });
+      },
+    );
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+afterEach(async () => {
+  while (activeClients.length > 0) {
+    const client = activeClients.pop();
+    if (client) await client.close();
+  }
+  while (activeServers.length > 0) {
+    const server = activeServers.pop();
+    if (server) await server.close();
+  }
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+describe('WebSocket authoritative server (Review Focus #2 & #3)', () => {
+  it('isolates hidden hands/decks, blocks spoofed actorId and out-of-turn actions, and enforces seatToken reconnect', async () => {
+    const server = await createFactoryServer({
+      registry: createDefaultGameRegistry(),
+      port: 0,
+      host: '127.0.0.1',
+    });
+    activeServers.push(server);
+
+    const clientA = await connectClient(server.port);
+    const clientB = await connectClient(server.port);
+
+    // 1. Player A creates room, Player B joins, Player A starts
+    clientA.sendJson({
+      type: 'CREATE_ROOM',
+      gameId: 'reference-duel',
+      nickname: 'Alice',
+      seed: 'ws-focus-seed',
+    });
+    const joinedA = await clientA.nextMessage((m) => m.type === 'ROOM_JOINED');
+    if (joinedA.type !== 'ROOM_JOINED') throw new Error('Expected ROOM_JOINED');
+    expect(joinedA.roomCode).toMatch(/^[A-Z0-9]{6}$/);
+    expect(joinedA.playerId).toBe('p1');
+    expect(joinedA.isHost).toBe(true);
+    const roomCode = joinedA.roomCode;
+    const seatTokenA = joinedA.seatToken;
+
+    clientB.sendJson({ type: 'JOIN_ROOM', roomCode, nickname: 'Bob' });
+    const joinedB = await clientB.nextMessage((m) => m.type === 'ROOM_JOINED');
+    if (joinedB.type !== 'ROOM_JOINED') throw new Error('Expected ROOM_JOINED for B');
+    expect(joinedB.playerId).toBe('p2');
+    const seatTokenB = joinedB.seatToken;
+
+    // Neither client's ROOM_STATE leaks the other's seatToken
+    await clientA.nextMessage((m) => m.type === 'ROOM_STATE' && m.seats.length === 2);
+    expect(clientA.rawMessages.join('\n')).not.toContain(seatTokenB);
+    expect(clientB.rawMessages.join('\n')).not.toContain(seatTokenA);
+
+    clientA.sendJson({ type: 'START_GAME', roomCode });
+    const viewMsgA = await clientA.nextMessage((m) => m.type === 'GAME_VIEW');
+    const viewMsgB = await clientB.nextMessage((m) => m.type === 'GAME_VIEW');
+    if (viewMsgA.type !== 'GAME_VIEW' || viewMsgB.type !== 'GAME_VIEW') {
+      throw new Error('Expected GAME_VIEW messages');
+    }
+
+    const viewA = viewMsgA.view as ReferenceDuelView;
+    const viewB = viewMsgB.view as ReferenceDuelView;
+    const handIdsA = viewA.viewerHand.map((c) => c.instanceId);
+    const handIdsB = viewB.viewerHand.map((c) => c.instanceId);
+    expect(handIdsA).toHaveLength(3);
+    expect(handIdsB).toHaveLength(3);
+
+    // 2. Review Focus #2: Player A raw GAME_VIEW frames never contain Player B hand instanceIds or deck order
+    const gameViewRawFramesA = clientA.rawMessages.filter((raw) => raw.includes('"GAME_VIEW"'));
+    expect(gameViewRawFramesA.length).toBeGreaterThan(0);
+    for (const raw of gameViewRawFramesA) {
+      for (const bCardId of handIdsB) {
+        expect(raw).not.toContain(bCardId);
+      }
+      expect(raw).not.toContain('"deck":[');
+      expect(raw).not.toContain('ws-focus-seed');
+    }
+
+    // 3. Review Focus #2: Player B out-of-turn AND spoofed actorId: 'p1' are both rejected with clauseId
+    clientB.sendJson({
+      type: 'DISPATCH_ACTION',
+      roomCode,
+      action: { type: 'ROLL_DIE' },
+    });
+    const outOfTurnMsg = await clientB.nextMessage((m) => m.type === 'ACTION_REJECTED');
+    if (outOfTurnMsg.type !== 'ACTION_REJECTED') throw new Error('Expected ACTION_REJECTED');
+    expect(outOfTurnMsg.clauseId).toBe('R-TURN-01');
+
+    clientB.sendJson({
+      type: 'DISPATCH_ACTION',
+      roomCode,
+      action: { type: 'ROLL_DIE' },
+      actorId: 'p1',
+    });
+    const spoofedRejectMsg = await clientB.nextMessage((m) => m.type === 'ACTION_REJECTED');
+    if (spoofedRejectMsg.type !== 'ACTION_REJECTED') throw new Error('Expected ACTION_REJECTED');
+    expect(spoofedRejectMsg.clauseId).toBe('R-TURN-01');
+
+    // Even if Player A sends spoofed actorId: 'p2', server executes strictly as p1
+    clientA.sendJson({
+      type: 'DISPATCH_ACTION',
+      roomCode,
+      action: { type: 'ROLL_DIE' },
+      actorId: 'p2',
+    });
+    const afterRollA = await clientA.nextMessage((m) => m.type === 'GAME_VIEW');
+    if (afterRollA.type !== 'GAME_VIEW') throw new Error('Expected GAME_VIEW after roll');
+    expect((afterRollA.view as ReferenceDuelView).phase).toBe('MAIN');
+
+    // Re-check all GAME_VIEW frames sent to A still do not contain B's hand ids
+    for (const raw of clientA.rawMessages.filter((r) => r.includes('"GAME_VIEW"'))) {
+      for (const bCardId of handIdsB) {
+        expect(raw).not.toContain(bCardId);
+      }
+    }
+
+    // 4. Review Focus #3: Player A disconnects, forged token fails, real seatTokenA restores p1 seat & hand
+    await clientA.close();
+    const disconnectNotice = await clientB.nextMessage(
+      (m) => m.type === 'ROOM_STATE' && m.seats.some((s) => s.playerId === 'p1' && !s.connected),
+    );
+    expect(disconnectNotice.type).toBe('ROOM_STATE');
+
+    const attacker = await connectClient(server.port);
+    attacker.sendJson({ type: 'RECONNECT', roomCode, seatToken: 'fake' });
+    const errMsg = await attacker.nextMessage((m) => m.type === 'ERROR');
+    if (errMsg.type !== 'ERROR') throw new Error('Expected ERROR');
+    expect(errMsg.code).toBe('INVALID_SEAT_TOKEN');
+
+    const clientA2 = await connectClient(server.port);
+    clientA2.sendJson({ type: 'RECONNECT', roomCode, seatToken: seatTokenA });
+    const rejoinedA2 = await clientA2.nextMessage((m) => m.type === 'ROOM_JOINED');
+    const roomStateA2 = await clientA2.nextMessage((m) => m.type === 'ROOM_STATE');
+    const restoredViewMsg = await clientA2.nextMessage((m) => m.type === 'GAME_VIEW');
+    if (
+      rejoinedA2.type !== 'ROOM_JOINED' ||
+      roomStateA2.type !== 'ROOM_STATE' ||
+      restoredViewMsg.type !== 'GAME_VIEW'
+    ) {
+      throw new Error('Expected reconnect messages');
+    }
+    expect(rejoinedA2.playerId).toBe('p1');
+    expect(roomStateA2.seats).toHaveLength(2);
+    const restoredView = restoredViewMsg.view as ReferenceDuelView;
+    expect(restoredView.phase).toBe('MAIN');
+    expect(restoredView.viewerHand.map((c) => c.instanceId)).toEqual(handIdsA);
+
+    clientA2.sendJson({ type: 'REQUEST_REPLAY', roomCode });
+    const replayMsg = await clientA2.nextMessage((m) => m.type === 'REPLAY_DATA');
+    if (replayMsg.type !== 'REPLAY_DATA') throw new Error('Expected REPLAY_DATA');
+    expect(replayMsg.snapshot.actionLog).toHaveLength(1);
+    expect(replayMsg.snapshot.actionLog[0]?.actorId).toBe('p1');
+    expect(verifyReplay(referenceDuelDefinition, replayMsg.snapshot).ok).toBe(true);
+  });
+
+  it('plays a Human + Bot room over WebSocket', async () => {
+    const server = await createFactoryServer({
+      registry: createDefaultGameRegistry(),
+      port: 0,
+      host: '127.0.0.1',
+    });
+    activeServers.push(server);
+
+    const human = await connectClient(server.port);
+    human.sendJson({
+      type: 'CREATE_ROOM',
+      gameId: 'reference-duel',
+      nickname: 'SoloHuman',
+      botSeats: 1,
+      seed: 'ws-bot-seed',
+    });
+    const joined = await human.nextMessage((m) => m.type === 'ROOM_JOINED');
+    if (joined.type !== 'ROOM_JOINED') throw new Error('Expected ROOM_JOINED');
+
+    human.sendJson({ type: 'START_GAME', roomCode: joined.roomCode });
+    await human.nextMessage((m) => m.type === 'GAME_VIEW');
+
+    human.sendJson({
+      type: 'DISPATCH_ACTION',
+      roomCode: joined.roomCode,
+      action: { type: 'ROLL_DIE' },
+    });
+    await human.nextMessage((m) => m.type === 'GAME_VIEW');
+
+    human.sendJson({
+      type: 'DISPATCH_ACTION',
+      roomCode: joined.roomCode,
+      action: { type: 'END_MAIN' },
+    });
+    const round2ViewMsg = await human.nextMessage((m) => m.type === 'GAME_VIEW');
+    if (round2ViewMsg.type !== 'GAME_VIEW') throw new Error('Expected GAME_VIEW');
+    const round2View = round2ViewMsg.view as ReferenceDuelView;
+    expect(round2View.round).toBe(2);
+    expect(round2View.activePlayerId).toBe('p1');
+    expect(round2View.phase).toBe('ROLL');
+  });
+
+  it('serves GET /health, rejects non-/ws upgrades, serves static files safely and provides SPA fallback', async () => {
+    const staticDir = await fs.mkdtemp(path.join(os.tmpdir(), 'factory-server-static-'));
+    tempDirs.push(staticDir);
+    await fs.mkdir(path.join(staticDir, 'assets'), { recursive: true });
+    await fs.writeFile(path.join(staticDir, 'index.html'), '<!doctype html><html><body>SPA</body></html>', 'utf8');
+    await fs.writeFile(path.join(staticDir, 'assets', 'app.js'), 'console.log("ok");', 'utf8');
+
+    const server = await createFactoryServer({
+      registry: createDefaultGameRegistry(),
+      staticDir,
+      port: 0,
+      host: '127.0.0.1',
+    });
+    activeServers.push(server);
+
+    const healthRes = await fetch(`http://127.0.0.1:${server.port}/health`);
+    expect(healthRes.status).toBe(200);
+    expect(healthRes.headers.get('content-type')).toContain('application/json');
+    expect(await healthRes.json()).toEqual({ ok: true });
+
+    const jsRes = await fetch(`http://127.0.0.1:${server.port}/assets/app.js`);
+    expect(jsRes.status).toBe(200);
+    expect(jsRes.headers.get('content-type')).toContain('application/javascript');
+    expect(await jsRes.text()).toBe('console.log("ok");');
+
+    for (const spaPath of [
+      '/',
+      '/prototype/reference-duel',
+      '/games/reference-duel',
+      '/asset-manager/reference-duel',
+    ]) {
+      const spaRes = await fetch(`http://127.0.0.1:${server.port}${spaPath}`);
+      expect(spaRes.status, `expected 200 for ${spaPath}`).toBe(200);
+      expect(spaRes.headers.get('content-type')).toContain('text/html');
+      expect(await spaRes.text()).toContain('SPA');
+    }
+
+    const missingAssetRes = await fetch(`http://127.0.0.1:${server.port}/assets/missing.js`);
+    expect(missingAssetRes.status).toBe(404);
+
+    for (const rawTraversalPath of ['/../package.json', '/%2e%2e/package.json', '/assets/%2e%2e/%2e%2e/secret']) {
+      const traversalRes = await rawHttpGet(server.port, rawTraversalPath);
+      expect(traversalRes.status, `expected 403 for ${rawTraversalPath}`).toBe(403);
+    }
+
+    // Symlink pointing outside staticDir must be rejected with 403
+    const outsideSecret = path.join(os.tmpdir(), `outside-secret-${Date.now()}.txt`);
+    await fs.writeFile(outsideSecret, 'TOP_SECRET', 'utf8');
+    try {
+      await fs.symlink(outsideSecret, path.join(staticDir, 'escape.txt'));
+      const symlinkRes = await fetch(`http://127.0.0.1:${server.port}/escape.txt`);
+      expect(symlinkRes.status).toBe(403);
+    } finally {
+      await fs.rm(outsideSecret, { force: true });
+    }
+
+    // Non-/ws upgrade path must be destroyed/rejected
+    await expect(connectClient(server.port, '/other')).rejects.toThrow();
+
+    // Invalid JSON over /ws produces structured ERROR
+    const wsClient = await connectClient(server.port, '/ws');
+    wsClient.ws.send('{not-json');
+    const jsonErr = await wsClient.nextMessage((m) => m.type === 'ERROR');
+    if (jsonErr.type !== 'ERROR') throw new Error('Expected ERROR');
+    expect(jsonErr.code).toBe('INVALID_JSON');
+  });
+
+  it('supersedes an open socket on RECONNECT without flapping connected=false and cleanly stops CLI on SIGTERM', async () => {
+    const server = await createFactoryServer({
+      registry: createDefaultGameRegistry(),
+      port: 0,
+      host: '127.0.0.1',
+    });
+    activeServers.push(server);
+
+    const ws1 = await connectClient(server.port);
+    const ws2 = await connectClient(server.port);
+    ws1.sendJson({ type: 'CREATE_ROOM', gameId: 'reference-duel', nickname: 'Alice' });
+    const joined = await ws1.nextMessage((m) => m.type === 'ROOM_JOINED');
+    if (joined.type !== 'ROOM_JOINED') throw new Error('Expected ROOM_JOINED');
+
+    ws2.sendJson({ type: 'JOIN_ROOM', roomCode: joined.roomCode, nickname: 'Bob' });
+    await ws2.nextMessage((m) => m.type === 'ROOM_JOINED');
+
+    const oldClosePromise = new Promise<void>((resolve) => {
+      ws1.ws.once('close', () => resolve());
+    });
+    const ws1Replacement = await connectClient(server.port);
+    ws1Replacement.sendJson({
+      type: 'RECONNECT',
+      roomCode: joined.roomCode,
+      seatToken: joined.seatToken,
+    });
+
+    const rejoined = await ws1Replacement.nextMessage((m) => m.type === 'ROOM_JOINED');
+    expect(rejoined.type).toBe('ROOM_JOINED');
+    await oldClosePromise;
+
+    // Wait a tick and verify p1 remained connected=true
+    await new Promise((r) => setTimeout(r, 30));
+    expect(server.roomManager.getRoomState(joined.roomCode)?.seats.find((s) => s.playerId === 'p1')?.connected).toBe(true);
+
+    // Smoke-test built dist/cli.js startup and SIGTERM graceful exit
+    const testDir = path.dirname(fileURLToPath(import.meta.url));
+    const cliDistPath = path.resolve(testDir, '../dist/cli.js');
+    const child = spawn(process.execPath, [cliDistPath], {
+      env: { ...process.env, PORT: '0', HOST: '127.0.0.1', STATIC_DIR: '' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+
+    try {
+      const listeningLine = await new Promise<string>((resolve, reject) => {
+        let buffer = '';
+        const timer = setTimeout(() => reject(new Error(`CLI startup timeout; stdout="${buffer}"`)), 4000);
+        child.stdout.on('data', (chunk: Buffer) => {
+          buffer += chunk.toString('utf8');
+          const match = buffer.match(/http:\/\/127\.0\.0\.1:(\d+)/);
+          if (match) {
+            clearTimeout(timer);
+            resolve(match[1] ?? '');
+          }
+        });
+        child.once('exit', (code) => {
+          clearTimeout(timer);
+          reject(new Error(`CLI exited prematurely with code ${String(code)}`));
+        });
+      });
+
+      const cliPort = Number(listeningLine);
+      expect(cliPort).toBeGreaterThan(0);
+      const res = await fetch(`http://127.0.0.1:${cliPort}/health`);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ ok: true });
+
+      const exitPromise = new Promise<number | null>((resolve) => {
+        child.once('exit', (code) => resolve(code));
+      });
+      child.kill('SIGTERM');
+      const exitCode = await exitPromise;
+      expect(exitCode).toBe(0);
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill('SIGKILL');
+      }
+    }
+  });
+});
