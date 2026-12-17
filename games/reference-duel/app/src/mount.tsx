@@ -42,6 +42,8 @@ const MountedGameShell: React.FC<{ store: HostContextStore }> = ({ store }) => {
       assetResolver={ctx.assetResolver}
       stringResolver={ctx.stringResolver}
       activePackMeta={ctx.activePackMeta}
+      diagnostics={ctx.diagnostics}
+      playtestScenarioId={ctx.playtestScenarioId}
       onExitToShelf={ctx.onExitToShelf}
       onOpenAssetManager={ctx.onOpenAssetManager}
       onRoomCodeChange={(code) => ctx.onRoomCodeChange(code)}

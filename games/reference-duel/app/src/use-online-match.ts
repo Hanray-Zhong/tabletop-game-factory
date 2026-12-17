@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ClientDiagnosticsHandle } from '@factory/asset-kit';
 import {
   exportReplaySnapshot,
   type ActivePackMeta,
@@ -29,6 +30,7 @@ export interface UseOnlineMatchParams {
   initialRoomCode?: string;
   nickname: string;
   activePackMeta: ActivePackMeta | null;
+  diagnostics?: ClientDiagnosticsHandle;
   onRoomCodeChange?: (roomCode: string) => void;
 }
 
@@ -56,6 +58,7 @@ export function useOnlineMatch({
   initialRoomCode,
   nickname,
   activePackMeta,
+  diagnostics,
   onRoomCodeChange,
 }: UseOnlineMatchParams) {
   const incomingRoom = initialRoomCode?.trim().toUpperCase() ?? '';
@@ -81,6 +84,8 @@ export function useOnlineMatch({
   nicknameRef.current = nickname;
   const activePackMetaRef = useRef(activePackMeta);
   activePackMetaRef.current = activePackMeta;
+  const diagnosticsRef = useRef(diagnostics);
+  diagnosticsRef.current = diagnostics;
   const onRoomCodeChangeRef = useRef(onRoomCodeChange);
   onRoomCodeChangeRef.current = onRoomCodeChange;
   const joinedRoomRef = useRef<string>(incomingRoom);
@@ -178,6 +183,14 @@ export function useOnlineMatch({
         msg = JSON.parse(String(event.data)) as OnlineServerMessage;
       } catch {
         setErrorMsg('收到无效的服务端 JSON 消息');
+        diagnosticsRef.current?.record({
+          level: 'error',
+          source: 'game',
+          event: 'online.invalid_message',
+          gameId: 'reference-duel',
+          roomCode: joinedRoomRef.current || undefined,
+          message: '收到无效的服务端 JSON 消息',
+        });
         return;
       }
 
@@ -233,7 +246,17 @@ export function useOnlineMatch({
           break;
         }
         case 'ACTION_REJECTED': {
-          setErrorMsg(`[${msg.clauseId}] ${msg.reason}`);
+          const message = `[${msg.clauseId}] ${msg.reason}`;
+          setErrorMsg(message);
+          diagnosticsRef.current?.record({
+            level: 'warn',
+            source: 'game',
+            event: 'online.action_rejected',
+            gameId: 'reference-duel',
+            roomCode: msg.roomCode,
+            errorCode: msg.clauseId,
+            message,
+          });
           break;
         }
         case 'REPLAY_DATA': {
@@ -246,7 +269,17 @@ export function useOnlineMatch({
           break;
         }
         case 'ERROR': {
-          setErrorMsg(`[${msg.code}] ${msg.message}`);
+          const message = `[${msg.code}] ${msg.message}`;
+          setErrorMsg(message);
+          diagnosticsRef.current?.record({
+            level: 'error',
+            source: 'game',
+            event: 'online.server_error',
+            gameId: 'reference-duel',
+            roomCode: joinedRoomRef.current || undefined,
+            errorCode: msg.code,
+            message,
+          });
           break;
         }
       }
@@ -256,6 +289,14 @@ export function useOnlineMatch({
       if (disposed || wsRef.current !== ws) return;
       setStatus('ERROR');
       setErrorMsg('WebSocket 连接出现异常');
+      diagnosticsRef.current?.record({
+        level: 'error',
+        source: 'game',
+        event: 'online.ws_error',
+        gameId: 'reference-duel',
+        roomCode: joinedRoomRef.current || undefined,
+        message: 'WebSocket 连接出现异常',
+      });
     };
 
     ws.onclose = () => {

@@ -8,9 +8,15 @@ import {
   decodeAndVerifyTgpPack,
   generateMockPacks,
   type AssetResolver,
+  type ClientDiagnosticsHandle,
   type GameHostContext,
+  type HostDiagnosticLogEntry,
 } from '@factory/asset-kit';
-import { verifyReplay, type ReplaySnapshot } from '@factory/core';
+import {
+  verifyReplay,
+  type DiagnosticsBundle,
+  type ReplaySnapshot,
+} from '@factory/core';
 import { REFERENCE_DUEL_SLOTS } from '@game/reference-duel-assets';
 import {
   referenceDuelDefinition,
@@ -1040,6 +1046,220 @@ describe('@game/reference-duel-app 1B Canvas Stage & Hot-Update Mount', () => {
       for (const region of stageRegions) {
         expect(rectIntersects(ins, region)).toBe(false);
       }
+    }
+  });
+
+  it('fast-forwards pre-endgame-lethal via playtestScenarioId, preserves state on pack hot-swap, reaches outcome in 1 card, and exports redacted solo DiagnosticsBundle', async () => {
+    const user = userEvent.setup();
+    const mocks = await generateMockPacks(REFERENCE_DUEL_SLOTS);
+    const artworkPack = await decodeAndVerifyTgpPack(mocks.artworkOnly, 'reference-duel', 1);
+
+    const placeholderResolver = trackResolver(createAssetResolver(REFERENCE_DUEL_SLOTS, null));
+    const artworkResolver = trackResolver(createAssetResolver(REFERENCE_DUEL_SLOTS, artworkPack));
+    const placeholderStrings = createStringResolver(REFERENCE_DUEL_SLOTS.defaultStrings);
+    const artworkStrings = createStringResolver(
+      REFERENCE_DUEL_SLOTS.defaultStrings,
+      artworkPack.strings,
+    );
+
+    const recordedLogs: HostDiagnosticLogEntry[] = [
+      {
+        ts: '2026-12-17T03:00:00.000Z',
+        level: 'info',
+        source: 'client',
+        event: 'portal.mount',
+        message: 'Mounted scenario session',
+        clientSessionId: 'cs_test_solo_001',
+        meta: {
+          seatToken: 'should-be-redacted',
+          opponentHand: ['secret-card'],
+          preview: 'data:image/png;base64,AAAA',
+        },
+      },
+    ];
+    const diagnostics: ClientDiagnosticsHandle = {
+      clientSessionId: 'cs_test_solo_001',
+      record: vi.fn((entry) => {
+        recordedLogs.push({
+          ts: '2026-12-17T03:00:05.000Z',
+          clientSessionId: 'cs_test_solo_001',
+          ...entry,
+        });
+      }),
+      getRecentLogs: () => recordedLogs,
+      flush: vi.fn(async () => undefined),
+    };
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const ctx = createHostContext({
+      assetResolver: placeholderResolver,
+      stringResolver: placeholderStrings,
+      playtestScenarioId: 'pre-endgame-lethal',
+      diagnostics,
+    });
+
+    let handle!: ReturnType<typeof mountReferenceDuelApp>;
+    await act(async () => {
+      handle = mountReferenceDuelApp(container, ctx);
+    });
+
+    try {
+      const badge = screen.getByTestId('game-scenario-badge');
+      expect(badge).toBeVisible();
+      expect(badge.textContent).toMatch(/[\u4e00-\u9fff]/);
+      expect(screen.getByTestId('game-phase')).toHaveAttribute('data-phase', 'MAIN');
+
+      const handIdsBefore = screen
+        .getAllByTestId(/^game-hand-card-/)
+        .map((el) => el.getAttribute('data-instance-id'));
+
+      // Hot-swapping packs via handle.update() must preserve the fast-forwarded state
+      await act(async () => {
+        handle.update({
+          ...ctx,
+          assetResolver: artworkResolver,
+          stringResolver: artworkStrings,
+          activePackMeta: artworkResolver.getActivePackMeta(),
+        });
+      });
+
+      expect(screen.getByTestId('game-scenario-badge')).toBeVisible();
+      expect(screen.getByTestId('game-phase')).toHaveAttribute('data-phase', 'MAIN');
+      expect(
+        screen.getAllByTestId(/^game-hand-card-/).map((el) => el.getAttribute('data-instance-id')),
+      ).toEqual(handIdsBefore);
+
+      // Playing the single CARD_01 wins immediately
+      const card01Node = screen
+        .getAllByTestId(/^game-hand-card-/)
+        .find((el) => el.getAttribute('data-slot-id') === 'CARD_01');
+      expect(card01Node).toBeDefined();
+      await user.click(card01Node!);
+      await user.click(screen.getByTestId('game-zone-frontline'));
+
+      expect(screen.getByTestId('game-outcome')).toBeVisible();
+      expect(screen.getByTestId('game-outcome')).toHaveTextContent('p1');
+
+      // Existing replay export stays 100% compatible
+      await user.click(screen.getByTestId('export-replay-btn'));
+      const replayText = screen.getByTestId('replay-json-output').textContent ?? '';
+      const replaySnapshot = JSON.parse(replayText) as ReplaySnapshot<ReferenceDuelAction>;
+      expect(verifyReplay(referenceDuelDefinition, replaySnapshot).ok).toBe(true);
+
+      // Export diagnostics bundle -> redacted + verified ReplaySnapshot + clientLogs
+      await user.click(screen.getByTestId('export-diagnostics-btn'));
+      const diagText = screen.getByTestId('diagnostics-json-output').textContent ?? '';
+      expect(diagText).not.toContain('data:image');
+      expect(diagText).not.toContain('should-be-redacted');
+      expect(diagText).not.toContain('secret-card');
+
+      const bundle = JSON.parse(diagText) as DiagnosticsBundle<ReferenceDuelAction>;
+      expect(bundle.schemaVersion).toBe(1);
+      expect(bundle.clientSessionId).toBe('cs_test_solo_001');
+      expect(bundle.gameId).toBe('reference-duel');
+      expect(bundle.mode).toBe('solo');
+      expect(bundle.roomCode).toBeNull();
+      expect(bundle.scenarioId).toBe('pre-endgame-lethal');
+      expect(bundle.activePackMeta).toEqual(artworkResolver.getActivePackMeta());
+      expect(bundle.replay).not.toBeNull();
+      expect(verifyReplay(referenceDuelDefinition, bundle.replay!).ok).toBe(true);
+      expect(bundle.clientLogs).toHaveLength(1);
+      expect(bundle.clientLogs[0]?.meta).toEqual({
+        seatToken: '[REDACTED]',
+        opponentHand: '[REDACTED_HIDDEN_INFO]',
+        preview: '[REDACTED_DATA_URI]',
+      });
+
+      // natural-full-game must not show the fast-forward scenario badge
+      await act(async () => {
+        handle.update({
+          ...ctx,
+          playtestScenarioId: 'natural-full-game',
+        });
+      });
+      expect(screen.queryByTestId('game-scenario-badge')).toBeNull();
+    } finally {
+      await act(async () => {
+        handle.unmount();
+      });
+      container.remove();
+    }
+  });
+
+  it('exports DiagnosticsBundle in online mode (replay: null, roomCode, WS rejection logs) even before GAME_VIEW', async () => {
+    const user = userEvent.setup();
+    const originalWs = globalThis.WebSocket;
+    Object.defineProperty(globalThis, 'WebSocket', {
+      value: MockWebSocket,
+      configurable: true,
+    });
+
+    try {
+      const recordedLogs: HostDiagnosticLogEntry[] = [];
+      const diagnostics: ClientDiagnosticsHandle = {
+        clientSessionId: 'cs_test_online_002',
+        record: vi.fn((entry) => {
+          recordedLogs.push({
+            ts: '2026-12-17T03:05:00.000Z',
+            clientSessionId: 'cs_test_online_002',
+            ...entry,
+          });
+        }),
+        getRecentLogs: () => recordedLogs,
+        flush: vi.fn(async () => undefined),
+      };
+
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const ctx = createHostContext({
+        mode: 'online',
+        roomCode: 'DG9901',
+        playtestScenarioId: 'pre-endgame-lethal',
+        diagnostics,
+      });
+
+      let handle!: ReturnType<typeof mountReferenceDuelApp>;
+      await act(async () => {
+        handle = mountReferenceDuelApp(container, ctx);
+      });
+
+      try {
+        // playtestScenarioId must be ignored in online mode and export-diagnostics-btn must remain enabled
+        expect(screen.queryByTestId('game-scenario-badge')).toBeNull();
+        expect(screen.getByTestId('export-diagnostics-btn')).toBeEnabled();
+
+        const ws = MockWebSocket.instances[0]!;
+        act(() => {
+          ws.simulateOpen();
+          ws.simulateServerMessage({
+            type: 'ACTION_REJECTED',
+            roomCode: 'DG9901',
+            clauseId: 'R-TURN-01',
+            reason: '当前并非你的回合',
+          });
+        });
+
+        await user.click(screen.getByTestId('export-diagnostics-btn'));
+        const diagText = screen.getByTestId('diagnostics-json-output').textContent ?? '';
+        expect(diagText).not.toContain('data:image');
+
+        const bundle = JSON.parse(diagText) as DiagnosticsBundle<ReferenceDuelAction>;
+        expect(bundle.schemaVersion).toBe(1);
+        expect(bundle.clientSessionId).toBe('cs_test_online_002');
+        expect(bundle.mode).toBe('online');
+        expect(bundle.roomCode).toBe('DG9901');
+        expect(bundle.scenarioId).toBeNull();
+        expect(bundle.replay).toBeNull();
+        expect(bundle.clientLogs.some((log) => log.event === 'online.action_rejected')).toBe(true);
+      } finally {
+        await act(async () => {
+          handle.unmount();
+        });
+        container.remove();
+      }
+    } finally {
+      Object.defineProperty(globalThis, 'WebSocket', { value: originalWs, configurable: true });
     }
   });
 });

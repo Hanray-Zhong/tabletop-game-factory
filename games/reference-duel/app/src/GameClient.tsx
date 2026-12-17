@@ -5,7 +5,12 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import type { ActivePackMeta, AssetResolver, StringResolver } from '@factory/asset-kit';
+import type {
+  ActivePackMeta,
+  AssetResolver,
+  ClientDiagnosticsHandle,
+  StringResolver,
+} from '@factory/asset-kit';
 import {
   CARD_DEFINITIONS,
   type PublicCardItem,
@@ -15,6 +20,7 @@ import {
 } from '@game/reference-duel-rules';
 import { HudOverlay } from './HudOverlay.js';
 import { SemanticOverlay } from './SemanticOverlay.js';
+import { buildReferenceDuelDiagnosticsJson } from './diagnostics-export.js';
 import { appI18n, resolveZoneName } from './locales/zh-CN.js';
 import { StageEngine } from './stage/stage-engine.js';
 import {
@@ -37,6 +43,8 @@ export interface ReferenceDuelAppProps {
   assetResolver: AssetResolver;
   stringResolver: StringResolver;
   activePackMeta?: ActivePackMeta | null;
+  diagnostics?: ClientDiagnosticsHandle;
+  playtestScenarioId?: string;
   onExitToShelf?: () => void;
   onOpenAssetManager: () => void;
   onRoomCodeChange?: (roomCode: string) => void;
@@ -51,6 +59,8 @@ export const ReferenceDuelApp: React.FC<ReferenceDuelAppProps> = ({
   assetResolver,
   stringResolver,
   activePackMeta: providedPackMeta,
+  diagnostics,
+  playtestScenarioId,
   onExitToShelf,
   onOpenAssetManager,
   onRoomCodeChange,
@@ -64,6 +74,7 @@ export const ReferenceDuelApp: React.FC<ReferenceDuelAppProps> = ({
     pinned: boolean;
   } | null>(null);
   const [localHintError, setLocalHintError] = useState<string | null>(null);
+  const [diagnosticsJson, setDiagnosticsJson] = useState<string>('');
   const [stageSize, setStageSize] = useState<{ width: number; height: number }>({
     width: DEFAULT_STAGE_WIDTH,
     height: DEFAULT_STAGE_HEIGHT,
@@ -72,17 +83,19 @@ export const ReferenceDuelApp: React.FC<ReferenceDuelAppProps> = ({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<StageEngine | null>(null);
   const prevViewRef = useRef<ReferenceDuelView | null>(null);
+  const prevRecordedSoloWarnRef = useRef<string | null>(null);
 
   const activePackMeta =
     providedPackMeta !== undefined ? providedPackMeta : assetResolver.getActivePackMeta();
 
-  const solo = useSoloMatch(mode === 'solo', initialSeed);
+  const solo = useSoloMatch(mode === 'solo', initialSeed, playtestScenarioId);
   const online = useOnlineMatch({
     enabled: mode === 'online',
     wsUrl,
     initialRoomCode,
     nickname: nickname ?? '棋手',
     activePackMeta,
+    diagnostics,
     onRoomCodeChange,
   });
 
@@ -306,6 +319,41 @@ export const ReferenceDuelApp: React.FC<ReferenceDuelAppProps> = ({
     }
   }, [activePackMeta, mode, online, solo]);
 
+  const handleExportDiagnostics = useCallback((): void => {
+    const json = buildReferenceDuelDiagnosticsJson({
+      diagnostics,
+      mode,
+      roomCode: mode === 'online' ? online.roomCode || initialRoomCode || null : null,
+      scenarioId: mode === 'solo' ? (solo.activeScenario?.scenarioId ?? null) : null,
+      stageSize,
+      activePackMeta,
+      soloReplayInput: mode === 'solo' ? solo.buildReplayInput(activePackMeta) : null,
+    });
+    setDiagnosticsJson(json);
+  }, [activePackMeta, diagnostics, initialRoomCode, mode, online.roomCode, solo, stageSize]);
+
+  useEffect(() => {
+    const soloWarn = localHintError ?? (mode === 'solo' ? solo.errorMsg : null);
+    if (!soloWarn) {
+      prevRecordedSoloWarnRef.current = null;
+      return;
+    }
+    if (prevRecordedSoloWarnRef.current === soloWarn) return;
+    prevRecordedSoloWarnRef.current = soloWarn;
+    diagnostics?.record({
+      level: 'warn',
+      source: 'game',
+      event: localHintError ? 'game.invalid_drop' : 'solo.action_rejected',
+      gameId: 'reference-duel',
+      message: soloWarn,
+      meta: solo.activeScenario ? { scenarioId: solo.activeScenario.scenarioId } : undefined,
+    });
+  }, [diagnostics, localHintError, mode, solo.activeScenario, solo.errorMsg]);
+
+  useEffect(() => {
+    setDiagnosticsJson('');
+  }, [initialRoomCode, mode, solo.activeScenario?.scenarioId]);
+
   const handleResetSolo = useCallback((): void => {
     solo.reset();
     setSelectedCardId(null);
@@ -313,8 +361,14 @@ export const ReferenceDuelApp: React.FC<ReferenceDuelAppProps> = ({
     setDragState(null);
     setInspectedState(null);
     setLocalHintError(null);
+    setDiagnosticsJson('');
     prevViewRef.current = null;
   }, [solo]);
+
+  const scenarioBadgeTitle =
+    mode === 'solo' && solo.activeScenario && solo.activeScenario.setupActions.length > 0
+      ? solo.activeScenario.title
+      : null;
 
   const handleExitToShelf = useCallback((): void => {
     if (onExitToShelf) {
@@ -372,6 +426,8 @@ export const ReferenceDuelApp: React.FC<ReferenceDuelAppProps> = ({
         outcome={outcome}
         errorMsg={errorMsg}
         replayJson={replayJson}
+        diagnosticsJson={diagnosticsJson}
+        scenarioTitle={scenarioBadgeTitle}
         canRoll={canRoll}
         canDraw={canDraw}
         canEndMain={canEndMain}
@@ -393,6 +449,7 @@ export const ReferenceDuelApp: React.FC<ReferenceDuelAppProps> = ({
         onDrawCard={() => sendAction({ type: 'DRAW_CARD' })}
         onEndMain={() => sendAction({ type: 'END_MAIN' })}
         onExportReplay={handleExportReplay}
+        onExportDiagnostics={handleExportDiagnostics}
         onCloseInspector={() => setInspectedState(null)}
       />
     </div>

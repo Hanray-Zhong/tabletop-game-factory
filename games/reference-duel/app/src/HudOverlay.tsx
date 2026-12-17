@@ -22,6 +22,8 @@ export interface HudOverlayProps {
   outcome: GameOutcome | null;
   errorMsg: string | null;
   replayJson: string;
+  diagnosticsJson: string;
+  scenarioTitle: string | null;
   canRoll: boolean;
   canDraw: boolean;
   canEndMain: boolean;
@@ -43,6 +45,7 @@ export interface HudOverlayProps {
   onDrawCard: () => void;
   onEndMain: () => void;
   onExportReplay: () => void;
+  onExportDiagnostics: () => void;
   onCloseInspector: () => void;
 }
 
@@ -54,6 +57,8 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   outcome,
   errorMsg,
   replayJson,
+  diagnosticsJson,
+  scenarioTitle,
   canRoll,
   canDraw,
   canEndMain,
@@ -75,6 +80,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   onDrawCard,
   onEndMain,
   onExportReplay,
+  onExportDiagnostics,
   onCloseInspector,
 }) => {
   const gameTitle = stringResolver.getRaw('GAME_TITLE') ?? '参考对决';
@@ -137,6 +143,16 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           {mode === 'solo' ? appI18n.t('modeSoloBadge') : appI18n.t('modeOnlineBadge')}
         </span>
 
+        {scenarioTitle ? (
+          <span
+            data-testid="game-scenario-badge"
+            title={appI18n.t('scenarioBadge', { title: scenarioTitle })}
+            className="min-w-0 max-w-[160px] shrink truncate rounded-full border border-violet-400/45 bg-violet-950/65 px-2 py-0.5 text-[11px] font-semibold text-violet-200"
+          >
+            {appI18n.t('scenarioBadge', { title: scenarioTitle })}
+          </span>
+        ) : null}
+
         <span
           data-testid="game-phase"
           data-phase={view?.phase ?? 'WAITING'}
@@ -177,12 +193,12 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
       </div>
 
       {/* Top-Right Corner Floating Action Cluster */}
-      <div className="pointer-events-auto absolute right-3 top-2.5 flex max-w-[calc(44vw-1rem)] flex-nowrap items-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-700/70 bg-slate-950/75 px-2.5 py-1.5 text-xs backdrop-blur-md">
+      <div className="pointer-events-auto absolute right-3 top-2.5 flex max-w-[calc(44vw-1rem)] flex-nowrap items-center gap-1.5 overflow-hidden whitespace-nowrap rounded-xl border border-slate-700/70 bg-slate-950/75 px-2.5 py-1.5 text-xs backdrop-blur-md">
         <span
           data-testid="game-active-pack-badge"
           data-pack-mode={activePackMeta ? activePackMeta.renderMode : 'placeholder'}
           title={packBadgeText}
-          className="min-w-0 max-w-[190px] truncate rounded-full border border-slate-700/80 bg-slate-900/90 px-2.5 py-0.5 text-[11px] text-slate-300"
+          className="min-w-0 max-w-[155px] truncate rounded-full border border-slate-700/80 bg-slate-900/90 px-2.5 py-0.5 text-[11px] text-slate-300"
         >
           {packBadgeText}
         </span>
@@ -212,6 +228,8 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
         <QaBridgeBar
           onExportReplay={onExportReplay}
           replayJson={replayJson}
+          onExportDiagnostics={onExportDiagnostics}
+          diagnosticsJson={diagnosticsJson}
           exportDisabled={mode === 'online' && !view}
         />
       </div>

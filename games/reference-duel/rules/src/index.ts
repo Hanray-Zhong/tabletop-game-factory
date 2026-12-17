@@ -38,3 +38,8 @@ export {
 } from './kb.js';
 
 export { referenceDuelDefinition } from './engine.js';
+
+export {
+  REFERENCE_DUEL_PLAYTEST_SCENARIOS,
+  getReferenceDuelPlaytestScenario,
+} from './playtest-scenarios.js';
