@@ -22,17 +22,9 @@ export const QaBridgeBar: React.FC<QaBridgeBarProps> = ({
   const [activeTab, setActiveTab] = useState<QaTab>('replay');
 
   useEffect(() => {
-    if (replayJson.length > 0) {
+    if (replayJson.length > 0 || diagnosticsJson.length > 0) {
       setOpen(true);
-    } else if (diagnosticsJson.length === 0) {
-      setOpen(false);
-    }
-  }, [diagnosticsJson, replayJson]);
-
-  useEffect(() => {
-    if (diagnosticsJson.length > 0) {
-      setOpen(true);
-    } else if (replayJson.length === 0) {
+    } else {
       setOpen(false);
     }
   }, [diagnosticsJson, replayJson]);
@@ -90,7 +82,7 @@ export const QaBridgeBar: React.FC<QaBridgeBarProps> = ({
               ? appI18n.t('qaDiagnosticsTitle')
               : appI18n.t('qaReplayTitle')
           }
-          className="fixed right-4 top-14 z-40 w-[min(92vw,460px)] rounded-2xl border border-emerald-500/40 bg-slate-950/92 p-4 text-slate-200 shadow-2xl backdrop-blur-md"
+          className="fixed right-4 top-14 z-40 w-[min(92vw,460px)] whitespace-normal rounded-2xl border border-emerald-500/40 bg-slate-950/92 p-4 text-slate-200 shadow-2xl backdrop-blur-md"
         >
           <div className="flex items-start justify-between gap-2">
             <div>

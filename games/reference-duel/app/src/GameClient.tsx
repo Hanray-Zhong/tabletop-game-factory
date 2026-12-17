@@ -350,9 +350,16 @@ export const ReferenceDuelApp: React.FC<ReferenceDuelAppProps> = ({
     });
   }, [diagnostics, localHintError, mode, solo.activeScenario, solo.errorMsg]);
 
+  const scenarioKey = solo.activeScenario?.scenarioId ?? null;
   useEffect(() => {
+    setSelectedCardId(null);
+    setHoveredCardId(null);
+    setDragState(null);
+    setInspectedState(null);
+    setLocalHintError(null);
     setDiagnosticsJson('');
-  }, [initialRoomCode, mode, solo.activeScenario?.scenarioId]);
+    prevViewRef.current = null;
+  }, [initialRoomCode, mode, scenarioKey]);
 
   const handleResetSolo = useCallback((): void => {
     solo.reset();

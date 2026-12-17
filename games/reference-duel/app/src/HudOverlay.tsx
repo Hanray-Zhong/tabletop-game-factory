@@ -193,7 +193,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
       </div>
 
       {/* Top-Right Corner Floating Action Cluster */}
-      <div className="pointer-events-auto absolute right-3 top-2.5 flex max-w-[calc(44vw-1rem)] flex-nowrap items-center gap-1.5 overflow-hidden whitespace-nowrap rounded-xl border border-slate-700/70 bg-slate-950/75 px-2.5 py-1.5 text-xs backdrop-blur-md">
+      <div className="pointer-events-auto absolute right-3 top-2.5 flex max-w-[calc(44vw-1rem)] flex-nowrap items-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-700/70 bg-slate-950/75 px-2.5 py-1.5 text-xs backdrop-blur-md">
         <span
           data-testid="game-active-pack-badge"
           data-pack-mode={activePackMeta ? activePackMeta.renderMode : 'placeholder'}

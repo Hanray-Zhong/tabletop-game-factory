@@ -27,7 +27,7 @@ export const RulesDrawer: React.FC<RulesDrawerProps> = ({ stringResolver }) => {
           data-testid="rules-drawer"
           role="dialog"
           aria-label={appI18n.t('rulesDrawerTitle')}
-          className="fixed right-4 top-14 z-40 max-h-[75vh] w-[min(92vw,420px)] overflow-y-auto rounded-2xl border border-amber-500/40 bg-slate-950/92 p-4 text-slate-200 shadow-2xl backdrop-blur-md"
+          className="fixed right-4 top-14 z-40 max-h-[75vh] w-[min(92vw,420px)] overflow-y-auto whitespace-normal rounded-2xl border border-amber-500/40 bg-slate-950/92 p-4 text-slate-200 shadow-2xl backdrop-blur-md"
         >
           <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-2">
             <h3 className="text-sm font-bold text-amber-100">

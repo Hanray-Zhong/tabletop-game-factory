@@ -1141,14 +1141,26 @@ describe('@game/reference-duel-app 1B Canvas Stage & Hot-Update Mount', () => {
       expect(screen.getByTestId('game-outcome')).toBeVisible();
       expect(screen.getByTestId('game-outcome')).toHaveTextContent('p1');
 
-      // Existing replay export stays 100% compatible
+      // Existing replay export stays 100% compatible & dialog must not be clipped by backdrop-blur + overflow-hidden
       await user.click(screen.getByTestId('export-replay-btn'));
+      const replayDialog = screen.getByTestId('qa-bridge-bar');
+      expect(replayDialog.className).toContain('whitespace-normal');
+      for (let p = replayDialog.parentElement; p; p = p.parentElement) {
+        const cls = p.getAttribute('class') ?? '';
+        expect(cls.includes('backdrop-blur') && cls.includes('overflow-hidden')).toBe(false);
+      }
       const replayText = screen.getByTestId('replay-json-output').textContent ?? '';
       const replaySnapshot = JSON.parse(replayText) as ReplaySnapshot<ReferenceDuelAction>;
       expect(verifyReplay(referenceDuelDefinition, replaySnapshot).ok).toBe(true);
 
-      // Export diagnostics bundle -> redacted + verified ReplaySnapshot + clientLogs
+      // Export diagnostics bundle -> redacted + verified ReplaySnapshot + clientLogs + no backdrop-blur clip
       await user.click(screen.getByTestId('export-diagnostics-btn'));
+      const diagDialog = screen.getByTestId('qa-bridge-bar');
+      expect(diagDialog.className).toContain('whitespace-normal');
+      for (let p = diagDialog.parentElement; p; p = p.parentElement) {
+        const cls = p.getAttribute('class') ?? '';
+        expect(cls.includes('backdrop-blur') && cls.includes('overflow-hidden')).toBe(false);
+      }
       const diagText = screen.getByTestId('diagnostics-json-output').textContent ?? '';
       expect(diagText).not.toContain('data:image');
       expect(diagText).not.toContain('should-be-redacted');
@@ -1171,6 +1183,35 @@ describe('@game/reference-duel-app 1B Canvas Stage & Hot-Update Mount', () => {
         preview: '[REDACTED_DATA_URI]',
       });
 
+      // Rules drawer must also have whitespace-normal and no backdrop-blur + overflow-hidden ancestor
+      await user.click(screen.getByTestId('toggle-rules-drawer'));
+      const rulesDrawer = screen.getByTestId('rules-drawer');
+      expect(rulesDrawer.className).toContain('whitespace-normal');
+      for (let p = rulesDrawer.parentElement; p; p = p.parentElement) {
+        const cls = p.getAttribute('class') ?? '';
+        expect(cls.includes('backdrop-blur') && cls.includes('overflow-hidden')).toBe(false);
+      }
+      await user.click(screen.getByTestId('toggle-rules-drawer'));
+
+      // Clicking game-reset-solo-btn resets back to pre-endgame-lethal fast-forwarded state
+      await user.click(screen.getByTestId('game-reset-solo-btn'));
+      expect(screen.queryByTestId('game-outcome')).toBeNull();
+      expect(screen.queryByTestId('diagnostics-json-output')).toBeNull();
+      expect(screen.getByTestId('game-scenario-badge')).toBeVisible();
+      expect(screen.getByTestId('game-phase')).toHaveAttribute('data-phase', 'MAIN');
+      const resetCard05 = screen
+        .getAllByTestId(/^game-hand-card-/)
+        .find((el) => el.getAttribute('data-slot-id') === 'CARD_05');
+      expect(resetCard05).toBeDefined();
+
+      // Trigger pinned CardInspector and invalid zone drop toast, then switch playtestScenarioId -> undefined
+      const firstIdAfterReset = resetCard05!.getAttribute('data-instance-id')!;
+      await user.click(screen.getByTestId(`card-inspect-btn-${firstIdAfterReset}`));
+      expect(screen.getByTestId('card-inspector')).toBeVisible();
+      await user.click(resetCard05!);
+      await user.click(screen.getByTestId('game-zone-frontline'));
+      expect(screen.getByTestId('game-error-banner')).toBeVisible();
+
       // natural-full-game must not show the fast-forward scenario badge
       await act(async () => {
         handle.update({
@@ -1179,6 +1220,27 @@ describe('@game/reference-duel-app 1B Canvas Stage & Hot-Update Mount', () => {
         });
       });
       expect(screen.queryByTestId('game-scenario-badge')).toBeNull();
+      expect(screen.queryByTestId('card-inspector')).toBeNull();
+      expect(screen.queryByTestId('game-error-banner')).toBeNull();
+      expect(screen.getByTestId('game-phase')).toHaveAttribute('data-phase', 'ROLL');
+
+      // Re-open inspector on natural-full-game, then switch playtestScenarioId back to undefined
+      const natCardId = screen
+        .getAllByTestId(/^game-hand-card-/)[0]!
+        .getAttribute('data-instance-id')!;
+      await user.click(screen.getByTestId(`card-inspect-btn-${natCardId}`));
+      expect(screen.getByTestId('card-inspector')).toBeVisible();
+
+      await act(async () => {
+        handle.update({
+          ...ctx,
+          playtestScenarioId: undefined,
+        });
+      });
+      expect(screen.queryByTestId('game-scenario-badge')).toBeNull();
+      expect(screen.queryByTestId('card-inspector')).toBeNull();
+      expect(screen.queryByTestId('game-error-banner')).toBeNull();
+      expect(screen.getByTestId('game-phase')).toHaveAttribute('data-phase', 'ROLL');
     } finally {
       await act(async () => {
         handle.unmount();
