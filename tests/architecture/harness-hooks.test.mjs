@@ -243,6 +243,8 @@ describe('Antigravity native harness hooks', () => {
       'git status && git add inputs/demo/cards.png',
       'git add data/factory.local.sqlite',
       'git add data/users.json',
+      'git add data/logs/server-2026-12-17.jsonl',
+      'git add data/logs/client-2026-12-17.jsonl',
       'git add data',
       'git add .worktrees/x',
       'git add .worktrees',
@@ -379,7 +381,44 @@ describe('Antigravity native harness hooks', () => {
     }
   });
 
-  it('keeps standards docs, AGENTS, CHANGELOG, templates, and M1.1 spec/plan strictly free of commercial names and personal paths', () => {
+  it('requires docs/standards/browser-playtest-spec.md to cover all 6 scenario families and P0-P3 levels', () => {
+    const specPath = 'docs/standards/browser-playtest-spec.md';
+    expect(fs.existsSync(specPath), `${specPath} must exist`).toBe(true);
+    const specText = fs.readFileSync(specPath, 'utf8');
+
+    for (const family of [
+      'full-playthrough',
+      'full-mechanics',
+      'negative-boundaries',
+      'seeded-fast-forward',
+      'assets-and-viewports',
+      'multiplayer-and-recovery',
+    ]) {
+      expect(specText, `${specPath} must define scenario family ${family}`).toContain(family);
+    }
+
+    for (const level of ['P0', 'P1', 'P2', 'P3', 'PASS', 'PASS_WITH_SUGGESTIONS', 'FAIL']) {
+      expect(specText, `${specPath} must define severity/verdict ${level}`).toContain(level);
+    }
+  });
+
+  it('requires .agents/skills/browser-playtest/SKILL.md with valid frontmatter, explicit-auth rule, and <= 200 lines', () => {
+    const skillPath = '.agents/skills/browser-playtest/SKILL.md';
+    expect(fs.existsSync(skillPath), `${skillPath} must exist`).toBe(true);
+    const skillText = fs.readFileSync(skillPath, 'utf8');
+
+    const fmMatch = skillText.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+    expect(fmMatch, `${skillPath} must contain YAML frontmatter`).not.toBeNull();
+    expect(fmMatch[1]).toMatch(/^name:\s*browser-playtest\s*$/m);
+    expect(fmMatch[1]).toMatch(/^description:\s*.+/m);
+    expect(skillText).toMatch(/默认禁用/);
+    expect(skillText).toMatch(/显式.*授权|明确.*授权/);
+
+    const physicalLines = skillText.replace(/\r?\n$/, '').split(/\r?\n/);
+    expect(physicalLines.length).toBeLessThanOrEqual(200);
+  });
+
+  it('keeps standards docs, skills, AGENTS, CHANGELOG, templates, and M1.1/M1.2 specs/plans strictly free of commercial names and personal paths', () => {
     const commercialNameRe =
       /(?:\b(?:steam|epic\s+games|itch\.io|boardgamearena|bga|tabletopia|tabletop\s+simulator|roll20|foundry\s*vtt|magic:\s*the\s*gathering|mtg|hearthstone|slay\s+the\s+spire|gloomhaven|catan|carcassonne|wingspan|terraforming\s+mars|scythe|arkham|dominion|splendor|azul|monopoly|warhammer|yu-gi-oh|pokemon|dungeons\s*&\s*dragons|d&d)\b|万智牌|炉石传说|杀戮尖塔|卡坦岛|幽港迷城|展翅翱翔|火星改造|大富翁|三国杀|游戏王|宝可梦|战锤|桌游模拟器|桌游竞技场)/i;
 
@@ -402,15 +441,21 @@ describe('Antigravity native harness hooks', () => {
       .filter((name) => name.endsWith('.yml'))
       .map((name) => path.posix.join('.github/ISSUE_TEMPLATE', name));
 
+    const standardsDocs = listMd('docs/standards');
+    expect(standardsDocs).toContain('docs/standards/browser-playtest-spec.md');
+
     const checkedCommercialFiles = [
       'AGENTS.md',
       ...subDomainAgents,
       'CHANGELOG.md',
       '.github/pull_request_template.md',
       ...issueTemplates,
-      ...listMd('docs/standards'),
+      ...standardsDocs,
+      '.agents/skills/browser-playtest/SKILL.md',
       'docs/superpowers/specs/2026-12-16-m1.1-game-feel-and-decoupling-design.md',
       'docs/superpowers/plans/2026-12-16-m1.1-game-feel-and-decoupling.md',
+      'docs/superpowers/specs/2026-12-17-m1.2-browser-playtest-and-logging-design.md',
+      'docs/superpowers/plans/2026-12-17-m1.2-browser-playtest-and-logging.md',
     ];
 
     for (const docPath of checkedCommercialFiles) {
@@ -423,7 +468,8 @@ describe('Antigravity native harness hooks', () => {
     const checkedNoPersonalPathFiles = [
       'AGENTS.md',
       'CHANGELOG.md',
-      ...listMd('docs/standards'),
+      ...standardsDocs,
+      '.agents/skills/browser-playtest/SKILL.md',
       ...listMd('docs/superpowers/specs'),
       ...listMd('docs/superpowers/plans'),
     ];

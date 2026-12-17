@@ -10,7 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- **平台规范与工程模板**：落盘三大正式规范（`docs/standards/ai-workflow-spec.md`、`docs/standards/game-presentation-spec.md`、`docs/standards/git-and-issue-workflow.md`），新增 `.github/ISSUE_TEMPLATE/{bug_report,new_game,feature_request}.yml` 与 `.github/pull_request_template.md`。
+- **平台规范与工程模板**：落盘四大正式规范（`docs/standards/ai-workflow-spec.md`、`docs/standards/game-presentation-spec.md`、`docs/standards/browser-playtest-spec.md`、`docs/standards/git-and-issue-workflow.md`），新增 `.github/ISSUE_TEMPLATE/{bug_report,new_game,feature_request}.yml`、`.github/pull_request_template.md` 与可显式授权项目 Skill `.agents/skills/browser-playtest/SKILL.md`。
+- **M1.2 `/browser` 实机验证与 AI 全链路日志诊断底座（进行中）**：
+  - 已落地 `docs/standards/browser-playtest-spec.md`（6 步 SOP、6 大必测场景族、5 维度 × P0–P3 判定红线、标准报告模板）与 `.agents/skills/browser-playtest/SKILL.md`。
+  - 规划与实现中：`@factory/core` 统一递归脱敏器 `redactSensitive`、`DiagnosticsBundle` 与合法动作序列快进 `fastForwardPlaytestScenario`；`@factory/asset-kit` 零 `@factory/core` 耦合宿主句柄扩展；`@factory/server` 按天轮转 `JsonlLogger`、`X-Request-Id` 埋点与 `POST /api/client-logs`；`@factory/portal` 顶层全局异常采集器与受控 `?scenario=` 路由；`games/reference-duel` 4 套示范剧本与诊断包导出；`scripts/collect-ai-logs.mjs` AI 日志聚合脚本。
 - **轻量账号与 S2 本机目录后端（`@factory/server`）**：
   - 引入 Node 24 原生 `node:sqlite` 持久化（默认 `data/factory.db`，支持 `DATA_DIR` / `DB_PATH` 覆盖与 `:memory:` 单测模式），新增 `users`、`sessions`、`user_active_packs` 表及 `/api/auth/{register,login,logout,me}`、`/api/profile` 接口。
   - 新增 S2 本机磁盘目录接口 `/api/local-packs/*` 与 `local-pack-fs` 原子写入/读取/激活/删除能力，并支持 `createLocalApiPackStorage` 对接。
@@ -25,13 +28,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - **全站简体中文 `zh-CN` 与 1B 沉浸接管**：平台外壳、资源中心、`reference-duel`（规则/槽位/占位/原型/正式端）全面切换为简体中文 `zh-CN` i18n（无语言切换 UI）；`/games/:gameId` 彻底隐藏顶层导航栏实现 `100vw × 100vh` 全视口接管，热更新资源包与房码时原地调用 `handle.update()` 不断局。
 - **零 React `@factory/asset-kit` 根入口**：将 React 占位组件拆出至 `@factory/asset-kit/react`，保持 `@factory/asset-kit` 根入口零 React 运行时依赖。
-- **门禁与测试升级**：`.gitignore`、`.agents/hooks/`、`eslint.config.mjs`、`tests/architecture/` 与 `tests/e2e/` 同步覆盖 `data/`、`.worktrees/`、3D 静态资产拦截、账号与 S2 本机目录跨上下文恢复、房内选游联机隔离与 1B Canvas 舞台全链路冷启动验收。
+- **门禁与测试升级**：`.gitignore`、`.agents/hooks/`、`eslint.config.mjs`、`tests/architecture/` 与 `tests/e2e/` 同步覆盖 `data/`（含 `data/logs/`）、`.worktrees/`、3D 静态资产拦截、M1.2 实机验收规范与 Skill 合规守卫、账号与 S2 本机目录跨上下文恢复、房内选游联机隔离与 1B Canvas 舞台全链路冷启动验收。
 - **契约与 Schema 变更标注**：
   - `.tgp` `schemaVersion` 保持为 `1`（向下兼容扩展 13 类 2D/3D 槽位及 `models/`、`textures/`、`env/` 归档路径）。
-  - SQLite Schema 新增 `data/factory.db` 账号库（`users`、`sessions`、`user_active_packs` 三张表，可通过 `DATA_DIR` / `DB_PATH` 配置路径）。
+  - SQLite Schema 新增 `data/factory.db` 账号库（`users`、`sessions`、`user_active_packs` 三张表，可通过 `DATA_DIR` / `DB_PATH` 配置路径；M1.2 不变更 SQLite 表结构，新增本地脱敏 JSONL 运行日志目录 `data/logs/` 且禁止入库）。
 
 ### Security
 - **账号与 S2 本机目录防线**：口令采用 `crypto.scrypt` 加盐与 `timingSafeEqual` 比对并签发 `HttpOnly; SameSite=Lax` Cookie；`/api/local-packs/*` 严格校验回环来源（`127.0.0.1` / `::1`，忽略 `X-Forwarded-For`）、有效会话、同源防 CSRF、`fs.realpath` 严格子树越界防护、保留名称（`'active'` / `'import'`）拦截与写入前全量 `decodeAndVerifyTgpPack` 校验，绝不向联机同房玩家转发本地资源包。
+- **M1.2 诊断与日志安全防线（进行中）**：全链路强制脱敏密码/Cookie/`seatToken`/隐藏手牌/`data:image/*` 与个人绝对路径；`POST /api/client-logs` 实施同源 CSRF、体积/条数上限、IP 限流与二次脱敏；`?scenario=` 剧本快进严格限定单人模式且仅允许本地回环或显式服务端开关。
 
 ## [0.1.0] - 2026-12-16
 

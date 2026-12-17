@@ -11,12 +11,12 @@
 1. 用户当前会话明确指令；
 2. 仓库根宪章 [AGENTS.md](../../AGENTS.md)；
 3. 子目录渐进式 `AGENTS.md`（按工作路径向上继承，单文件 ≤ 80 行）；
-4. 正式标准规范：`docs/standards/ai-workflow-spec.md`（本文件）、`docs/standards/game-presentation-spec.md` 与 `docs/standards/git-and-issue-workflow.md`；
+4. 正式标准规范：`docs/standards/ai-workflow-spec.md`（本文件）、`docs/standards/game-presentation-spec.md`、`docs/standards/browser-playtest-spec.md` 与 `docs/standards/git-and-issue-workflow.md`；
 5. 按需规则 `.agents/rules/*.md`（`trigger: model_decision` 渐进披露）；
 6. 项目与内置 Skills（`.agents/skills/*/SKILL.md`）。
 
 ### 1.2 Skill 显式授权铁律
-- 所有项目内及全局 Skills **默认禁用**；
+- 所有项目内及全局 Skills（含 `.agents/skills/browser-playtest/SKILL.md`）与 `/browser` **默认禁用**；
 - 仅在用户当前任务中**明确点名授权**时，才允许读取对应 `SKILL.md` 或按其流程执行；
 - 任务内容与某个 Skill 描述匹配、或此前任务使用过，均不构成当前任务的授权。
 
@@ -54,9 +54,9 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **阶段 A：多源解析与选型** | `inputs/<id>/{rulebook,components,reference}/` | 去主题化 `rules/kb/{clauses,ambiguities,public-summary}.json`、`assets/slots.json`、本地私有 `de-theme-map.local.json` & `index.local.sqlite`、`approval/phase-a-review.md`（含状态机图、缺失配件清单、歧义清单、**渲染框架选型推荐**与复杂度评估） | JSON Schema 校验、1A 去主题查重、配件完整性交叉核对 | **🚧 审批门 #1（必填）**：裁决歧义、补录缺失配件、确认渲染框架选型，CLI 写 `gate1Hash` 锁 |
 | **阶段 B：规则引擎与全量验证** | 审批锁 #1 + `rules/kb/` | `games/<id>/rules/src/` + `rules/tests/` | `build` + `typecheck` + `lint` + 条款 100% 覆盖 + 1,000 局 Fuzz 零失败 + Replay 确定性 + 版权/文本相似度查重 | 全自动闭环（仅熔断时升级人工） |
-| **阶段 C1：灰盒可交互原型** | 已过门禁的 `rules/` | `games/<id>/prototype/`（挂载 `/prototype/:gameId`，单机 Bot、视角切换、合法动作列表、Replay 导出） | 原型组件单测 + 基础 Playwright 可玩冒烟 | **🚧 审批门 #2（必填）**：人工实操验证规则手感与操作流，CLI 写 `gate2Hash` 锁 |
-| **阶段 C2：1B 独立正式游戏** | 审批锁 #2 + `rules/` + `assets/slots.json` | 占位渲染器 + 3 套合成 Mock `.tgp` + 独立全视口 `games/<id>/app/`（按选定渲染栈实现 `mountApp` 返回 `{ update, unmount }`） | 全仓 `build` + `typecheck` + `lint` + 版权查重 + Playwright 全链路（全视口零滚动、双模式/残缺/篡改/卸载、联机隐藏信息隔离与重连）+ **Gemini 多模态反网页表单视觉验收** | 全自动闭环（仅熔断时升级人工） |
-| **阶段 D：人工实机与回流** | 正式运行态 + 用户本机目录 `.tgp` 包 | `bug-replay.json` → 最小失败回归单测 → 修复补丁 | 回归用例由 RED 转 GREEN + 全量门禁复绿 | **🚧 审批门 #3**：最终实机测试与体验验收 |
+| **阶段 C1：灰盒可交互原型** | 已过门禁的 `rules/` | `games/<id>/prototype/`（挂载 `/prototype/:gameId`，单机 Bot、视角切换、合法动作列表、`playtest-scenarios` 接入、Replay/诊断包导出） | 原型组件单测 + 基础 Playwright 可玩冒烟（依 `browser-playtest-spec.md` 覆核场景族 1–4 与 `data/logs/` 零报错） | **🚧 审批门 #2（必填）**：人工实操或显式授权 `/browser` 验证规则手感与操作流，CLI 写 `gate2Hash` 锁 |
+| **阶段 C2：1B 独立正式游戏** | 审批锁 #2 + `rules/` + `assets/slots.json` | 占位渲染器 + 3 套合成 Mock `.tgp` + 独立全视口 `games/<id>/app/`（按选定渲染栈实现 `mountApp` 返回 `{ update, unmount }` 并支持 `playtest-scenarios` 与 `diagnostics-bundle.json` 导出） | 全仓 `build` + `typecheck` + `lint` + 版权查重 + Playwright 全链路（依 `browser-playtest-spec.md` 6 大场景族覆盖 `?scenario=` 快进、全视口零滚动、双模式/残缺/篡改/卸载、联机隐藏信息隔离与重连、前后端 `data/logs/` 零报错）+ **Gemini 多模态反网页表单视觉验收** | 全自动闭环（仅熔断时升级人工） |
+| **阶段 D：人工实机与回流** | 正式运行态 + 用户本机目录 `.tgp` 包 | `bug-replay.json` / `diagnostics-bundle.json` → `scripts/collect-ai-logs.mjs` 聚合 `data/logs/` 脱敏上下文 → 最小失败回归单测 / 剧本 → 修复补丁 | 回归用例由 RED 转 GREEN + 全量门禁与 `browser-playtest-spec.md` 复测绿灯 | **🚧 审批门 #3**：依 `browser-playtest-spec.md` 完成最终实机测试与体验验收（含显式授权 `/browser` 复核） |
 
 ---
 
@@ -77,7 +77,7 @@
   - 写入 `games/<id>/app/**` 前硬校验 `gate2.approved === true` 且 `prototypeHash` 有效。
 - **自动修复硬熔断**：
   - 单阶段自动修复上限为 **5 轮**；
-  - 每次门禁失败由 CLI 计算归一化错误签名 `failureHash`；若**连续 2 轮** `failureHash` 相同（无收敛）或超过 5 轮，立即熔断阻断继续修改，输出诊断报告（含失败日志、diff 与尝试历史）移交人工裁定。
+  - 每次门禁失败由 CLI 计算归一化错误签名 `failureHash`；若**连续 2 轮** `failureHash` 相同（无收敛）或超过 5 轮，立即熔断阻断继续修改，输出诊断报告（含 `diagnostics-bundle.json`、`scripts/collect-ai-logs.mjs` 聚合的 `data/logs/` 脱敏摘要、diff 与尝试历史）移交人工裁定。
 
 ---
 
