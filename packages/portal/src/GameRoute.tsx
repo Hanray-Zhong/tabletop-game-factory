@@ -28,6 +28,7 @@ export interface GameRouteProps {
   games?: readonly PortalGameEntry[];
   storage: PackStorage;
   packRefreshKey: number;
+  usesRemoteLocalDirStorage?: boolean;
   serverWsUrl?: string;
   onPackChanged: (gameId: string, packId: string | null) => void;
   resolveGame?: (gameId: string | undefined) => PortalGameEntry | null;
@@ -54,6 +55,7 @@ export const GameRoute: React.FC<GameRouteProps> = ({
   games = PORTAL_GAMES,
   storage,
   packRefreshKey,
+  usesRemoteLocalDirStorage = false,
   serverWsUrl,
   onPackChanged,
   resolveGame,
@@ -65,7 +67,7 @@ export const GameRoute: React.FC<GameRouteProps> = ({
   const { gameId } = useParams<{ gameId: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { user, openAuthModal, updateProfile } = useAuth();
+  const { user, loading: authLoading, openAuthModal, updateProfile } = useAuth();
   const diagnosticsCtx = useDiagnostics();
 
   const game = resolveGame ? resolveGame(gameId) : getPortalGame(gameId, games);
@@ -122,6 +124,11 @@ export const GameRoute: React.FC<GameRouteProps> = ({
 
   const targetGameId = game?.gameId ?? '';
   const targetSchemaVersion = game?.slots.schemaVersion ?? 0;
+  const skipRemotePackFetch =
+    usesRemoteLocalDirStorage && (authLoading || !user || !user.localPacksDir);
+  const remoteScopeKey = usesRemoteLocalDirStorage
+    ? `${user?.id ?? ''}:${user?.localPacksDir ?? ''}`
+    : '';
   const collector = diagnosticsCtx.collector;
 
   useEffect(() => {
@@ -136,8 +143,8 @@ export const GameRoute: React.FC<GameRouteProps> = ({
   }, [collector, targetGameId, mode, roomCode]);
 
   useEffect(() => {
-    if (!targetGameId) {
-      setPackState({ gameId: '', pack: null });
+    if (!targetGameId || skipRemotePackFetch) {
+      setPackState({ gameId: targetGameId, pack: null });
       return undefined;
     }
     let cancelled = false;
@@ -161,7 +168,15 @@ export const GameRoute: React.FC<GameRouteProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [targetGameId, targetSchemaVersion, storage, packRefreshKey, localRefreshNonce]);
+  }, [
+    targetGameId,
+    targetSchemaVersion,
+    storage,
+    packRefreshKey,
+    localRefreshNonce,
+    skipRemotePackFetch,
+    remoteScopeKey,
+  ]);
 
   const matchedPack = useMemo(
     () =>

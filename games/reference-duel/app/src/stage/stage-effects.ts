@@ -146,6 +146,37 @@ export class StageEffectsManager {
     this.shakeIntensity = 5;
   }
 
+  private pushFloatingText(
+    anchor: Point,
+    text: string,
+    color: string,
+    durationMs: number,
+    spawnIndex: number,
+  ): void {
+    let slotStep = spawnIndex;
+    const stepPx = 22;
+    while (
+      this.floatingTexts.some(
+        (existing) =>
+          existing.elapsedMs < 350 &&
+          Math.abs(existing.x - anchor.x) < 64 &&
+          Math.abs(existing.y - (anchor.y - slotStep * stepPx)) < stepPx,
+      )
+    ) {
+      slotStep += 1;
+    }
+
+    this.floatingTexts.push({
+      x: anchor.x,
+      y: anchor.y - slotStep * stepPx,
+      vy: -34,
+      text,
+      color,
+      elapsedMs: 0,
+      durationMs,
+    });
+  }
+
   recordViewTransition(
     prev: ReferenceDuelView | null,
     next: ReferenceDuelView | null,
@@ -209,6 +240,7 @@ export class StageEffectsManager {
 
     // Viewer delta particles & flights
     if (prevViewer && nextViewer) {
+      let viewerSpawnIndex = 0;
       if (nextViewer.hp < prevViewer.hp) {
         const diff = prevViewer.hp - nextViewer.hp;
         this.beams.push({
@@ -218,15 +250,14 @@ export class StageEffectsManager {
           elapsedMs: 0,
           durationMs: 420,
         });
-        this.floatingTexts.push({
-          x: viewerCenter.x,
-          y: viewerCenter.y,
-          vy: -38,
-          text: appI18n.t('floatingHpDamage', { amount: diff, label: hpLabel }),
-          color: '#fda4af',
-          elapsedMs: 0,
-          durationMs: 950,
-        });
+        this.pushFloatingText(
+          viewerCenter,
+          appI18n.t('floatingHpDamage', { amount: diff, label: hpLabel }),
+          '#fda4af',
+          950,
+          viewerSpawnIndex,
+        );
+        viewerSpawnIndex += 1;
         this.shakeElapsedMs = 0;
         this.shakeDurationMs = 280;
         this.shakeIntensity = 6;
@@ -241,28 +272,25 @@ export class StageEffectsManager {
           elapsedMs: 0,
           durationMs: 520,
         });
-        this.floatingTexts.push({
-          x: viewerCenter.x + 28,
-          y: viewerCenter.y - 10,
-          vy: -34,
-          text: appI18n.t('floatingShieldGain', { amount: gain, label: shdLabel }),
-          color: '#7dd3fc',
-          elapsedMs: 0,
-          durationMs: 900,
-        });
+        this.pushFloatingText(
+          viewerCenter,
+          appI18n.t('floatingShieldGain', { amount: gain, label: shdLabel }),
+          '#7dd3fc',
+          900,
+          viewerSpawnIndex,
+        );
+        viewerSpawnIndex += 1;
       }
 
       if (nextViewer.res > prevViewer.res) {
         const gain = nextViewer.res - prevViewer.res;
-        this.floatingTexts.push({
-          x: viewerCenter.x - 16,
-          y: viewerCenter.y - 16,
-          vy: -32,
-          text: appI18n.t('floatingResGain', { amount: gain, label: resLabel }),
-          color: '#fcd34d',
-          elapsedMs: 0,
-          durationMs: 900,
-        });
+        this.pushFloatingText(
+          viewerCenter,
+          appI18n.t('floatingResGain', { amount: gain, label: resLabel }),
+          '#fcd34d',
+          900,
+          viewerSpawnIndex,
+        );
       }
 
       if (nextViewer.handCount > prevViewer.handCount) {
@@ -307,6 +335,7 @@ export class StageEffectsManager {
 
     // Opponent delta particles
     if (prevOpp && nextOpp) {
+      let oppSpawnIndex = 0;
       if (nextOpp.hp < prevOpp.hp || nextOpp.shd < prevOpp.shd) {
         const totalDmg =
           Math.max(0, prevOpp.hp - nextOpp.hp) + Math.max(0, prevOpp.shd - nextOpp.shd);
@@ -317,15 +346,14 @@ export class StageEffectsManager {
           elapsedMs: 0,
           durationMs: 420,
         });
-        this.floatingTexts.push({
-          x: oppCenter.x + 18,
-          y: oppCenter.y,
-          vy: -36,
-          text: appI18n.t('floatingHpDamage', { amount: totalDmg, label: hpLabel }),
-          color: '#fda4af',
-          elapsedMs: 0,
-          durationMs: 950,
-        });
+        this.pushFloatingText(
+          oppCenter,
+          appI18n.t('floatingHpDamage', { amount: totalDmg, label: hpLabel }),
+          '#fda4af',
+          950,
+          oppSpawnIndex,
+        );
+        oppSpawnIndex += 1;
         this.shakeElapsedMs = 0;
         this.shakeDurationMs = 260;
         this.shakeIntensity = 5;
@@ -339,15 +367,13 @@ export class StageEffectsManager {
           elapsedMs: 0,
           durationMs: 480,
         });
-        this.floatingTexts.push({
-          x: oppCenter.x + 42,
-          y: oppCenter.y - 6,
-          vy: -32,
-          text: appI18n.t('floatingShieldGain', { amount: gain, label: shdLabel }),
-          color: '#7dd3fc',
-          elapsedMs: 0,
-          durationMs: 850,
-        });
+        this.pushFloatingText(
+          oppCenter,
+          appI18n.t('floatingShieldGain', { amount: gain, label: shdLabel }),
+          '#7dd3fc',
+          850,
+          oppSpawnIndex,
+        );
       }
     }
 

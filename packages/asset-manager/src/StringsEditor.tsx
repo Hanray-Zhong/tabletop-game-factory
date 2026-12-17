@@ -1,4 +1,5 @@
 import React from 'react';
+import { AM_TEXT_INPUT_STYLE, amSecondaryButtonStyle } from './control-styles.js';
 import { assetManagerI18n } from './locales/zh-CN.js';
 
 export interface StringsEditorProps {
@@ -51,7 +52,7 @@ export const StringsEditor: React.FC<StringsEditorProps> = ({
           <button
             type="button"
             onClick={onResetAll}
-            style={{ fontSize: '12px', padding: '4px 8px' }}
+            style={amSecondaryButtonStyle(true)}
           >
             {assetManagerI18n.t('stringsResetAllBtn')}
           </button>
@@ -94,21 +95,14 @@ export const StringsEditor: React.FC<StringsEditorProps> = ({
                 value={overrideValue}
                 placeholder={defaultText}
                 onChange={(event) => onChangeOverride(key, event.currentTarget.value)}
-                style={{
-                  padding: '6px 8px',
-                  borderRadius: '6px',
-                  border: '1px solid #475569',
-                  backgroundColor: '#020617',
-                  color: '#f8fafc',
-                  fontSize: '12px',
-                }}
+                style={AM_TEXT_INPUT_STYLE}
               />
 
               {isOverridden ? (
                 <button
                   type="button"
                   onClick={() => onChangeOverride(key, '')}
-                  style={{ fontSize: '11px', padding: '4px 6px' }}
+                  style={{ ...amSecondaryButtonStyle(true), fontSize: '11px', padding: '4px 8px' }}
                 >
                   {assetManagerI18n.t('stringsClearBtn')}
                 </button>

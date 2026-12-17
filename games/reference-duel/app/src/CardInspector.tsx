@@ -39,17 +39,8 @@ export const CardInspector: React.FC<CardInspectorProps> = ({
         interactive ? 'pointer-events-auto' : 'pointer-events-none'
       } h-full max-h-full w-full overflow-y-auto rounded-2xl border border-amber-500/45 bg-slate-950/92 p-3 text-slate-100 shadow-2xl backdrop-blur-md`}
     >
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <h4 className="truncate text-sm font-bold text-amber-100">{title}</h4>
-          <p className="mt-0.5 text-[11px] text-slate-400">
-            {appI18n.t('cardMetaLine', {
-              slotId: card.cardId,
-              clauseId: spec.clauseId,
-              kind: kindLabel,
-            })}
-          </p>
-        </div>
+      <div className="flex items-center justify-between gap-2">
+        <h4 className="min-w-0 truncate text-sm font-bold text-amber-100">{title}</h4>
         <button
           type="button"
           data-testid="close-card-inspector"
@@ -58,6 +49,18 @@ export const CardInspector: React.FC<CardInspectorProps> = ({
         >
           {appI18n.t('closeBtn')}
         </button>
+      </div>
+
+      <div className="mt-1.5 flex flex-wrap gap-1.5" data-testid="card-inspector-meta">
+        <span className="whitespace-nowrap rounded border border-slate-700/70 bg-slate-900/90 px-1.5 py-0.5 text-[10px] text-slate-300">
+          {appI18n.t('cardMetaSlotChip', { slotId: card.cardId })}
+        </span>
+        <span className="whitespace-nowrap rounded border border-slate-700/70 bg-slate-900/90 px-1.5 py-0.5 text-[10px] text-slate-300">
+          {appI18n.t('cardMetaClauseChip', { clauseId: spec.clauseId })}
+        </span>
+        <span className="whitespace-nowrap rounded border border-slate-700/70 bg-slate-900/90 px-1.5 py-0.5 text-[10px] text-slate-300">
+          {appI18n.t('cardMetaKindChip', { kind: kindLabel })}
+        </span>
       </div>
 
       <div className="mt-2.5 flex flex-wrap items-center gap-3 text-xs">

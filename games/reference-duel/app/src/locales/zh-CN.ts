@@ -28,6 +28,8 @@ export const appI18n = createI18n('zh-CN', {
 
   activePlayerPrefix: '行动方：',
   viewerPrefix: '视角：',
+  activeCompactPrefix: '行动：',
+  viewerCompactPrefix: '视角：',
   noneValue: '无',
 
   roomLabel: '房间：',
@@ -66,6 +68,9 @@ export const appI18n = createI18n('zh-CN', {
   cardCostLabel: '费用：{cost}',
   cardZonesLabel: '可部署区域：{zones}',
   cardMetaLine: '槽位：{slotId} ｜ 条款：{clauseId} ｜ 类型：{kind}',
+  cardMetaSlotChip: '槽位：{slotId}',
+  cardMetaClauseChip: '条款：{clauseId}',
+  cardMetaKindChip: '类型：{kind}',
   cardInspectTitle: '卡牌详情：{title}',
   cardInspectAria: '查看卡牌详情：{title}',
   cardAriaLabel: '{title} ｜ 费用：{cost} {resName} ｜ {kind}（{zones}）｜ {description}',

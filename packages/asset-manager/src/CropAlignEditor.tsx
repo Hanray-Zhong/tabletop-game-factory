@@ -7,6 +7,12 @@ import type {
   TgpAssetMimeType,
 } from '@factory/asset-kit';
 import {
+  AM_FILE_INPUT_STYLE,
+  amRangeInputStyle,
+  amSecondaryButtonStyle,
+  amSelectStyle,
+} from './control-styles.js';
+import {
   bytesToDataUrl,
   computePreviewTransform,
   createBytesBlob,
@@ -58,7 +64,7 @@ export const CropAlignEditor: React.FC<CropAlignEditorProps> = ({
   const sourceMimeType = entry?.sourceMimeType;
 
   useEffect(() => {
-    if (!sourceBytes || !sourceMimeType) {
+    if (!sourceBytes || sourceBytes.byteLength === 0 || !sourceMimeType) {
       setPreviewUrl(null);
       return undefined;
     }
@@ -68,14 +74,15 @@ export const CropAlignEditor: React.FC<CropAlignEditorProps> = ({
       typeof URL.createObjectURL === 'function'
     ) {
       const url = URL.createObjectURL(createBytesBlob(sourceBytes, sourceMimeType));
-      setPreviewUrl(url);
+      setPreviewUrl(url && url.trim().length > 0 ? url : null);
       return () => {
-        if (typeof URL.revokeObjectURL === 'function') {
+        if (url && typeof URL.revokeObjectURL === 'function') {
           URL.revokeObjectURL(url);
         }
       };
     }
-    setPreviewUrl(bytesToDataUrl(sourceBytes, sourceMimeType));
+    const dataUrl = bytesToDataUrl(sourceBytes, sourceMimeType);
+    setPreviewUrl(dataUrl && dataUrl.trim().length > 0 ? dataUrl : null);
     return undefined;
   }, [sourceBytes, sourceMimeType]);
 
@@ -91,6 +98,14 @@ export const CropAlignEditor: React.FC<CropAlignEditorProps> = ({
   const allowModeOverride = slot.allowedRenderModes.length > 1;
   const hasHotspots = Boolean(slot.hotspots && slot.hotspots.length > 0);
   const allowedModeLabels = slot.allowedRenderModes.map((mode) => getRenderModeLabel(mode)).join('、');
+  const safePreviewUrl =
+    previewUrl &&
+    previewUrl.trim().length > 0 &&
+    sourceBytes &&
+    sourceBytes.byteLength > 0 &&
+    sourceMimeType
+      ? previewUrl
+      : null;
 
   return (
     <section
@@ -122,7 +137,11 @@ export const CropAlignEditor: React.FC<CropAlignEditorProps> = ({
           </div>
         </div>
         {entry ? (
-          <button type="button" onClick={() => onClearSlotImage(slot.slotId)} style={{ fontSize: '12px' }}>
+          <button
+            type="button"
+            onClick={() => onClearSlotImage(slot.slotId)}
+            style={amSecondaryButtonStyle(true)}
+          >
             {assetManagerI18n.t('clearBindingBtn')}
           </button>
         ) : null}
@@ -135,6 +154,7 @@ export const CropAlignEditor: React.FC<CropAlignEditorProps> = ({
             type="file"
             accept="image/*"
             data-testid="am-slot-upload"
+            style={AM_FILE_INPUT_STYLE}
             onChange={(event) => {
               const file = event.currentTarget.files?.[0];
               if (file) onUploadSlotImage(slot.slotId, file);
@@ -150,6 +170,7 @@ export const CropAlignEditor: React.FC<CropAlignEditorProps> = ({
               data-testid="am-slot-render-mode-select"
               value={entry?.renderMode ?? ''}
               disabled={!entry}
+              style={amSelectStyle(!entry)}
               onChange={(event) => {
                 const val = event.currentTarget.value;
                 onChangeSlotRenderMode(slot.slotId, val === '' ? undefined : (val as RenderMode));
@@ -185,9 +206,9 @@ export const CropAlignEditor: React.FC<CropAlignEditorProps> = ({
           justifyContent: 'center',
         }}
       >
-        {previewUrl ? (
+        {safePreviewUrl ? (
           <img
-            src={previewUrl}
+            src={safePreviewUrl}
             alt={slot.slotId}
             style={{
               width: '100%',
@@ -257,6 +278,7 @@ export const CropAlignEditor: React.FC<CropAlignEditorProps> = ({
             data-testid="am-crop-zoom"
             value={crop.zoom}
             disabled={!entry}
+            style={amRangeInputStyle(!entry)}
             onChange={(event) => onChangeCrop(slot.slotId, { ...crop, zoom: Number(event.currentTarget.value) })}
           />
         </label>
@@ -271,6 +293,7 @@ export const CropAlignEditor: React.FC<CropAlignEditorProps> = ({
             data-testid="am-crop-offset-x"
             value={crop.offsetX}
             disabled={!entry}
+            style={amRangeInputStyle(!entry)}
             onChange={(event) =>
               onChangeCrop(slot.slotId, { ...crop, offsetX: Number(event.currentTarget.value) })
             }
@@ -287,6 +310,7 @@ export const CropAlignEditor: React.FC<CropAlignEditorProps> = ({
             data-testid="am-crop-offset-y"
             value={crop.offsetY}
             disabled={!entry}
+            style={amRangeInputStyle(!entry)}
             onChange={(event) =>
               onChangeCrop(slot.slotId, { ...crop, offsetY: Number(event.currentTarget.value) })
             }

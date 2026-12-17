@@ -125,114 +125,130 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
 
   return (
     <div className="pointer-events-none absolute inset-0 z-20 overflow-hidden">
-      {/* Top-Left Corner Floating Status Pill */}
-      <div className="pointer-events-auto absolute left-3 top-2.5 flex max-w-[calc(54vw-1rem)] flex-nowrap items-center gap-2 overflow-hidden whitespace-nowrap rounded-xl border border-slate-700/70 bg-slate-950/75 px-2.5 py-1.5 text-xs backdrop-blur-md">
-        <button
-          type="button"
-          data-testid="game-exit-shelf"
-          onClick={onExitToShelf}
-          className="shrink-0 rounded-lg border border-slate-700/80 bg-slate-900/90 px-2.5 py-1 font-semibold text-slate-200 transition hover:border-amber-400/60 hover:text-white"
+      {/* Top Floating HUD Row (full-width flex so left & right share space cleanly) */}
+      <div className="pointer-events-none absolute inset-x-3 top-2.5 flex items-center justify-between gap-2">
+        <div
+          data-testid="hud-top-left-bar"
+          className="pointer-events-auto flex min-w-0 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-700/70 bg-slate-950/80 px-2 py-1 text-[11px] backdrop-blur-md"
         >
-          {appI18n.t('exitToShelfBtn')}
-        </button>
-
-        <span className="max-w-[128px] truncate font-bold tracking-wide text-amber-100">
-          {gameTitle}
-        </span>
-        <span className="shrink-0 rounded-full bg-slate-800/90 px-2 py-0.5 text-[11px] font-semibold text-sky-300">
-          {mode === 'solo' ? appI18n.t('modeSoloBadge') : appI18n.t('modeOnlineBadge')}
-        </span>
-
-        {scenarioTitle ? (
-          <span
-            data-testid="game-scenario-badge"
-            title={appI18n.t('scenarioBadge', { title: scenarioTitle })}
-            className="min-w-0 max-w-[160px] shrink truncate rounded-full border border-violet-400/45 bg-violet-950/65 px-2 py-0.5 text-[11px] font-semibold text-violet-200"
-          >
-            {appI18n.t('scenarioBadge', { title: scenarioTitle })}
-          </span>
-        ) : null}
-
-        <span
-          data-testid="game-phase"
-          data-phase={view?.phase ?? 'WAITING'}
-          className="shrink-0 rounded-full border border-amber-500/35 bg-amber-950/50 px-2.5 py-0.5 font-semibold text-amber-200"
-        >
-          {phaseText}
-        </span>
-
-        <span className="shrink-0 text-slate-300">
-          {appI18n.t('activePlayerPrefix')}
-          <strong data-testid="game-active-player" className="text-sky-300">
-            {view?.activePlayerId ?? appI18n.t('noneValue')}
-          </strong>
-        </span>
-
-        <span className="shrink-0 text-slate-300">
-          {appI18n.t('viewerPrefix')}
-          <strong data-testid="game-viewer-id" className="text-emerald-300">
-            {viewerId ?? '-'}
-          </strong>
-        </span>
-
-        {mode === 'online' ? (
-          <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-slate-700/80 bg-slate-900/85 px-2 py-0.5">
-            <span>{appI18n.t('roomLabel')}</span>
-            <strong data-testid="game-room-code" className="font-mono text-amber-300">
-              {roomCode || appI18n.t('noneValue')}
-            </strong>
-            <span
-              data-testid="game-online-status"
-              data-online-status={onlineStatus}
-              className={opponentDisconnected ? 'font-semibold text-rose-300' : 'text-emerald-300'}
-            >
-              {formatOnlineStatusLabel(onlineStatus, opponentDisconnected)}
-            </span>
-          </span>
-        ) : null}
-      </div>
-
-      {/* Top-Right Corner Floating Action Cluster */}
-      <div className="pointer-events-auto absolute right-3 top-2.5 flex max-w-[calc(44vw-1rem)] flex-nowrap items-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-700/70 bg-slate-950/75 px-2.5 py-1.5 text-xs backdrop-blur-md">
-        <span
-          data-testid="game-active-pack-badge"
-          data-pack-mode={activePackMeta ? activePackMeta.renderMode : 'placeholder'}
-          title={packBadgeText}
-          className="min-w-0 max-w-[155px] truncate rounded-full border border-slate-700/80 bg-slate-900/90 px-2.5 py-0.5 text-[11px] text-slate-300"
-        >
-          {packBadgeText}
-        </span>
-
-        {mode === 'solo' ? (
           <button
             type="button"
-            data-testid="game-reset-solo-btn"
-            onClick={onResetSolo}
-            className="shrink-0 rounded-lg border border-slate-700/80 bg-slate-900/85 px-2.5 py-1 font-semibold text-slate-200 transition hover:border-sky-400/60 hover:text-white"
+            data-testid="game-exit-shelf"
+            onClick={onExitToShelf}
+            className="shrink-0 rounded-lg border border-slate-700/80 bg-slate-900/90 px-2 py-1 font-semibold text-slate-200 transition hover:border-amber-400/60 hover:text-white"
           >
-            {appI18n.t('resetSoloBtn')}
+            {appI18n.t('exitToShelfBtn')}
           </button>
-        ) : null}
 
-        <RulesDrawer stringResolver={stringResolver} />
+          <span
+            data-testid="game-title"
+            className="shrink-0 text-xs font-bold tracking-wide text-amber-100"
+          >
+            {gameTitle}
+          </span>
+          <span className="shrink-0 rounded-full bg-slate-800/90 px-2 py-0.5 font-semibold text-sky-300">
+            {mode === 'solo' ? appI18n.t('modeSoloBadge') : appI18n.t('modeOnlineBadge')}
+          </span>
 
-        <button
-          type="button"
-          data-testid="game-open-asset-manager"
-          onClick={onOpenAssetManager}
-          className="shrink-0 rounded-lg border border-sky-500/45 bg-sky-950/75 px-2.5 py-1 font-semibold text-sky-200 transition hover:bg-sky-900/85"
+          <span
+            data-testid="game-phase"
+            data-phase={view?.phase ?? 'WAITING'}
+            className="shrink-0 rounded-full border border-amber-500/35 bg-amber-950/50 px-2 py-0.5 font-semibold text-amber-200"
+          >
+            {phaseText}
+          </span>
+
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-slate-700/70 bg-slate-900/80 px-2 py-0.5 text-slate-300">
+            <span>
+              {appI18n.t('activeCompactPrefix')}
+              <strong data-testid="game-active-player" className="text-sky-300">
+                {view?.activePlayerId ?? appI18n.t('noneValue')}
+              </strong>
+            </span>
+            <span className="text-slate-600">/</span>
+            <span>
+              {appI18n.t('viewerCompactPrefix')}
+              <strong data-testid="game-viewer-id" className="text-emerald-300">
+                {viewerId ?? '-'}
+              </strong>
+            </span>
+          </span>
+
+          {mode === 'online' ? (
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-slate-700/80 bg-slate-900/85 px-2 py-0.5">
+              <span>{appI18n.t('roomLabel')}</span>
+              <strong data-testid="game-room-code" className="shrink-0 font-mono text-amber-300">
+                {roomCode || appI18n.t('noneValue')}
+              </strong>
+              <span
+                data-testid="game-online-status"
+                data-online-status={onlineStatus}
+                className={`shrink-0 ${
+                  opponentDisconnected ? 'font-semibold text-rose-300' : 'text-emerald-300'
+                }`}
+              >
+                {formatOnlineStatusLabel(onlineStatus, opponentDisconnected)}
+              </span>
+            </span>
+          ) : null}
+        </div>
+
+        <div
+          data-testid="hud-top-right-bar"
+          className="pointer-events-auto flex min-w-0 shrink items-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-700/70 bg-slate-950/80 px-2 py-1 text-[11px] backdrop-blur-md"
         >
-          {appI18n.t('assetManagerBtn')}
-        </button>
+          <span
+            data-testid="game-active-pack-badge"
+            data-pack-mode={activePackMeta ? activePackMeta.renderMode : 'placeholder'}
+            title={packBadgeText}
+            className="min-w-0 max-w-[140px] shrink truncate rounded-full border border-slate-700/80 bg-slate-900/90 px-2 py-0.5 text-slate-300"
+          >
+            {packBadgeText}
+          </span>
 
-        <QaBridgeBar
-          onExportReplay={onExportReplay}
-          replayJson={replayJson}
-          onExportDiagnostics={onExportDiagnostics}
-          diagnosticsJson={diagnosticsJson}
-          exportDisabled={mode === 'online' && !view}
-        />
+          {mode === 'solo' ? (
+            <button
+              type="button"
+              data-testid="game-reset-solo-btn"
+              onClick={onResetSolo}
+              className="shrink-0 rounded-lg border border-slate-700/80 bg-slate-900/85 px-2 py-1 font-semibold text-slate-200 transition hover:border-sky-400/60 hover:text-white"
+            >
+              {appI18n.t('resetSoloBtn')}
+            </button>
+          ) : null}
+
+          <RulesDrawer stringResolver={stringResolver} />
+
+          <button
+            type="button"
+            data-testid="game-open-asset-manager"
+            onClick={onOpenAssetManager}
+            className="shrink-0 rounded-lg border border-sky-500/45 bg-sky-950/75 px-2 py-1 font-semibold text-sky-200 transition hover:bg-sky-900/85"
+          >
+            {appI18n.t('assetManagerBtn')}
+          </button>
+
+          <QaBridgeBar
+            onExportReplay={onExportReplay}
+            replayJson={replayJson}
+            onExportDiagnostics={onExportDiagnostics}
+            diagnosticsJson={diagnosticsJson}
+            exportDisabled={mode === 'online' && !view}
+          />
+        </div>
       </div>
+
+      {/* Scenario Badge anchored in empty top-left corner pocket above opponentDeckRect */}
+      {scenarioTitle ? (
+        <span
+          data-testid="game-scenario-badge"
+          title={appI18n.t('scenarioBadge', { title: scenarioTitle })}
+          style={{ maxWidth: `${Math.max(96, Math.floor(layout.opponentBannerRect.x - 18))}px` }}
+          className="pointer-events-auto absolute left-3 top-[50px] whitespace-normal rounded-xl border border-violet-400/50 bg-violet-950/85 px-2.5 py-1 text-[11px] font-semibold leading-snug text-violet-100 shadow-lg backdrop-blur-md"
+        >
+          {appI18n.t('scenarioBadge', { title: scenarioTitle })}
+        </span>
+      ) : null}
 
       {/* Right-Wing Lower Command Dock (underneath Dice Tray) */}
       <div
@@ -319,28 +335,39 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
         </div>
       ) : null}
 
-      {/* Outcome Banner */}
+      {/* Outcome Banner centered cleanly over central board (clear of opponentBannerRect & below z-40 portals) */}
       {outcome ? (
         <div
           data-testid="game-outcome"
-          className="pointer-events-auto absolute left-1/2 top-16 z-30 flex flex-wrap items-center gap-3 -translate-x-1/2 rounded-2xl border border-emerald-400/60 bg-slate-950/92 px-5 py-2.5 text-xs font-bold text-emerald-100 shadow-2xl backdrop-blur-md"
+          className="pointer-events-auto absolute left-1/2 top-[38%] z-30 flex w-[min(88vw,420px)] -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-3 rounded-2xl border border-emerald-400/60 bg-slate-950/95 px-6 py-4 text-center text-xs font-bold text-emerald-100 shadow-[0_24px_64px_rgba(2,6,23,0.92)] backdrop-blur-md"
         >
-          <span>
+          <span className="leading-relaxed">
             {appI18n.t('outcomeBanner', {
               status: outcomeStatusText,
               winner: outcome.winnerId ?? appI18n.t('drawWinner'),
               reason: outcome.reason ?? '',
             })}
           </span>
-          {mode === 'solo' ? (
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            {mode === 'solo' ? (
+              <button
+                type="button"
+                data-testid="game-outcome-reset-btn"
+                onClick={onResetSolo}
+                className="rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-semibold text-white transition hover:bg-emerald-500"
+              >
+                {appI18n.t('resetSoloBtn')}
+              </button>
+            ) : null}
             <button
               type="button"
-              onClick={onResetSolo}
-              className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-500"
+              data-testid="game-outcome-exit-btn"
+              onClick={onExitToShelf}
+              className="rounded-lg border border-slate-700/80 bg-slate-900/90 px-3 py-1.5 text-[11px] font-semibold text-slate-200 transition hover:border-amber-400/60 hover:text-white"
             >
-              {appI18n.t('resetSoloBtn')}
+              {appI18n.t('exitToShelfBtn')}
             </button>
-          ) : null}
+          </div>
         </div>
       ) : null}
     </div>

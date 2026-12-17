@@ -30,6 +30,8 @@ import {
   computeStageLayout,
   mountReferenceDuelApp,
 } from '../src/index.js';
+import { drawCardOnCanvas, wrapCanvasText } from '../src/stage/stage-draw-primitives.js';
+import { StageEffectsManager } from '../src/stage/stage-effects.js';
 
 const activeResolvers: AssetResolver[] = [];
 
@@ -1323,5 +1325,323 @@ describe('@game/reference-duel-app 1B Canvas Stage & Hot-Update Mount', () => {
     } finally {
       Object.defineProperty(globalThis, 'WebSocket', { value: originalWs, configurable: true });
     }
+  });
+
+  it('portals RulesDrawer & QaBridgeBar to document.body at z-40 (above z-30 outcome, below z-50 asset modal) with zero backdrop-blur ancestors (BUG-01)', async () => {
+    const user = userEvent.setup();
+    const assetResolver = trackResolver(createAssetResolver(REFERENCE_DUEL_SLOTS, null));
+    const stringResolver = createStringResolver(REFERENCE_DUEL_SLOTS.defaultStrings);
+
+    render(
+      <ReferenceDuelApp
+        mode="solo"
+        playtestScenarioId="pre-endgame-lethal"
+        assetResolver={assetResolver}
+        stringResolver={stringResolver}
+        onOpenAssetManager={vi.fn()}
+      />,
+    );
+
+    const assertNoBackdropAncestor = (el: HTMLElement): void => {
+      expect(el.parentElement).toBe(document.body);
+      expect(el.className).toContain('z-40');
+      expect(el.className).not.toContain('z-[55]');
+      expect(el.className).toContain('whitespace-normal');
+      for (let p = el.parentElement; p; p = p.parentElement) {
+        expect(p.getAttribute('class') ?? '').not.toContain('backdrop-blur');
+      }
+    };
+
+    await user.click(screen.getByTestId('toggle-rules-drawer'));
+    assertNoBackdropAncestor(screen.getByTestId('rules-drawer'));
+
+    await user.click(screen.getByTestId('export-replay-btn'));
+    assertNoBackdropAncestor(screen.getByTestId('qa-bridge-bar'));
+
+    await user.click(screen.getByTestId('export-diagnostics-btn'));
+    assertNoBackdropAncestor(screen.getByTestId('qa-bridge-bar'));
+  });
+
+  it('keeps all 4 left-column piles strictly inside boardRect Y bounds with zero overlap across 992x996, 1280x720, and 1440x900 (BUG-02)', () => {
+    const rectIntersects = (
+      a: { x: number; y: number; w: number; h: number },
+      b: { x: number; y: number; w: number; h: number },
+    ): boolean =>
+      a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+
+    const initialState = referenceDuelDefinition.createInitialState(
+      { playerIds: ['p1', 'p2'] },
+      'pile-geometry-seed',
+    );
+    const p1View = referenceDuelDefinition.projectPlayerView(initialState, 'p1');
+
+    for (const [width, height] of [
+      [992, 996],
+      [1280, 720],
+      [1440, 900],
+    ] as const) {
+      const layout = computeStageLayout({
+        width,
+        height,
+        view: p1View,
+        hoveredCardId: null,
+        selectedCardId: null,
+        draggingCardId: null,
+        dragPos: null,
+      });
+
+      const piles = [
+        layout.opponentDeckRect,
+        layout.opponentDiscardRect,
+        layout.viewerDeckRect,
+        layout.viewerDiscardRect,
+      ];
+
+      for (const pile of piles) {
+        expect(pile.x).toBeGreaterThanOrEqual(0);
+        expect(pile.y).toBeGreaterThanOrEqual(layout.boardRect.y);
+        expect(pile.y + pile.h).toBeLessThanOrEqual(layout.boardRect.y + layout.boardRect.h);
+        expect(rectIntersects(pile, layout.boardRect)).toBe(false);
+        expect(rectIntersects(pile, layout.viewerStatsRect)).toBe(false);
+        expect(rectIntersects(pile, layout.opponentBannerRect)).toBe(false);
+      }
+
+      for (let i = 0; i < piles.length; i += 1) {
+        for (let j = i + 1; j < piles.length; j += 1) {
+          expect(rectIntersects(piles[i]!, piles[j]!)).toBe(false);
+        }
+      }
+
+      expect(
+        layout.opponentDiscardRect.y - (layout.opponentDeckRect.y + layout.opponentDeckRect.h),
+      ).toBeGreaterThanOrEqual(8);
+      expect(
+        layout.viewerDiscardRect.y - (layout.viewerDeckRect.y + layout.viewerDeckRect.h),
+      ).toBeGreaterThanOrEqual(8);
+      expect(
+        layout.viewerDeckRect.y - (layout.opponentDiscardRect.y + layout.opponentDiscardRect.h),
+      ).toBeGreaterThanOrEqual(18);
+    }
+  });
+
+  it('wraps Canvas card Chinese text within safe bounds without vertical overlap and keeps full-card zero-text (BUG-04)', async () => {
+    const measureStringWidth = (text: string): number =>
+      Array.from(text).reduce((sum, ch) => sum + (/[\u4e00-\u9fff：，。]/.test(ch) ? 12 : 6.5), 0);
+
+    const drawnTexts: Array<{ text: string; x: number; y: number; maxWidth?: number }> = [];
+    const fakeCtx = {
+      save: vi.fn(),
+      restore: vi.fn(),
+      beginPath: vi.fn(),
+      closePath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      quadraticCurveTo: vi.fn(),
+      arc: vi.fn(),
+      fill: vi.fn(),
+      stroke: vi.fn(),
+      clip: vi.fn(),
+      translate: vi.fn(),
+      rotate: vi.fn(),
+      setLineDash: vi.fn(),
+      drawImage: vi.fn(),
+      measureText: vi.fn((text: string) => ({ width: measureStringWidth(text) })),
+      fillText: vi.fn((text: string, x: number, y: number, maxWidth?: number) => {
+        drawnTexts.push({ text, x, y, maxWidth });
+      }),
+      fillStyle: '#000',
+      strokeStyle: '#000',
+      lineWidth: 1,
+      font: '12px system-ui, sans-serif',
+      textAlign: 'left',
+      textBaseline: 'top',
+      shadowColor: 'transparent',
+      shadowBlur: 0,
+      shadowOffsetY: 0,
+    } as unknown as CanvasRenderingContext2D;
+
+    const wrappedCard01 = wrapCanvasText(fakeCtx, '对对手造成 3 点攻击', 131, 3);
+    expect(wrappedCard01).toEqual(['对对手造成 3 点攻击']);
+
+    const wrappedCard05 = wrapCanvasText(fakeCtx, '后备区：回合结束获得 +1 资源', 131, 3);
+    expect(wrappedCard05.length).toBe(2);
+    for (const line of wrappedCard05) {
+      expect(measureStringWidth(line)).toBeLessThanOrEqual(131);
+      expect(line).not.toContain('…');
+    }
+
+    const truncatedLong = wrapCanvasText(
+      fakeCtx,
+      '第一段说明文本超长内容继续延伸直到第二行和第三行依然写不完需要省略号结尾',
+      90,
+      2,
+    );
+    expect(truncatedLong).toHaveLength(2);
+    expect(truncatedLong[1]).toMatch(/…$/);
+    expect(measureStringWidth(truncatedLong[1]!)).toBeLessThanOrEqual(90);
+
+    const placeholderResolver = trackResolver(createAssetResolver(REFERENCE_DUEL_SLOTS, null));
+    const stringResolver = createStringResolver(REFERENCE_DUEL_SLOTS.defaultStrings);
+    drawCardOnCanvas(fakeCtx, {
+      card: { instanceId: 'p1-CARD_05-1', cardId: 'CARD_05' },
+      rect: { x: 200, y: 460, w: 151.5, h: 212.2 },
+      angleRad: 0,
+      playable: true,
+      highlighted: false,
+      compact: false,
+      assetResolver: placeholderResolver,
+      stringResolver,
+      getTexture: () => null,
+    });
+
+    expect(fakeCtx.clip).toHaveBeenCalled();
+    const descLines = drawnTexts.filter(
+      (entry) => entry.text.includes('后备区') || entry.text.includes('资源'),
+    );
+    expect(descLines).toHaveLength(2);
+    expect(descLines[1]!.y - descLines[0]!.y).toBeGreaterThanOrEqual(Math.ceil(12 * 1.42));
+
+    // Full-card mode remains 100% zero overlaid text
+    drawnTexts.length = 0;
+    const mocks = await generateMockPacks(REFERENCE_DUEL_SLOTS);
+    const fullPack = await decodeAndVerifyTgpPack(mocks.fullCard, 'reference-duel', 1);
+    const fullResolver = trackResolver(createAssetResolver(REFERENCE_DUEL_SLOTS, fullPack));
+    drawCardOnCanvas(fakeCtx, {
+      card: { instanceId: 'p1-CARD_05-1', cardId: 'CARD_05' },
+      rect: { x: 200, y: 460, w: 151.5, h: 212.2 },
+      angleRad: 0,
+      playable: true,
+      highlighted: false,
+      compact: false,
+      assetResolver: fullResolver,
+      stringResolver,
+      getTexture: () => null,
+    });
+    expect(drawnTexts).toHaveLength(0);
+  });
+
+  it('keeps top HUD title, phase, and 6-char roomCode non-truncated and separates scenario badge, chip metadata, floating texts, outcome banner, and inspect button (BUG-05/07/08/09)', async () => {
+    const user = userEvent.setup();
+    const assetResolver = trackResolver(createAssetResolver(REFERENCE_DUEL_SLOTS, null));
+    const stringResolver = createStringResolver(REFERENCE_DUEL_SLOTS.defaultStrings);
+
+    // Part 1: Online mode keeps full 6-char roomCode & title non-truncated
+    const originalWs = globalThis.WebSocket;
+    Object.defineProperty(globalThis, 'WebSocket', {
+      value: MockWebSocket,
+      configurable: true,
+    });
+    try {
+      sessionStorage.setItem(
+        'tgp:seat:reference-duel:6ZC6GS',
+        JSON.stringify({
+          roomCode: '6ZC6GS',
+          playerId: 'p1',
+          seatToken: 'tok-6zc6gs',
+          nickname: '甲号',
+        }),
+      );
+      const { unmount: unmountOnline } = render(
+        <ReferenceDuelApp
+          mode="online"
+          roomCode="6ZC6GS"
+          assetResolver={assetResolver}
+          stringResolver={stringResolver}
+          onOpenAssetManager={vi.fn()}
+        />,
+      );
+      const topLeftBar = screen.getByTestId('hud-top-left-bar');
+      expect(topLeftBar.className).not.toContain('overflow-hidden');
+      expect(topLeftBar.className).not.toContain('max-w-[calc(54vw');
+      expect(screen.getByTestId('game-title')).toHaveTextContent('参考对决');
+      expect(screen.getByTestId('game-title').className).toContain('shrink-0');
+      expect(screen.getByTestId('game-room-code')).toHaveTextContent('6ZC6GS');
+      expect(screen.getByTestId('game-room-code').className).toContain('shrink-0');
+      unmountOnline();
+    } finally {
+      Object.defineProperty(globalThis, 'WebSocket', { value: originalWs, configurable: true });
+    }
+
+    // Part 2: Solo scenario badge sits outside top-left bar, CardInspector uses nowrap chips, inspect button sits bottom-left, outcome sits centered with actions
+    const onExitToShelf = vi.fn();
+    render(
+      <ReferenceDuelApp
+        mode="solo"
+        playtestScenarioId="pre-endgame-lethal"
+        assetResolver={assetResolver}
+        stringResolver={stringResolver}
+        onExitToShelf={onExitToShelf}
+        onOpenAssetManager={vi.fn()}
+      />,
+    );
+
+    const scenarioBadge = screen.getByTestId('game-scenario-badge');
+    expect(screen.getByTestId('hud-top-left-bar').contains(scenarioBadge)).toBe(false);
+    expect(scenarioBadge.className).toContain('top-[50px]');
+    expect(scenarioBadge.className).toContain('whitespace-normal');
+
+    const firstCard = screen.getAllByTestId(/^game-hand-card-/)[0]!;
+    const firstInstanceId = firstCard.getAttribute('data-instance-id')!;
+    const inspectBtn = screen.getByTestId(`card-inspect-btn-${firstInstanceId}`);
+    expect(inspectBtn.className).toContain('bottom-1.5');
+    expect(inspectBtn.className).toContain('left-1.5');
+    expect(inspectBtn.className).not.toContain('top-1');
+
+    // Dragging switches inspectBtn to pointer-events-none
+    const frontlineZone = screen.getByTestId('game-zone-frontline');
+    fireEvent.pointerDown(firstCard, { clientX: 500, clientY: 620, button: 0, pointerId: 1 });
+    fireEvent.pointerMove(frontlineZone, { clientX: 340, clientY: 360, pointerId: 1 });
+    expect(inspectBtn.className).toContain('pointer-events-none');
+    fireEvent.pointerCancel(window);
+
+    // CardInspector metadata uses compact whitespace-nowrap chips (BUG-07)
+    await user.click(inspectBtn);
+    const metaBox = screen.getByTestId('card-inspector-meta');
+    const chips = Array.from(metaBox.children);
+    expect(chips).toHaveLength(3);
+    for (const chip of chips) {
+      expect(chip.className).toContain('whitespace-nowrap');
+    }
+
+    // Trigger win -> outcome centered at top-[38%] with reset & exit buttons (BUG-08)
+    const card01Node = screen
+      .getAllByTestId(/^game-hand-card-/)
+      .find((el) => el.getAttribute('data-slot-id') === 'CARD_01');
+    await user.click(card01Node!);
+    await user.click(screen.getByTestId('game-zone-frontline'));
+
+    const outcomeBanner = screen.getByTestId('game-outcome');
+    expect(outcomeBanner.className).toContain('top-[38%]');
+    expect(outcomeBanner.className).toContain('-translate-y-1/2');
+    expect(outcomeBanner.className).toContain('z-30');
+    expect(screen.getByTestId('game-outcome-reset-btn')).toHaveTextContent('重开对局');
+    await user.click(screen.getByTestId('game-outcome-exit-btn'));
+    expect(onExitToShelf).toHaveBeenCalledTimes(1);
+
+    // Part 3: StageEffectsManager staggers concurrent floating texts vertically (BUG-08)
+    const effects = new StageEffectsManager();
+    const baseState = referenceDuelDefinition.createInitialState(
+      { playerIds: ['p1', 'p2'] },
+      'fx-stagger-seed',
+    );
+    const prevView = referenceDuelDefinition.projectPlayerView(baseState, 'p1');
+    const nextView = structuredClone(prevView);
+    nextView.players.p1!.hp -= 2;
+    nextView.players.p1!.shd += 1;
+    nextView.players.p1!.res += 2;
+    const layout = computeStageLayout({
+      width: 1280,
+      height: 720,
+      view: nextView,
+      hoveredCardId: null,
+      selectedCardId: null,
+      draggingCardId: null,
+      dragPos: null,
+    });
+    effects.recordViewTransition(prevView, nextView, layout, stringResolver);
+    expect(effects.floatingTexts).toHaveLength(3);
+    const sortedY = [...effects.floatingTexts].map((ft) => ft.y).sort((a, b) => a - b);
+    expect(sortedY[1]! - sortedY[0]!).toBeGreaterThanOrEqual(22);
+    expect(sortedY[2]! - sortedY[1]!).toBeGreaterThanOrEqual(22);
   });
 });

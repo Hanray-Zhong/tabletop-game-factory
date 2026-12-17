@@ -1,5 +1,10 @@
 import React from 'react';
 import type { AssetSlotSpec, Non2dAssetType, RenderMode } from '@factory/asset-kit';
+import {
+  AM_FILE_INPUT_STYLE,
+  amSecondaryButtonStyle,
+  amSelectStyle,
+} from './control-styles.js';
 import type { DraftSlotEntry } from './CropAlignEditor.js';
 import {
   assetManagerI18n,
@@ -80,7 +85,7 @@ export const Model3dSlotPanel: React.FC<Model3dSlotPanelProps> = ({
           <button
             type="button"
             onClick={() => onClearSlotAsset(slot.slotId)}
-            style={{ fontSize: '12px' }}
+            style={amSecondaryButtonStyle(true)}
           >
             {assetManagerI18n.t('clearBindingBtn')}
           </button>
@@ -94,6 +99,7 @@ export const Model3dSlotPanel: React.FC<Model3dSlotPanelProps> = ({
             type="file"
             accept={acceptAttributeForSlot(slot)}
             data-testid="am-model3d-upload"
+            style={AM_FILE_INPUT_STYLE}
             onChange={(event) => {
               const file = event.currentTarget.files?.[0];
               if (file) onUploadSlotAsset(slot.slotId, file);
@@ -109,6 +115,7 @@ export const Model3dSlotPanel: React.FC<Model3dSlotPanelProps> = ({
               data-testid="am-slot-render-mode-select"
               value={entry?.renderMode ?? ''}
               disabled={!entry}
+              style={amSelectStyle(!entry)}
               onChange={(event) => {
                 const val = event.currentTarget.value;
                 onChangeSlotRenderMode(slot.slotId, val === '' ? undefined : (val as RenderMode));

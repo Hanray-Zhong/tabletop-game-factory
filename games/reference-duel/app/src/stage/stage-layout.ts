@@ -227,18 +227,30 @@ export function computeStageLayout(params: ComputeLayoutParams): StageLayout {
   const viewerFrontlineRect: Rect = { x: leftZoneX, y: viewerRowY, w: zoneW, h: zoneH };
   const viewerReserveRect: Rect = { x: rightZoneX, y: viewerRowY, w: zoneW, h: zoneH };
 
-  const pileW = Math.min(width * 0.072, 86);
-  const pileH = pileW * 1.32;
+  const compactStage = boardH < 200;
+  const pileInnerGap = compactStage ? 4 : Math.max(10, Math.round(boardH * 0.025));
+  const pileMidGap = compactStage ? 8 : pileInnerGap + 10;
+  const pileStackReserve = compactStage ? 4 : 8;
+  const pileH = Math.max(
+    20,
+    Math.floor((boardH - pileStackReserve - pileInnerGap * 2 - pileMidGap) / 4),
+  );
   const pileX = width * 0.024;
-  const opponentDeckRect: Rect = { x: pileX, y: boardY + 6, w: pileW, h: pileH };
-  const opponentDiscardRect: Rect = { x: pileX, y: boardY + pileH + 18, w: pileW, h: pileH * 0.72 };
-  const viewerDeckRect: Rect = { x: pileX, y: viewerRowY - 12, w: pileW, h: pileH };
-  const viewerDiscardRect: Rect = {
-    x: pileX,
-    y: viewerRowY + pileH + 2,
-    w: pileW,
-    h: pileH * 0.72,
-  };
+  const maxPileW = Math.max(24, boardX - pileX - 10);
+  const pileW = Math.min(
+    width * 0.072,
+    86,
+    Math.max(54, Math.round(pileH * 0.96)),
+    maxPileW,
+  );
+  const opponentDeckY = boardY;
+  const opponentDiscardY = opponentDeckY + pileH + pileInnerGap;
+  const viewerDeckY = opponentDiscardY + pileH + pileMidGap;
+  const viewerDiscardY = viewerDeckY + pileH + pileInnerGap;
+  const opponentDeckRect: Rect = { x: pileX, y: opponentDeckY, w: pileW, h: pileH };
+  const opponentDiscardRect: Rect = { x: pileX, y: opponentDiscardY, w: pileW, h: pileH };
+  const viewerDeckRect: Rect = { x: pileX, y: viewerDeckY, w: pileW, h: pileH };
+  const viewerDiscardRect: Rect = { x: pileX, y: viewerDiscardY, w: pileW, h: pileH };
 
   const rightColX = width * 0.785;
   const rightColW = width * 0.197;

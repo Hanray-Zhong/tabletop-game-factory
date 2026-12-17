@@ -35,6 +35,7 @@ export interface AppProps {
 interface PortalShellProps {
   games: readonly PortalGameEntry[];
   storage: PackStorage;
+  usesRemoteLocalDirStorage: boolean;
   serverWsUrl?: string;
   packRefreshKey: number;
   onPackChanged: (gameId: string, packId: string | null) => void;
@@ -43,6 +44,7 @@ interface PortalShellProps {
 const PortalShell: React.FC<PortalShellProps> = ({
   games,
   storage,
+  usesRemoteLocalDirStorage,
   serverWsUrl,
   packRefreshKey,
   onPackChanged,
@@ -103,7 +105,12 @@ const PortalShell: React.FC<PortalShellProps> = ({
           <Route
             path="/"
             element={
-              <ShelfPage games={games} storage={storage} packRefreshKey={packRefreshKey} />
+              <ShelfPage
+                games={games}
+                storage={storage}
+                packRefreshKey={packRefreshKey}
+                usesRemoteLocalDirStorage={usesRemoteLocalDirStorage}
+              />
             }
           />
           <Route
@@ -125,6 +132,7 @@ const PortalShell: React.FC<PortalShellProps> = ({
                 games={games}
                 storage={storage}
                 packRefreshKey={packRefreshKey}
+                usesRemoteLocalDirStorage={usesRemoteLocalDirStorage}
                 serverWsUrl={serverWsUrl}
                 onPackChanged={onPackChanged}
               />
@@ -184,6 +192,7 @@ export const App: React.FC<AppProps> = ({
   playtestScenariosEnabled,
 }) => {
   const inRouter = useInRouterContext();
+  const usesRemoteLocalDirStorage = !storage;
   const resolvedStorage = useMemo(
     () => storage ?? createLocalApiPackStorage({ fetchImpl }),
     [storage, fetchImpl],
@@ -205,6 +214,7 @@ export const App: React.FC<AppProps> = ({
         <PortalShell
           games={games}
           storage={resolvedStorage}
+          usesRemoteLocalDirStorage={usesRemoteLocalDirStorage}
           serverWsUrl={serverWsUrl}
           packRefreshKey={packRefreshKey}
           onPackChanged={bumpPackRefresh}

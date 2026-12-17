@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { appI18n } from './locales/zh-CN.js';
 
 export interface QaBridgeBarProps {
@@ -52,6 +53,77 @@ export const QaBridgeBar: React.FC<QaBridgeBarProps> = ({
   const hasDialogContent = open && activeJson.length > 0;
   const hasBothOutputs = replayJson.length > 0 && diagnosticsJson.length > 0;
 
+  const dialogNode = hasDialogContent ? (
+    <section
+      data-testid="qa-bridge-bar"
+      role="dialog"
+      aria-label={
+        effectiveTab === 'diagnostics'
+          ? appI18n.t('qaDiagnosticsTitle')
+          : appI18n.t('qaReplayTitle')
+      }
+      className="pointer-events-auto fixed right-4 top-14 z-40 w-[min(92vw,460px)] whitespace-normal rounded-2xl border border-emerald-400/55 bg-slate-950/95 p-4 text-slate-200 shadow-[0_24px_64px_rgba(2,6,23,0.92)] backdrop-blur-md"
+    >
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <div className="text-xs font-bold text-emerald-300">
+            {effectiveTab === 'diagnostics'
+              ? appI18n.t('qaDiagnosticsTitle')
+              : appI18n.t('qaReplayTitle')}
+          </div>
+          <div className="mt-0.5 text-[11px] text-slate-400">
+            {effectiveTab === 'diagnostics'
+              ? appI18n.t('qaDiagnosticsSubtitle')
+              : appI18n.t('qaReplaySubtitle')}
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => setOpen(false)}
+          className="shrink-0 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] text-slate-300 hover:text-white"
+        >
+          {appI18n.t('closeBtn')}
+        </button>
+      </div>
+
+      {hasBothOutputs ? (
+        <div className="mt-2 flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setActiveTab('replay')}
+            className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+              effectiveTab === 'replay'
+                ? 'bg-emerald-700/70 text-white'
+                : 'bg-slate-900 text-slate-300 hover:text-white'
+            }`}
+          >
+            {appI18n.t('qaTabReplay')}
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('diagnostics')}
+            className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+              effectiveTab === 'diagnostics'
+                ? 'bg-violet-700/70 text-white'
+                : 'bg-slate-900 text-slate-300 hover:text-white'
+            }`}
+          >
+            {appI18n.t('qaTabDiagnostics')}
+          </button>
+        </div>
+      ) : null}
+
+      <pre
+        data-testid={
+          effectiveTab === 'diagnostics' ? 'diagnostics-json-output' : 'replay-json-output'
+        }
+        className="mt-2.5 max-h-64 select-text overflow-auto rounded-xl border border-slate-800 bg-slate-900/90 p-2.5 font-mono text-[11px] text-emerald-200"
+      >
+        {activeJson}
+      </pre>
+    </section>
+  ) : null;
+
   return (
     <div className="relative inline-flex shrink-0 items-center gap-1.5">
       <button
@@ -59,7 +131,7 @@ export const QaBridgeBar: React.FC<QaBridgeBarProps> = ({
         data-testid="export-replay-btn"
         disabled={exportDisabled}
         onClick={handleExportReplayClick}
-        className="shrink-0 rounded-lg border border-emerald-500/45 bg-emerald-950/75 px-2.5 py-1 text-xs font-semibold text-emerald-200 backdrop-blur-md transition hover:bg-emerald-900/80 disabled:cursor-not-allowed disabled:opacity-45"
+        className="shrink-0 rounded-lg border border-emerald-500/45 bg-emerald-950/75 px-2 py-1 text-[11px] font-semibold text-emerald-200 transition hover:bg-emerald-900/80 disabled:cursor-not-allowed disabled:opacity-45"
       >
         {appI18n.t('replayBtn')}
       </button>
@@ -68,81 +140,14 @@ export const QaBridgeBar: React.FC<QaBridgeBarProps> = ({
         type="button"
         data-testid="export-diagnostics-btn"
         onClick={handleExportDiagnosticsClick}
-        className="shrink-0 rounded-lg border border-violet-500/45 bg-violet-950/75 px-2.5 py-1 text-xs font-semibold text-violet-200 backdrop-blur-md transition hover:bg-violet-900/80"
+        className="shrink-0 rounded-lg border border-violet-500/45 bg-violet-950/75 px-2 py-1 text-[11px] font-semibold text-violet-200 transition hover:bg-violet-900/80"
       >
         {appI18n.t('diagnosticsBtn')}
       </button>
 
-      {hasDialogContent ? (
-        <section
-          data-testid="qa-bridge-bar"
-          role="dialog"
-          aria-label={
-            effectiveTab === 'diagnostics'
-              ? appI18n.t('qaDiagnosticsTitle')
-              : appI18n.t('qaReplayTitle')
-          }
-          className="fixed right-4 top-14 z-40 w-[min(92vw,460px)] whitespace-normal rounded-2xl border border-emerald-500/40 bg-slate-950/92 p-4 text-slate-200 shadow-2xl backdrop-blur-md"
-        >
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <div className="text-xs font-bold text-emerald-300">
-                {effectiveTab === 'diagnostics'
-                  ? appI18n.t('qaDiagnosticsTitle')
-                  : appI18n.t('qaReplayTitle')}
-              </div>
-              <div className="mt-0.5 text-[11px] text-slate-400">
-                {effectiveTab === 'diagnostics'
-                  ? appI18n.t('qaDiagnosticsSubtitle')
-                  : appI18n.t('qaReplaySubtitle')}
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setOpen(false)}
-              className="shrink-0 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] text-slate-300 hover:text-white"
-            >
-              {appI18n.t('closeBtn')}
-            </button>
-          </div>
-
-          {hasBothOutputs ? (
-            <div className="mt-2 flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setActiveTab('replay')}
-                className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
-                  effectiveTab === 'replay'
-                    ? 'bg-emerald-700/70 text-white'
-                    : 'bg-slate-900 text-slate-300 hover:text-white'
-                }`}
-              >
-                {appI18n.t('qaTabReplay')}
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('diagnostics')}
-                className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
-                  effectiveTab === 'diagnostics'
-                    ? 'bg-violet-700/70 text-white'
-                    : 'bg-slate-900 text-slate-300 hover:text-white'
-                }`}
-              >
-                {appI18n.t('qaTabDiagnostics')}
-              </button>
-            </div>
-          ) : null}
-
-          <pre
-            data-testid={
-              effectiveTab === 'diagnostics' ? 'diagnostics-json-output' : 'replay-json-output'
-            }
-            className="mt-2.5 max-h-64 overflow-auto rounded-xl border border-slate-800 bg-slate-900/90 p-2.5 font-mono text-[11px] text-emerald-200"
-          >
-            {activeJson}
-          </pre>
-        </section>
-      ) : null}
+      {dialogNode && typeof document !== 'undefined'
+        ? createPortal(dialogNode, document.body)
+        : dialogNode}
     </div>
   );
 };

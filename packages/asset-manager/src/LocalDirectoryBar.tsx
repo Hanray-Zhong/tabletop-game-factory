@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { AM_TEXT_INPUT_STYLE, amPrimaryButtonStyle } from './control-styles.js';
 import { assetManagerI18n, formatAssetManagerError } from './locales/zh-CN.js';
 
 export interface LocalDirectoryBarProps {
@@ -92,7 +93,7 @@ export const LocalDirectoryBar: React.FC<LocalDirectoryBarProps> = ({
           type="button"
           data-testid="am-request-login-btn"
           onClick={() => onRequestLogin?.()}
-          style={{ fontSize: '12px', padding: '6px 12px' }}
+          style={amPrimaryButtonStyle()}
         >
           {assetManagerI18n.t('localDirLoginBtn')}
         </button>
@@ -108,13 +109,13 @@ export const LocalDirectoryBar: React.FC<LocalDirectoryBarProps> = ({
             placeholder={assetManagerI18n.t('localDirInputPlaceholder')}
             value={draftDir}
             onChange={(event) => setDraftDir(event.currentTarget.value)}
-            style={{ minWidth: '260px', fontSize: '12px', padding: '5px 8px' }}
+            style={{ ...AM_TEXT_INPUT_STYLE, minWidth: '260px' }}
           />
           <button
             type="submit"
             data-testid="am-local-dir-save"
             disabled={isSaving}
-            style={{ fontSize: '12px', padding: '5px 12px' }}
+            style={amPrimaryButtonStyle(isSaving)}
           >
             {isSaving ? assetManagerI18n.t('localDirSavingBtn') : assetManagerI18n.t('localDirSaveBtn')}
           </button>

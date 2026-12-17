@@ -351,7 +351,7 @@ describe('Antigravity native harness hooks', () => {
       const stubPs = path.join(tmpBin, 'ps');
       fs.writeFileSync(
         stubPs,
-        `#!/bin/sh\necho "67890 node ${workspace}/packages/server/src/index.ts"\n`,
+        `#!/bin/sh\necho "999999 node ${workspace}/packages/server/src/index.ts"\n`,
         { mode: 0o755 },
       );
       const cliOut = runHook(
@@ -360,7 +360,7 @@ describe('Antigravity native harness hooks', () => {
         { PATH: `${tmpBin}:${process.env.PATH}` },
       );
       expect(cliOut.decision).toBe('continue');
-      expect(cliOut.reason).toContain('PID 67890');
+      expect(cliOut.reason).toContain('PID 999999');
     } finally {
       fs.rmSync(tmpBin, { recursive: true, force: true });
     }

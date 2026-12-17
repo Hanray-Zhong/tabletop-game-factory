@@ -8,6 +8,7 @@ import {
   type RenderMode,
   type StringResolver,
 } from '@factory/asset-kit';
+import { AM_FILE_INPUT_STYLE } from './control-styles.js';
 import {
   assetManagerI18n,
   getAssetTypeLabel,
@@ -116,6 +117,7 @@ export const SlotList: React.FC<SlotListProps> = ({
           multiple
           accept={BATCH_ACCEPT}
           data-testid="am-batch-upload"
+          style={{ ...AM_FILE_INPUT_STYLE, width: '100%', minWidth: 0 }}
           onChange={(event) => {
             if (event.currentTarget.files && event.currentTarget.files.length > 0) {
               onBatchUpload(event.currentTarget.files);

@@ -6,6 +6,7 @@ import {
   ASSET_TYPES,
   LocalApiStorageError,
   createMemoryPackStorage,
+  createStringResolver,
   createTgpPackData,
   decodeAndVerifyTgpPack,
   encodeTgpPack,
@@ -23,6 +24,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   ASSET_TYPE_LABELS,
   AssetManagerPage,
+  CropAlignEditor,
   PreviewCompare,
   type AssetManagerGameEntry,
 } from '../src/index.js';
@@ -1603,5 +1605,122 @@ describe('@factory/asset-manager AssetManagerPage', () => {
         '配置的本地资源目录不可访问',
       );
     });
+  });
+
+  it('applies explicit non-empty inline borders/backgrounds on all controls (Tailwind Preflight immunity) and never renders empty-src <img> in CropAlignEditor', async () => {
+    const user = userEvent.setup();
+    const storage = createMemoryPackStorage();
+    const mocks = await generateMockPacks(REFERENCE_DUEL_SLOTS);
+    const onSaveLocalPacksDir = vi.fn<(dirPath: string) => Promise<void>>(async () => {});
+
+    const assertExplicitControlStyles = (el: HTMLElement): void => {
+      expect(el.style.backgroundColor).not.toBe('');
+      expect(el.style.backgroundColor).not.toBe('transparent');
+      expect(el.style.borderWidth).toBe('1px');
+      expect(el.style.borderStyle).toBe('solid');
+      expect(el.style.borderColor).not.toBe('');
+      expect(el.style.borderRadius).not.toBe('');
+      expect(el.style.padding).not.toBe('');
+    };
+
+    const { rerender } = render(
+      <AssetManagerPage
+        games={SAMPLE_GAMES}
+        initialGameId="reference-duel"
+        storage={storage}
+        isAuthenticated={false}
+        localPacksDir={null}
+        onSaveLocalPacksDir={onSaveLocalPacksDir}
+        onRequestLogin={vi.fn()}
+      />,
+    );
+
+    assertExplicitControlStyles(screen.getByTestId('am-request-login-btn'));
+    assertExplicitControlStyles(screen.getByTestId('am-game-select'));
+    assertExplicitControlStyles(screen.getByTestId('am-pack-name-input'));
+    assertExplicitControlStyles(screen.getByTestId('am-render-mode-select'));
+    assertExplicitControlStyles(screen.getByTestId('am-activate-btn'));
+    assertExplicitControlStyles(screen.getByTestId('am-export-tgp'));
+    assertExplicitControlStyles(screen.getByTestId('am-import-tgp'));
+    assertExplicitControlStyles(screen.getByTestId('am-slot-upload'));
+    assertExplicitControlStyles(screen.getByTestId('am-batch-upload'));
+
+    const disabledUninstall = screen.getByTestId('am-uninstall-btn');
+    assertExplicitControlStyles(disabledUninstall);
+    expect(disabledUninstall).toBeDisabled();
+    expect(disabledUninstall.style.opacity).toBe('0.45');
+    expect(disabledUninstall.style.cursor).toBe('not-allowed');
+
+    // Unbound CropAlignEditor must not emit any <img src="">
+    const cropEditor = screen.getByTestId('am-crop-editor');
+    expect(cropEditor.querySelector('img')).toBeNull();
+
+    // Authenticated with localPacksDir: verify am-local-dir-input / am-local-dir-save styles
+    rerender(
+      <AssetManagerPage
+        games={SAMPLE_GAMES}
+        initialGameId="reference-duel"
+        storage={storage}
+        isAuthenticated={true}
+        localPacksDir="/tmp/styled-packs"
+        onSaveLocalPacksDir={onSaveLocalPacksDir}
+        onRequestLogin={vi.fn()}
+      />,
+    );
+
+    assertExplicitControlStyles(screen.getByTestId('am-local-dir-input'));
+    assertExplicitControlStyles(screen.getByTestId('am-local-dir-save'));
+
+    // Import an active pack -> am-uninstall-btn becomes enabled & interactive
+    await user.upload(
+      screen.getByTestId('am-import-tgp'),
+      createArchiveFile('styled.tgp', mocks.artworkOnly),
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId('am-uninstall-btn')).toBeEnabled();
+    });
+    expect(screen.getByTestId('am-uninstall-btn').style.cursor).toBe('pointer');
+    expect(screen.getByTestId('am-uninstall-btn').style.opacity).not.toBe('0.45');
+
+    // Verify no <img> anywhere inside AssetManagerPage has empty src=""
+    for (const img of Array.from(document.querySelectorAll('img'))) {
+      expect(img.getAttribute('src')).toBeTruthy();
+    }
+
+    // Even if URL.createObjectURL returns empty string, CropAlignEditor must omit <img> rather than rendering src=""
+    cleanup();
+    const originalCreateUrl = Object.getOwnPropertyDescriptor(URL, 'createObjectURL');
+    Object.defineProperty(URL, 'createObjectURL', {
+      value: vi.fn(() => ''),
+      configurable: true,
+    });
+    try {
+      const card1Slot = REFERENCE_DUEL_SLOTS.slots.find((s) => s.slotId === 'CARD_01')!;
+      const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13]);
+      render(
+        <CropAlignEditor
+          slot={card1Slot}
+          entry={{
+            slotId: 'CARD_01',
+            mimeType: 'image/png',
+            bytes: pngBytes,
+            sourceBytes: pngBytes,
+            sourceMimeType: 'image/png',
+            crop: { zoom: 1, offsetX: 0, offsetY: 0 },
+          }}
+          defaultRenderMode="artwork-only"
+          strings={createStringResolver(REFERENCE_DUEL_SLOTS.defaultStrings)}
+          onUploadSlotImage={vi.fn()}
+          onChangeCrop={vi.fn()}
+          onChangeSlotRenderMode={vi.fn()}
+          onClearSlotImage={vi.fn()}
+        />,
+      );
+      expect(screen.getByTestId('am-crop-editor').querySelector('img[src=""]')).toBeNull();
+      expect(screen.getByTestId('am-crop-editor').querySelector('img')).toBeNull();
+    } finally {
+      if (originalCreateUrl) Object.defineProperty(URL, 'createObjectURL', originalCreateUrl);
+      else Reflect.deleteProperty(URL, 'createObjectURL');
+    }
   });
 });

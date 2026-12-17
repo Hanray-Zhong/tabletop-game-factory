@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import type { PackStorage, StoredPackSummary } from '@factory/asset-kit';
 import { Link } from 'react-router-dom';
+import { useAuth } from './AuthContext.js';
 import { PORTAL_GAMES, type PortalGameEntry } from './game-registry.js';
 import { getRendererKindLabel, portalI18n } from './locales/zh-CN.js';
 
@@ -8,18 +9,30 @@ export interface ShelfPageProps {
   games?: readonly PortalGameEntry[];
   storage: PackStorage;
   packRefreshKey: number;
+  usesRemoteLocalDirStorage?: boolean;
 }
 
 export const ShelfPage: React.FC<ShelfPageProps> = ({
   games = PORTAL_GAMES,
   storage,
   packRefreshKey,
+  usesRemoteLocalDirStorage = false,
 }) => {
+  const { user, loading: authLoading } = useAuth();
+  const skipRemoteFetch =
+    usesRemoteLocalDirStorage && (authLoading || !user || !user.localPacksDir);
+  const remoteScopeKey = usesRemoteLocalDirStorage
+    ? `${user?.id ?? ''}:${user?.localPacksDir ?? ''}`
+    : '';
   const [activePackByGame, setActivePackByGame] = useState<
     Record<string, StoredPackSummary | null>
   >({});
 
   useEffect(() => {
+    if (skipRemoteFetch) {
+      setActivePackByGame({});
+      return undefined;
+    }
     let cancelled = false;
     void (async () => {
       const next: Record<string, StoredPackSummary | null> = {};
@@ -44,7 +57,7 @@ export const ShelfPage: React.FC<ShelfPageProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [games, storage, packRefreshKey]);
+  }, [games, storage, packRefreshKey, skipRemoteFetch, remoteScopeKey]);
 
   return (
     <div data-testid="portal-shelf" className="mx-auto flex max-w-6xl flex-col gap-6 px-4 py-6">

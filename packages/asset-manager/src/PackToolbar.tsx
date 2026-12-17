@@ -1,5 +1,14 @@
 import React from 'react';
 import type { RenderMode, StoredPackSummary, TgpPackData } from '@factory/asset-kit';
+import {
+  AM_FILE_INPUT_STYLE,
+  AM_TEXT_INPUT_STYLE,
+  amActivePillButtonStyle,
+  amDangerButtonStyle,
+  amPrimaryButtonStyle,
+  amSecondaryButtonStyle,
+  amSelectStyle,
+} from './control-styles.js';
 import { assetManagerI18n, getRenderModeLabel } from './locales/zh-CN.js';
 import type { AssetManagerGameEntry } from './PreviewCompare.js';
 
@@ -56,6 +65,7 @@ export const PackToolbar: React.FC<PackToolbarProps> = ({
           data-testid="am-game-select"
           value={currentGame.gameId}
           onChange={(event) => onSelectGame(event.currentTarget.value)}
+          style={amSelectStyle()}
         >
           {games.map((game) => (
             <option key={game.gameId} value={game.gameId}>
@@ -83,6 +93,7 @@ export const PackToolbar: React.FC<PackToolbarProps> = ({
           data-testid="am-pack-name-input"
           value={draftPackName}
           onChange={(event) => onChangePackName(event.currentTarget.value)}
+          style={AM_TEXT_INPUT_STYLE}
         />
       </label>
 
@@ -92,16 +103,27 @@ export const PackToolbar: React.FC<PackToolbarProps> = ({
           data-testid="am-render-mode-select"
           value={draftRenderMode}
           onChange={(event) => onChangeRenderMode(event.currentTarget.value as RenderMode)}
+          style={amSelectStyle()}
         >
           <option value="artwork-only">{getRenderModeLabel('artwork-only')}</option>
           <option value="full-card">{getRenderModeLabel('full-card')}</option>
         </select>
       </label>
 
-      <button type="button" data-testid="am-activate-btn" onClick={onActivatePack}>
+      <button
+        type="button"
+        data-testid="am-activate-btn"
+        onClick={onActivatePack}
+        style={amPrimaryButtonStyle()}
+      >
         {assetManagerI18n.t('activatePackBtn')}
       </button>
-      <button type="button" data-testid="am-export-tgp" onClick={onExportTgp}>
+      <button
+        type="button"
+        data-testid="am-export-tgp"
+        onClick={onExportTgp}
+        style={amSecondaryButtonStyle()}
+      >
         {assetManagerI18n.t('exportTgpBtn')}
       </button>
       <button
@@ -109,6 +131,7 @@ export const PackToolbar: React.FC<PackToolbarProps> = ({
         data-testid="am-uninstall-btn"
         disabled={!activePack}
         onClick={onUninstallActivePack}
+        style={amDangerButtonStyle(!activePack)}
       >
         {assetManagerI18n.t('uninstallActiveBtn')}
       </button>
@@ -119,6 +142,7 @@ export const PackToolbar: React.FC<PackToolbarProps> = ({
           type="file"
           accept=".tgp,.zip"
           data-testid="am-import-tgp"
+          style={AM_FILE_INPUT_STYLE}
           onChange={(event) => {
             const file = event.currentTarget.files?.[0];
             if (file) onImportTgp(file);
@@ -176,6 +200,7 @@ export const PackToolbar: React.FC<PackToolbarProps> = ({
                 type="button"
                 data-testid={`am-select-pack-${pack.packId}`}
                 onClick={() => onSelectPack(pack.packId)}
+                style={pack.active ? amActivePillButtonStyle() : amSecondaryButtonStyle(true)}
               >
                 {pack.active
                   ? assetManagerI18n.t('packActiveBtn')

@@ -1241,4 +1241,143 @@ describe('@factory/portal 平台外壳、货架、统一大厅与 1B 全视口�
       expect(screen.getByTestId('game-scenario-badge')).toHaveTextContent('残血斩杀终局前一步');
     });
   });
+
+  it('skips /api/local-packs/* requests on ShelfPage and GameRoute for guests or unconfigured localPacksDir and fetches once configured', async () => {
+    const user = userEvent.setup();
+    const mocks = await generateMockPacks(REFERENCE_DUEL_SLOTS);
+    const localPackUrls: string[] = [];
+
+    let sessionUser: {
+      id: string;
+      username: string;
+      nickname: string;
+      localPacksDir: string | null;
+      activePacks: Record<string, string>;
+    } | null = null;
+
+    const remoteFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('/api/local-packs/')) {
+        localPackUrls.push(url);
+      }
+      if (url.endsWith('/api/auth/me')) {
+        return new Response(JSON.stringify({ user: sessionUser }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.endsWith('/api/profile')) {
+        const bodyText = typeof init?.body === 'string' ? init.body : '';
+        const payload = bodyText ? (JSON.parse(bodyText) as Record<string, unknown>) : {};
+        if (sessionUser && typeof payload.localPacksDir === 'string') {
+          sessionUser = { ...sessionUser, localPacksDir: payload.localPacksDir };
+        }
+        return new Response(JSON.stringify({ user: sessionUser }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.endsWith('/api/local-packs/reference-duel')) {
+        return new Response(
+          JSON.stringify({
+            packs: [
+              {
+                packId: 'mock-reference-duel-artwork-only',
+                gameId: 'reference-duel',
+                schemaVersion: 1,
+                name: 'Mock Artwork-Only (reference-duel)',
+                version: '1.0.0',
+                defaultRenderMode: 'artwork-only',
+                slotCount: REFERENCE_DUEL_SLOTS.slots.length,
+                active: true,
+              },
+            ],
+            activePackId: 'mock-reference-duel-artwork-only',
+            localPacksDir: sessionUser?.localPacksDir ?? null,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.endsWith('/api/local-packs/reference-duel/active')) {
+        const copy = new Uint8Array(mocks.artworkOnly.byteLength);
+        copy.set(mocks.artworkOnly);
+        return new Response(copy, {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/octet-stream',
+            'X-Tgp-Schema-Version': '1',
+          },
+        });
+      }
+      return new Response(JSON.stringify({ code: 'NOT_FOUND', message: 'Not Found' }), {
+        status: 404,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as unknown as typeof fetch;
+
+    // 1. Guest visiting / and /games/reference-duel with default storage -> ZERO /api/local-packs/* requests
+    render(<App fetchImpl={remoteFetch} initialEntries={['/']} />);
+    await waitFor(() => {
+      expect(remoteFetch).toHaveBeenCalledWith('/api/auth/me', expect.anything());
+    });
+    expect(screen.getByTestId('shelf-active-pack-reference-duel')).toHaveTextContent('占位模式');
+    expect(localPackUrls).toEqual([]);
+
+    await user.click(screen.getByTestId('shelf-play-solo-reference-duel'));
+    expect(screen.getByTestId('reference-duel-app')).toBeInTheDocument();
+    expect(screen.getByTestId('game-active-pack-badge')).toHaveTextContent(/占位/);
+    expect(localPackUrls).toEqual([]);
+    cleanup();
+
+    // 2. Logged-in user with localPacksDir: null visiting / -> ZERO /api/local-packs/* requests
+    sessionUser = {
+      id: 'u-nolocal',
+      username: 'nolocal',
+      nickname: '无目录测试员',
+      localPacksDir: null,
+      activePacks: {},
+    };
+    render(<App fetchImpl={remoteFetch} initialEntries={['/']} />);
+    await waitFor(() => {
+      expect(screen.getByTestId('auth-user-badge')).toHaveTextContent('无目录测试员');
+    });
+    expect(screen.getByTestId('shelf-active-pack-reference-duel')).toHaveTextContent('占位模式');
+    expect(localPackUrls).toEqual([]);
+    cleanup();
+
+    // 3. Logged-in user with localPacksDir: null visiting /games/reference-duel -> ZERO /api/local-packs/* requests
+    //    Then configuring localPacksDir inside modal immediately triggers /api/local-packs/reference-duel/active!
+    render(<App fetchImpl={remoteFetch} initialEntries={['/games/reference-duel']} />);
+    await waitFor(() => {
+      expect(screen.getByTestId('reference-duel-app')).toBeInTheDocument();
+    });
+    expect(localPackUrls).toEqual([]);
+
+    await user.click(screen.getByTestId('game-open-asset-manager'));
+    await waitFor(() => {
+      expect(screen.getByTestId('am-local-dir-input')).toBeInTheDocument();
+    });
+    expect(localPackUrls).toEqual([]);
+
+    await user.type(screen.getByTestId('am-local-dir-input'), '/tmp/configured-packs');
+    await user.click(screen.getByTestId('am-local-dir-save'));
+
+    await waitFor(() => {
+      expect(localPackUrls).toContain('/api/local-packs/reference-duel/active');
+      expect(screen.getByTestId('game-active-pack-badge')).toHaveTextContent(
+        'mock-reference-duel-artwork-only',
+      );
+    });
+    cleanup();
+
+    // 4. Configured localPacksDir on ShelfPage fetches /api/local-packs/reference-duel and displays active pack name
+    localPackUrls.length = 0;
+    render(<App fetchImpl={remoteFetch} initialEntries={['/']} />);
+    await waitFor(() => {
+      expect(localPackUrls).toContain('/api/local-packs/reference-duel');
+      expect(screen.getByTestId('shelf-active-pack-reference-duel')).toHaveTextContent(
+        'Mock Artwork-Only (reference-duel)',
+      );
+    });
+  });
 });

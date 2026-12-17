@@ -78,6 +78,63 @@ export function drawCoverImage(
   ctx.restore();
 }
 
+function appendEllipsis(
+  ctx: CanvasRenderingContext2D,
+  line: string,
+  maxWidth: number,
+): string {
+  const ellipsis = '…';
+  let trimmed = line.trimEnd();
+  while (trimmed.length > 0 && ctx.measureText(trimmed + ellipsis).width > maxWidth) {
+    trimmed = trimmed.slice(0, -1).trimEnd();
+  }
+  return trimmed.length > 0 ? trimmed + ellipsis : ellipsis;
+}
+
+export function wrapCanvasText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  maxLines: number,
+): string[] {
+  if (!text || maxLines <= 0 || maxWidth <= 0) return [];
+  const chars = Array.from(text);
+  const lines: string[] = [];
+  let current = '';
+
+  for (let i = 0; i < chars.length; i += 1) {
+    const ch = chars[i]!;
+    if (ch === '\n') {
+      lines.push(current);
+      current = '';
+      if (lines.length === maxLines) {
+        if (i < chars.length - 1) {
+          lines[maxLines - 1] = appendEllipsis(ctx, lines[maxLines - 1]!, maxWidth);
+        }
+        return lines;
+      }
+      continue;
+    }
+
+    const candidate = current + ch;
+    if (ctx.measureText(candidate).width > maxWidth && current.length > 0) {
+      lines.push(current);
+      if (lines.length === maxLines) {
+        lines[maxLines - 1] = appendEllipsis(ctx, lines[maxLines - 1]!, maxWidth);
+        return lines;
+      }
+      current = ch.trim() === '' ? '' : ch;
+    } else {
+      current = candidate;
+    }
+  }
+
+  if (current.length > 0 && lines.length < maxLines) {
+    lines.push(current);
+  }
+  return lines;
+}
+
 export function drawWrappedText(
   ctx: CanvasRenderingContext2D,
   text: string,
@@ -87,21 +144,7 @@ export function drawWrappedText(
   lineHeight: number,
   maxLines: number,
 ): void {
-  const lines: string[] = [];
-  let current = '';
-  for (const ch of text) {
-    const candidate = current + ch;
-    if (ctx.measureText(candidate).width > maxWidth && current.length > 0) {
-      lines.push(current);
-      current = ch;
-      if (lines.length >= maxLines) break;
-    } else {
-      current = candidate;
-    }
-  }
-  if (lines.length < maxLines && current.length > 0) {
-    lines.push(current);
-  }
+  const lines = wrapCanvasText(ctx, text, maxWidth, maxLines);
   for (let i = 0; i < lines.length; i += 1) {
     ctx.fillText(lines[i]!, x, y + i * lineHeight, maxWidth);
   }
@@ -115,8 +158,9 @@ export function drawStackedPile(
   accent: string,
 ): void {
   const layers = count > 0 ? Math.min(3, Math.ceil(count / 5)) : 0;
+  const stackStep = rect.h >= 60 ? 2 : 1;
   for (let i = layers; i >= 1; i -= 1) {
-    const shift = i * 3;
+    const shift = i * stackStep;
     ctx.save();
     drawRoundedRectPath(ctx, rect.x + shift, rect.y + shift, rect.w, rect.h, 8);
     ctx.fillStyle = '#0b1322';
@@ -143,14 +187,17 @@ export function drawStackedPile(
     ctx.setLineDash([]);
   }
 
+  const labelFontPx = Math.min(10, Math.max(8, Math.round(rect.h * 0.135)));
+  const countFontPx = Math.min(18, Math.max(13, Math.round(rect.h * 0.25)));
   ctx.fillStyle = '#94a3b8';
-  ctx.font = '600 10px system-ui, sans-serif';
+  ctx.font = `600 ${labelFontPx}px system-ui, sans-serif`;
   ctx.textAlign = 'center';
-  ctx.fillText(label, rect.x + rect.w * 0.5, rect.y + rect.h * 0.36);
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, rect.x + rect.w * 0.5, rect.y + rect.h * 0.34, rect.w - 8);
 
   ctx.fillStyle = count > 0 ? '#f8fafc' : '#64748b';
-  ctx.font = '700 18px system-ui, sans-serif';
-  ctx.fillText(String(count), rect.x + rect.w * 0.5, rect.y + rect.h * 0.68);
+  ctx.font = `700 ${countFontPx}px system-ui, sans-serif`;
+  ctx.fillText(String(count), rect.x + rect.w * 0.5, rect.y + rect.h * 0.68, rect.w - 8);
   ctx.restore();
 }
 
@@ -253,16 +300,21 @@ export function drawCardOnCanvas(
   const pad = Math.max(5, rect.w * 0.065);
   const titleFontSize = compact ? 9 : Math.max(10, Math.round(rect.w * 0.105));
   const title = stringResolver.getRaw(card.cardId) ?? resolved.slot.placeholder.label;
+  const badgeR = compact ? 7.5 : Math.max(9, rect.w * 0.095);
+
+  ctx.save();
+  drawRoundedRectPath(ctx, localRect.x, localRect.y, localRect.w, localRect.h, 10);
+  ctx.clip();
 
   // Title bar
   ctx.fillStyle = '#f8fafc';
   ctx.font = `700 ${titleFontSize}px system-ui, sans-serif`;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
-  ctx.fillText(title, localRect.x + pad, localRect.y + pad + 1, localRect.w - pad * 2 - 20);
+  const maxTitleW = Math.max(12, localRect.w - pad * 2 - badgeR * 2 - 4);
+  ctx.fillText(title, localRect.x + pad, localRect.y + pad + 1, maxTitleW);
 
   // Cost gem badge
-  const badgeR = compact ? 7.5 : Math.max(9, rect.w * 0.095);
   const badgeCx = localRect.x + localRect.w - pad - badgeR;
   const badgeCy = localRect.y + pad + badgeR;
   ctx.beginPath();
@@ -313,16 +365,22 @@ export function drawCardOnCanvas(
     ctx.restore();
   }
 
-  // Effect summary panel
+  // Effect summary panel (safe inner padding x + 10 .. w - 20, crisp lineHeight >= 1.42x)
   if (!compact) {
+    const descX = localRect.x + 10;
+    const descMaxW = Math.max(20, localRect.w - 20);
     const descY = artY + artH + 6;
+    const descFontSize = Math.max(10, Math.min(13, Math.round(rect.w * 0.08)));
+    const descLineHeight = Math.ceil(descFontSize * 1.42);
     const descText = stringResolver.formatRaw(spec.effectSummaryTemplate);
     ctx.fillStyle = '#e2e8f0';
-    ctx.font = `500 ${Math.max(9, Math.round(rect.w * 0.092))}px system-ui, sans-serif`;
+    ctx.font = `500 ${descFontSize}px system-ui, sans-serif`;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    drawWrappedText(ctx, descText, localRect.x + pad, descY, localRect.w - pad * 2, 12.5, 3);
+    drawWrappedText(ctx, descText, descX, descY, descMaxW, descLineHeight, 3);
   }
+
+  ctx.restore();
 
   drawRoundedRectPath(ctx, localRect.x, localRect.y, localRect.w, localRect.h, 10);
   ctx.strokeStyle = highlighted ? '#38bdf8' : playable ? '#fbbf24' : palette.border;
