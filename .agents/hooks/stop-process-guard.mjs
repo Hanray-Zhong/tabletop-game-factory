@@ -92,7 +92,8 @@ function readPsOutput() {
   try {
     return execFileSync('ps', ['-ax', '-o', 'pid=,command='], {
       encoding: 'utf8',
-      timeout: 3000,
+      timeout: 7000,
+      stdio: ['ignore', 'pipe', 'ignore'],
     });
   } catch {
     return '';

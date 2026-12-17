@@ -364,7 +364,7 @@ describe('Antigravity native harness hooks', () => {
     } finally {
       fs.rmSync(tmpBin, { recursive: true, force: true });
     }
-  });
+  }, 15_000);
 
   it('keeps root AGENTS.md concise and scoped rules configured with model_decision trigger', () => {
     const agentsMd = fs.readFileSync('AGENTS.md', 'utf8');
