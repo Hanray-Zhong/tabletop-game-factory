@@ -804,13 +804,23 @@ describe('Antigravity native harness hooks', () => {
     }
 
     const workflowSpec = fs.readFileSync('docs/standards/ai-workflow-spec.md', 'utf8');
-    expect(workflowSpec).toContain('pixijs-rendering');
-    expect(workflowSpec).toContain('threejs-scene-setup');
-    expect(workflowSpec).toContain('card-game');
-    expect(workflowSpec).toContain('game-feel');
-    expect(workflowSpec).toContain('game-ui-ux');
-    expect(workflowSpec).toContain('/browser');
-    expect(workflowSpec).toContain('/swarm');
+    for (const token of [
+      'pixijs-rendering',
+      'threejs-scene-setup',
+      'card-game',
+      'game-feel',
+      'game-ui-ux',
+      'test-driven-development',
+      'systematic-debugging',
+      'verification-before-completion',
+      'requesting-code-review',
+      'receiving-code-review',
+      'dispatching-parallel-agents',
+      '/browser',
+      '/swarm',
+    ]) {
+      expect(workflowSpec, `ai-workflow-spec.md must list ${token}`).toContain(token);
+    }
 
     const pipelineAgentsPath = 'pipeline/AGENTS.md';
     expect(fs.existsSync(pipelineAgentsPath), `${pipelineAgentsPath} must exist`).toBe(true);

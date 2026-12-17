@@ -32,7 +32,7 @@ Web 电子桌游自动化生产平台与单源聚合站（Monorepo），前瞻�
   - `packages/server/AGENTS.md` — `node:sqlite` 账号、回环 S2 本地目录 API、房间选游与 `seatToken` 重连
   - `games/AGENTS.md` — 单款桌游四子目录规范、条款覆盖矩阵与 1B 全视口表现基线
   - `pipeline/AGENTS.md` — Python `uv` CLI 状态机 + Antigravity 原生编排、双审批锁、查重与视觉验收
-- **按需 Rules & 分层 Skills（项目级覆盖个人全局默认）**：`.agents/rules/` 采用 `trigger: model_decision` 按需加载；本仓 5 个流水线内部 Skill（`rulebook-to-spec`、`tabletop-rules-verifier`、`tabletop-interactive-prototype`、`asset-contract-and-mock`、`tabletop-ui-smoke-test`）与 `ai-workflow-spec.md` §1.2 所列 13 个 Web/桌游白名单全局 Skill（若环境已安装）由工作流按阶段自动按需调用，且允许在独立 Worktree 内自动分阶段 `git commit`；**仅 `/browser`（含 `browser-playtest`）、`/swarm`、阶段 A 联网查询、其他非白名单全局 Skill 与 `git push` 维持默认禁用、须用户显式授权**。
+- **按需 Rules & 分层 Skills（项目级覆盖个人全局默认）**：`.agents/rules/` 采用 `trigger: model_decision` 按需加载；本仓 5 个流水线内部 Skill（`rulebook-to-spec`、`tabletop-rules-verifier`、`tabletop-interactive-prototype`、`asset-contract-and-mock`、`tabletop-ui-smoke-test`）与 `ai-workflow-spec.md` §1.2 所列白名单全局 Skill（13 个 Web/桌游 + 6 个工程纪律，若环境已安装）由工作流按阶段自动按需调用，且允许在独立 Worktree 内自动分阶段 `git commit`；**仅 `/browser`（含 `browser-playtest`）、`/swarm`、阶段 A 联网查询、其他非白名单全局 Skill 与 `git push` 维持默认禁用、须用户显式授权**。
 - **确定性 Hooks（`.agents/hooks.json`）**：`write-guard`、`pipeline-gate-guard`（双审批锁/熔断阻断/禁改 `.pipeline-state.json`）、`git-guard` 与 `stop-process-guard`。
 - **运行期诊断与日志**：脱敏 JSONL 写入 `data/logs/`（严禁入库）；排障时用 `node scripts/collect-ai-logs.mjs --bundle <path>` 关联前后端日志与 Replay。
 
