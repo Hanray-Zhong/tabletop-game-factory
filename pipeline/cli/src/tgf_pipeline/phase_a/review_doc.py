@@ -28,6 +28,18 @@ ORCHESTRATION_LABELS: dict[str, str] = {
     "swarm_candidate": "高复杂度人工评估候选（`swarm_candidate`）",
 }
 
+AUTHORITY_LABELS: dict[str, str] = {
+    "official_faq_errata": "官方 FAQ/勘误",
+    "community_ruling": "社区规则裁定",
+    "third_party_cardlist": "第三方配件/卡表核对",
+}
+
+CONFIDENCE_LABELS: dict[str, str] = {
+    "high": "高（`high`）",
+    "medium": "中（`medium`）",
+    "low": "低（`low`）",
+}
+
 DEFAULT_MERMAID_FALLBACK = (
     "stateDiagram-v2\n"
     "  [*] --> SETUP\n"
@@ -258,14 +270,45 @@ def render_phase_a_review(draft: PhaseADraftBundle, paths: GamePaths) -> str:
         ]
     )
 
+    lines.extend(["", "## 7. 联网补录核验清单（仅经人工显式授权）", ""])
+    if draft.webResearchNotes:
+        web_research_rel = f"data/pipeline/{paths.game_id}/web-research.local.json"
+        lines.extend(
+            [
+                "| 补录编号 | 来源权威级别 | 置信度 | 关联条款 | 去主题化中文结论摘要 |",
+                "| :--- | :--- | :--- | :--- | :--- |",
+            ]
+        )
+        for note in draft.webResearchNotes:
+            auth_text = AUTHORITY_LABELS.get(note.authorityLevel, note.authorityLevel)
+            conf_text = CONFIDENCE_LABELS.get(note.confidence, note.confidence)
+            clauses_text = "、".join(f"`{cid}`" for cid in note.affectedClauseIds)
+            summary_text = render_template(note.neutralSummary, strings)
+            lines.append(
+                f"| `{note.researchId}` | {auth_text} | {conf_text} "
+                f"| {clauses_text} | {_md_cell(summary_text)} |"
+            )
+        lines.extend(
+            [
+                "",
+                (
+                    f"> **1A 联网隔离声明**：为避免外部 URL 与检索词泄露原版商业名称，"
+                    f"原始查询词与链接仅保存于本机私有 `{web_research_rel}`（已 `.gitignore`），"
+                    "严禁写入本报告或任何可入库文件。请在审批门 #1 放行前逐条核验上述联网补录结论。"
+                ),
+            ]
+        )
+    else:
+        lines.append("本次阶段 A 严格离线解析本地输入源，未执行联网检索补录。")
+
     lines.extend(
         [
             "",
-            "## 7. 审批门 #1 放行命令示例",
+            "## 8. 审批门 #1 放行命令示例",
             "",
             (
-                "确认上述规则条款、13 类槽位清单、本地去主题化对照及全部歧义裁决无误后，"
-                "执行以下命令锁定审批门 #1："
+                "确认上述规则条款、13 类槽位清单、本地去主题化对照、"
+                "联网补录（如有）及全部歧义裁决无误后，执行以下命令锁定审批门 #1："
             ),
             "",
             "```bash",

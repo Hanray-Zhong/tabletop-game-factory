@@ -16,7 +16,9 @@ from tgf_pipeline.gates import (
 from tgf_pipeline.paths import GamePaths
 from tgf_pipeline.phase_a import (
     build_fts_index,
+    check_readiness,
     ingest_spec,
+    parse_sheet_grid,
     prepare_inputs,
     query_kb,
     resolve_ambiguity,
@@ -28,6 +30,7 @@ EmitFn = Callable[[dict[str, Any], bool, Sequence[str]], None]
 
 WORKFLOW_COMMANDS = frozenset(
     {
+        "check-readiness",
         "prepare-inputs",
         "ingest-spec",
         "build-fts",
@@ -47,11 +50,45 @@ def register_workflow_subparsers(
     add_common_flags: AddCommonFlagsFn,
 ) -> None:
     """Attach Phase A, quality gate, and Phase D subcommands to the CLI parser."""
+    p_ready = subparsers.add_parser(
+        "check-readiness",
+        help="Read-only L0/L1/L2 readiness evaluation of private tabletop inputs",
+    )
+    add_common_flags(p_ready, False)
+    p_ready.add_argument("--game", default=None, help="Optional registered gameId")
+    p_ready.add_argument(
+        "--input-dir",
+        type=Path,
+        default=None,
+        help="Optional explicit private input directory (can be checked before init)",
+    )
+    p_ready.add_argument(
+        "--sheet-grid",
+        default=None,
+        help="Optional explicit card sprite-sheet grid `<cols>x<rows>` (e.g. `6x3`)",
+    )
+
     p_prep = subparsers.add_parser(
-        "prepare-inputs", help="Render PDF pages and summarize raw inputs under data/pipeline/"
+        "prepare-inputs", help="Render PDF pages, slice card sheets, and summarize raw inputs"
     )
     add_common_flags(p_prep, False)
-    p_prep.add_argument("--game", required=True, help="Target kebab-case gameId")
+    p_prep.add_argument("--game", required=True, help="Target gameId (UUID or kebab-case)")
+    p_prep.add_argument(
+        "--input-dir",
+        type=Path,
+        default=None,
+        help="Optional explicit private input directory override",
+    )
+    p_prep.add_argument(
+        "--sheet-grid",
+        default=None,
+        help="Optional explicit card sprite-sheet grid `<cols>x<rows>` (e.g. `6x3`)",
+    )
+    p_prep.add_argument(
+        "--no-slice-sheets",
+        action="store_true",
+        help="Skip cropping detected sprite sheets into individual cell PNGs",
+    )
     p_prep.add_argument("--dpi", type=int, default=150, help="PDF PNG render DPI (default 150)")
     p_prep.add_argument(
         "--chunk-size", type=int, default=8, help="Page chunk size for parallel planning"
@@ -155,6 +192,39 @@ def dispatch_workflow_command(
     """Execute Phase A, gate, or Phase D commands."""
     as_json: bool = bool(args.as_json)
 
+    if args.command == "check-readiness":
+        grid = parse_sheet_grid(args.sheet_grid) if args.sheet_grid is not None else None
+        if args.game:
+            target_paths: GamePaths | None = GamePaths(repo_root, args.game)
+        else:
+            if args.input_dir is None:
+                raise ValueError("check-readiness requires at least one of --game or --input-dir")
+            target_paths = None
+        report = check_readiness(
+            target_paths,
+            input_dir=args.input_dir,
+            repo_root=repo_root,
+            sheet_grid=grid,
+        )
+        lines = [
+            f"readiness verdict={report['verdict']} ready={report['ready']} "
+            f"inputDir={report['inputDir']}"
+        ]
+        for check in report["l0Checks"]:
+            lines.append(f"  [L0:{check['id']}] {check['status']} — {check['detail']}")
+        l1 = report["l1Assets"]
+        lines.append(
+            f"  [L1] visuals={l1['visualImagesCount']} "
+            f"sheetGroups={len(l1['spriteSheetGroups'])} "
+            f"detectedCards={l1['totalDetectedCardCells']} "
+            f"models3d={l1['models3dCount']}"
+        )
+        lines.append(f"  [L2] ignored={report['l2Ignored']['count']}")
+        for warn in report["warnings"]:
+            lines.append(f"  warn: {warn}")
+        emit(report, as_json, lines)
+        return 0 if report["ready"] else 1
+
     if args.command == "check-copyright":
         game_id = GamePaths(repo_root, args.game).game_id if args.game else None
         report = run_copyright_check(
@@ -174,12 +244,21 @@ def dispatch_workflow_command(
     paths = GamePaths(repo_root, args.game)
 
     if args.command == "prepare-inputs":
-        result = prepare_inputs(paths, dpi=args.dpi, chunk_size=args.chunk_size)
+        grid = parse_sheet_grid(args.sheet_grid) if args.sheet_grid is not None else None
+        result = prepare_inputs(
+            paths,
+            dpi=args.dpi,
+            chunk_size=args.chunk_size,
+            input_dir_override=args.input_dir,
+            sheet_grid=grid,
+            slice_sheets=not args.no_slice_sheets,
+        )
         emit(
             result,
             as_json,
             [
                 f"Prepared inputs for {paths.game_id}: pages={result['totalPages']} "
+                f"sheetCells={result['totalSpriteSheetCells']} "
                 f"hint={result['orchestrationHint']} dir={result['preparedDir']}"
             ],
         )

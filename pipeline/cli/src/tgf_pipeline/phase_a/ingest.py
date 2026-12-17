@@ -49,6 +49,9 @@ def validate_template_keys(draft: PhaseADraftBundle) -> list[str]:
                 if hotspot.label:
                     referenced.update(extract_template_keys(hotspot.label))
 
+    for note in draft.webResearchNotes:
+        referenced.update(extract_template_keys(note.neutralSummary))
+
     for value in draft.slots.defaultStrings.values():
         referenced.update(extract_template_keys(value))
 
@@ -118,6 +121,7 @@ def ingest_spec(
         paths.de_theme_map_file,
         paths.phase_a_review_file,
         paths.fts_index_file,
+        paths.web_research_file,
     )
     snapshots: dict[Path, bytes | None] = {
         target: target.read_bytes() if target.is_file() else None for target in touched_paths
@@ -140,6 +144,16 @@ def ingest_spec(
         )
         atomic_write_text(paths.phase_a_review_file, review_md)
 
+        if draft.webResearchNotes:
+            web_payload = {
+                "schemaVersion": 1,
+                "gameId": paths.game_id,
+                "notes": [entry.model_dump(mode="json") for entry in draft.webResearchNotes],
+            }
+            atomic_write_text(paths.web_research_file, _dump_json(web_payload))
+        else:
+            paths.web_research_file.unlink(missing_ok=True)
+
         fts_info = build_fts_index(paths)
         _invoke_copyright_checker(paths, copyright_checker)
     except Exception:
@@ -159,6 +173,8 @@ def ingest_spec(
         "openAmbiguities": open_ambiguities,
         "ftsIndexedRows": int(fts_info["indexedRows"]),
         "reviewPath": str(paths.phase_a_review_file),
+        "webResearchCount": len(draft.webResearchNotes),
+        "webResearchPath": str(paths.web_research_file) if draft.webResearchNotes else None,
     }
 
 

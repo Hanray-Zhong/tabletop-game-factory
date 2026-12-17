@@ -55,6 +55,9 @@ from tgf_pipeline.schemas.review import (
     VisualFinding,
     VisualReviewReport,
     VisualVerdict,
+    WebResearchAuthority,
+    WebResearchConfidence,
+    WebResearchEntry,
 )
 from tgf_pipeline.schemas.state import (
     FixAttempt,
@@ -130,6 +133,9 @@ __all__ = [
     "VisualFinding",
     "VisualReviewReport",
     "VisualVerdict",
+    "WebResearchAuthority",
+    "WebResearchConfidence",
+    "WebResearchEntry",
     "is_valid_slot_id",
     "utc_now_iso",
 ]

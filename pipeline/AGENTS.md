@@ -12,7 +12,8 @@
 
 - **跨语言哈希零漂移**：`specHash`（`rules/kb/clauses.json`、`rules/kb/ambiguities.json`、`assets/slots.json`）、`prototypeHash`（`prototype/src/**`）与 `appHash`（`app/src/**`）统一对排序后的相对路径 + LF 归一化 UTF-8 字节做 SHA-256，必须与 `.agents/hooks/pipeline-gate-guard.mjs` 逐字节一致。
 - **状态机与熔断不可绕过**：`games/<id>/.pipeline-state.json` 仅允许由 `tgf-pipeline` 写入；连续 2 轮同错（归一化 `failureHash` 相同）或累计 5 轮门禁失败立即置 `halted: true`，仅人工执行 `reset-fix-loop` 可解锁。
-- **1A 零泄露**：严禁把 `inputs/` 中的原版规则文本、专有名词或页图复制到 `games/`；`check-copyright` 在阶段 A 入库与阶段 B/C/D 门禁中强制运行。
+- **UUID 脱敏映射与 L0/L1/L2 预检**：新游戏统一通过 `tgf-pipeline init --input-dir <dir>` 自动生成标准 UUID v4 `gameId`，私有映射落盘至已忽略的 `data/pipeline/game-registry.local.json`（可用 `list-local-games` 查阅）；阶段 A 前须运行只读 `check-readiness` 核验 L0/L1/L2 完备度，`prepare-inputs` 自动支持实机目录布局与卡表图集切卡（`--sheet-grid`）。
+- **1A 零泄露与联网隔离**：严禁把 `inputs/` 中的原版规则文本、专有名词、页图或外部检索 URL 写入 `games/`；联网补录原始查询词与 URL 仅存 `data/pipeline/<id>/web-research.local.json`，`check-copyright` 在阶段 A 入库与阶段 B/C/D 门禁中强制按映射回溯私有输入目录查重。
 - **单文件 ≤ 500 物理行**：`pipeline/cli/src/**` 下全部手工源码不得超过 500 物理行，高内聚按职责拆分。
 
 ## 3. Antigravity 编排与 `/swarm` 边界

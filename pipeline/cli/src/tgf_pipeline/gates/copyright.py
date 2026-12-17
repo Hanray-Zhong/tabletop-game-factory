@@ -23,7 +23,8 @@ from tgf_pipeline.gates.copyright_ngram import (
     find_ngram_matches,
     has_cjk,
 )
-from tgf_pipeline.paths import GAME_ID_RE, validate_game_id
+from tgf_pipeline.paths import GAME_ID_RE, GamePaths, validate_game_id
+from tgf_pipeline.registry import resolve_input_dir
 from tgf_pipeline.schemas.kb import DeThemeMapLocal
 
 __all__ = [
@@ -223,7 +224,7 @@ def run_copyright_check(
             else:
                 inputs_dir = override_resolved / gid
         else:
-            inputs_dir = resolved_root / "inputs" / gid
+            inputs_dir = resolve_input_dir(GamePaths(resolved_root, gid))
         _check_ngram_similarity(resolved_root, gid, inputs_dir, findings, notes)
 
     passed = not any(item.severity == "error" for item in findings)

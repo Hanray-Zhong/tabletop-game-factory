@@ -24,6 +24,36 @@ FeatureId = Literal["F1", "F2", "F3", "F4", "F5", "F6"]
 SeverityLevel = Literal["P0", "P1", "P2", "P3"]
 VisualVerdict = Literal["PASS", "PASS_WITH_SUGGESTIONS", "FAIL"]
 OrchestrationSuggestion = Literal["sequential", "run_workflow", "swarm_candidate"]
+WebResearchAuthority = Literal[
+    "official_faq_errata",
+    "community_ruling",
+    "third_party_cardlist",
+]
+WebResearchConfidence = Literal["high", "medium", "low"]
+
+
+class WebResearchEntry(StrictContractModel):
+    """Single optional web-researched clarification; raw query/URL stay strictly local-only."""
+
+    researchId: str = Field(min_length=1)
+    authorityLevel: WebResearchAuthority
+    confidence: WebResearchConfidence = "medium"
+    affectedClauseIds: list[str] = Field(min_length=1)
+    neutralSummary: str = Field(min_length=1)
+    query: str = Field(min_length=1)
+    url: str = Field(min_length=1)
+    retrievedAt: str = ""
+
+    @field_validator("neutralSummary")
+    @classmethod
+    def _reject_external_urls_in_summary(cls, value: str) -> str:
+        lowered = value.lower()
+        if "http://" in lowered or "https://" in lowered:
+            raise ValueError(
+                "WebResearchEntry.neutralSummary must not contain raw URLs; "
+                "store URLs strictly in the private `url` field"
+            )
+        return value
 
 
 class RenderingRecommendation(StrictContractModel):
@@ -65,6 +95,7 @@ class PhaseADraftBundle(StrictContractModel):
     deThemeMap: DeThemeMapLocal
     stateMachineMermaid: str = ""
     missingComponents: list[MissingComponentItem] = Field(default_factory=list)
+    webResearchNotes: list[WebResearchEntry] = Field(default_factory=list)
     renderingRecommendation: RenderingRecommendation
     complexity: ComplexityAssessment = Field(default_factory=ComplexityAssessment)
 
@@ -88,6 +119,11 @@ class PhaseADraftBundle(StrictContractModel):
                 f"Mismatched gameId in PhaseADraftBundle (expected {self.gameId!r}): "
                 + ", ".join(mismatched)
             )
+        seen_research: set[str] = set()
+        for entry in self.webResearchNotes:
+            if entry.researchId in seen_research:
+                raise ValueError(f"Duplicate webResearchNotes researchId {entry.researchId!r}")
+            seen_research.add(entry.researchId)
         return self
 
 

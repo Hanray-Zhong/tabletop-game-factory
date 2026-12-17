@@ -7,7 +7,7 @@
 | 字段 | 类型 | 必填 | 约束与说明 |
 | :--- | :--- | :--- | :--- |
 | `schemaVersion` | `1` | 是 | 固定整数 `1` |
-| `gameId` | `string` | 是 | kebab-case 游戏代号，须与嵌套对象中所有 `gameId` 一致 |
+| `gameId` | `string` | 是 | 标准小写 UUID v4（或既有 kebab-case 代号），须与嵌套对象中所有 `gameId` 一致 |
 | `clauses` | `ClausesFile` | 是 | 落盘为 `games/<id>/rules/kb/clauses.json` |
 | `ambiguities` | `AmbiguitiesFile` | 是 | 落盘为 `games/<id>/rules/kb/ambiguities.json` |
 | `publicSummary` | `PublicSummaryFile` | 是 | 落盘为 `games/<id>/rules/kb/public-summary.json` |
@@ -15,6 +15,7 @@
 | `deThemeMap` | `DeThemeMapLocal` | 是 | 落盘为私有 `games/<id>/rules/kb/de-theme-map.local.json`（不入库） |
 | `stateMachineMermaid` | `string` | 否 | 阶段流转 Mermaid `stateDiagram-v2` 源码，默认 `""` |
 | `missingComponents` | `MissingComponentItem[]` | 否 | 缺失配件清单，默认 `[]` |
+| `webResearchNotes` | `WebResearchEntry[]` | 否 | 可选联网补录清单，默认 `[]`；原始 `query`/`url` 仅存 `data/pipeline/<id>/web-research.local.json` |
 | `renderingRecommendation` | `RenderingRecommendation` | 是 | 渲染框架选型推荐（写入 `approval/phase-a-review.md`） |
 | `complexity` | `ComplexityAssessment` | 否 | 体量评估，指导是否启用 `run_workflow` |
 
@@ -52,8 +53,11 @@
 - `forbiddenTerms`: `string[]` — 须在公共产物中严禁出现的原版专有名词列表
 - `mappings`: `[{ key, neutralLabel, originalTerms: string[], category }]` — `originalTerms` 非空
 
-### 2.6 `missingComponents` / `renderingRecommendation` / `complexity`
+### 2.6 `missingComponents` / `webResearchNotes` / `renderingRecommendation` / `complexity`
 - `missingComponents[]`: `{ componentId, description, severity: "blocking" | "optional" }`
+- `webResearchNotes[]`（可选，仅在用户显式授权联网搜索时填写）: `{ researchId, authorityLevel: "official_faq_errata" | "community_ruling" | "third_party_cardlist", confidence: "high" | "medium" | "low", affectedClauseIds: string[], neutralSummary, query, url, retrievedAt? }`
+  - `researchId` 须唯一；`neutralSummary` 须完全去主题化（支持 `{{KEY}}` 模板键，严禁包含 `http://` / `https://` URL 或商业专有名词）；
+  - `ingest-spec` 自动将含 `query`/`url` 的完整记录隔离落盘至私有 `data/pipeline/<id>/web-research.local.json`，而在可入库的 `approval/phase-a-review.md` 中仅输出去主题摘要与来源权威级别。
 - `renderingRecommendation`: `{ recommendedStack, category, rationale, alternatives: string[] }`
 - `complexity`: `{ rulebookPages: int >= 0, entityCount: int >= 0, interactiveModuleCount: int >= 0, suggestedOrchestration: "sequential" | "run_workflow" | "swarm_candidate", notes: string }`
 

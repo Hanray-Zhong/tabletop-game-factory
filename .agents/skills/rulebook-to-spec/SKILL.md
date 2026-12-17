@@ -21,24 +21,31 @@ description: 默认禁用，仅在用户当前会话显式点名授权时启用�
 
 ## 执行步骤
 
-### Step 1：初始化与确定性输入预处理
-- [ ] 执行初始化与输入预处理（所有临时页图与 JSON 均写入 `data/pipeline/<game-id>/`，绝不落入 `games/`）：
+### Step 1：L0/L1/L2 预检、UUID 初始化与确定性输入预处理
+- [ ] 先对私有输入目录执行只读完备度检查（验证 L0 规则文本与卡牌/实体数据齐备；L1 缺失自动降级占位；L2 封面/缩略图自动跳过）：
   ```bash
-  uv run --project pipeline/cli tgf-pipeline init --game <game-id>
-  uv run --project pipeline/cli tgf-pipeline prepare-inputs --game <game-id>
+  uv run --project pipeline/cli tgf-pipeline check-readiness --input-dir <private-input-dir>
   ```
-- [ ] 使用 `read_file` 查看 `data/pipeline/<game-id>/prepared/manifest.json`、`components-summary.json` 与 `pages-text.json`，记录 `totalPages`、`orchestrationHint` 与 `chunkPlan`。
+  - 若返回 `BLOCKED`（L0 缺失），立即向用户说明缺失清单并停步，禁止硬造规则。
+- [ ] 使用 UUID v4 自动初始化并登记本地私有映射（`data/pipeline/game-registry.local.json`），随后执行输入预处理（自动兼容实机目录结构并切分卡表图集至 `data/pipeline/<uuid>/prepared/sheets/`）：
+  ```bash
+  uv run --project pipeline/cli tgf-pipeline init --input-dir <private-input-dir>
+  uv run --project pipeline/cli tgf-pipeline prepare-inputs --game <uuid>
+  ```
+  - 若卡表图集网格需显式指定，附加 `--sheet-grid <列>x<行>`（如 `--sheet-grid 6x3`）。
+- [ ] 使用 `read_file` 查看 `data/pipeline/<uuid>/prepared/manifest.json`、`components-summary.json` 与 `pages-text.json`，记录 `totalPages`、`totalSpriteSheetCells`、`orchestrationHint` 与 `chunkPlan`。
 
-### Step 2：多模态页图阅读（单代理或 `run_workflow` 分章并行）
-- [ ] **页数 `< 16`（`orchestrationHint === "sequential"`）**：在当前会话直接用 `read_file` 逐页读取 `data/pipeline/<game-id>/prepared/pages/*.png` 及 `referenceImages`，提取全部规则机制、边界条件、配件列表、版图热区与歧义点。
+### Step 2：多模态页图/卡面阅读与可选联网补录
+- [ ] **页数 `< 16`（`orchestrationHint === "sequential"`）**：在当前会话直接用 `read_file` 逐页读取 `data/pipeline/<uuid>/prepared/pages/*.png`、切出的卡面样本与 `referenceImages`，提取全部规则机制、边界条件、配件列表、版图热区与歧义点。
 - [ ] **页数 `>= 16`（`orchestrationHint === "run_workflow_parallel"`）**：通过 `run_workflow` 工具执行 [phase_a_parallel_extract.py](../../../pipeline/antigravity/workflows/phase_a_parallel_extract.py)，按 `manifest["chunkPlan"]` 分章派发 `flash` 级子代理并行读图提取，再由高推理档汇总去主题合并。
+- [ ] **可选联网检索补录（默认关闭）**：仅当用户在当前会话**显式授权联网搜索**时，才可针对官方 FAQ/勘误、规则边界或缺失配件表执行最小检索；严禁下载官方图片/模型或照搬原句；将每条联网结论按 `webResearchNotes` 写入草案（`neutralSummary` 严禁含 URL 与商业专有名词；`query`/`url` 由 CLI 隔离落盘至 `data/pipeline/<uuid>/web-research.local.json`）。
 
 ### Step 3：生成 `data/pipeline/<game-id>/phase-a-draft.json`
 - [ ] 严格按 [phase-a-draft-schema.md](./references/phase-a-draft-schema.md) 编写草案（`extra="forbid"`）：
   - **1A 去主题化与简体中文（`zh-CN`）**：`clauses`、`ambiguities`、`publicSummary`、`slots.defaultStrings` 全部用中性代号、`{{KEY}}` 模板键与中性机制描述；严禁照搬原书长句（规避中文 18 字 / 英文 10 词 n-gram 命中）。
   - **模板键完备**：上述结构中引用的每个 `{{KEY}}` 均须在 `slots.defaultStrings` 中有对应中文默认值。
   - **全品类槽位覆盖**：`slots.slots` 覆盖适用品类（13 类 2D/3D 子集），2D 棋盘/区域声明归一化 `[0,1]` `hotspots`，`model-3d` 必须填写 `model3dMeta`。
-  - **私有映射隔离**：全部原版专有名词、角色/派系/卡名及禁词完整登记到 `deThemeMap`（仅落盘至 `de-theme-map.local.json`）。
+  - **私有映射隔离**：全部原版专有名词、角色/派系/卡名及禁词完整登记到 `deThemeMap`（仅落盘至 `de-theme-map.local.json`）；如启用了联网补录，确保 `webResearchNotes[].neutralSummary` 完全去主题化且不含任何 URL。
   - **选型与复杂度**：依 `game-presentation-spec.md` §2 填写 `renderingRecommendation`；按实际页数、实体数与交互模块数填写 `complexity`（即使建议 `swarm_candidate`，也仅作报告提示）。
 
 ### Step 4：入库、建索引与 1A 自动查重
@@ -49,7 +56,7 @@ description: 默认禁用，仅在用户当前会话显式点名授权时启用�
 - [ ] 若报错（如未知字段、模板键缺失、1A 专有名词或 n-gram 抄录），修正 `phase-a-draft.json` 后重跑 `ingest-spec`，直至通过。
 
 ### Step 5：停步移交人工审批门 #1
-- [ ] 使用 `read_file` 核查生成的 `games/<game-id>/approval/phase-a-review.md`，确认状态机 Mermaid 图、槽位统计、缺失配件、歧义列表与选型建议无误。
+- [ ] 使用 `read_file` 核查生成的 `games/<game-id>/approval/phase-a-review.md`，确认状态机 Mermaid 图、槽位统计、缺失配件、歧义列表、联网补录核验清单（如有）与选型建议无误，且正文零外部 URL 与零商业专有名词。
 - [ ] 向用户汇报审查报告路径与待裁决 `open` 歧义清单后**立即停止**，等待人工审核并执行：
   ```bash
   uv run --project pipeline/cli tgf-pipeline resolve-ambiguity --game <game-id> --id <AMB-ID> --resolution "<中性中文裁决模板>"

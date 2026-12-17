@@ -19,6 +19,13 @@ from tgf_pipeline.cli_handlers import (
 from tgf_pipeline.gates import run_copyright_check
 from tgf_pipeline.hashing import compute_app_hash, compute_prototype_hash, compute_spec_hash
 from tgf_pipeline.paths import GamePaths, resolve_repo_root
+from tgf_pipeline.registry import (
+    generate_game_uuid,
+    list_local_games,
+    register_local_game,
+    registry_file_path,
+    resolve_input_dir,
+)
 from tgf_pipeline.state import (
     PipelineStateError,
     approve_gate1,
@@ -56,10 +63,39 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_common_flags(parser, is_root=True)
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    p_init = subparsers.add_parser("init", help="Initialize games/<id>/.pipeline-state.json")
+    p_init = subparsers.add_parser(
+        "init",
+        help="Initialize games/<id>/.pipeline-state.json (auto-generates UUID v4 if omitted)",
+    )
     _add_common_flags(p_init, is_root=False)
-    p_init.add_argument("--game", required=True, help="Target kebab-case gameId")
+    p_init.add_argument(
+        "--game",
+        default=None,
+        help="Optional explicit gameId (omit to auto-generate a de-themed UUID v4)",
+    )
+    p_init.add_argument(
+        "--input-dir",
+        type=Path,
+        default=None,
+        help="Optional private input directory to map in data/pipeline/game-registry.local.json",
+    )
+    p_init.add_argument(
+        "--alias",
+        default=None,
+        help="Optional local-only label stored in game-registry.local.json (never committed)",
+    )
+    p_init.add_argument(
+        "--notes",
+        default="",
+        help="Optional local-only notes stored in game-registry.local.json (never committed)",
+    )
     p_init.add_argument("--force", action="store_true", help="Overwrite existing state file")
+
+    p_list_local = subparsers.add_parser(
+        "list-local-games",
+        help="List local private gameId <-> inputDir mappings in game-registry.local.json",
+    )
+    _add_common_flags(p_list_local, is_root=False)
 
     p_status = subparsers.add_parser("status", help="Inspect live pipeline state and lock validity")
     _add_common_flags(p_status, is_root=False)
@@ -177,16 +213,53 @@ def _dispatch(args: argparse.Namespace) -> int:
             lambda payload, is_json, lines: _emit(payload, as_json=is_json, plain_lines=lines),
         )
 
-    paths = GamePaths(repo_root, args.game)
+    if args.command == "list-local-games":
+        entries = list_local_games(repo_root)
+        reg_path = registry_file_path(repo_root)
+        payload = {
+            "registryPath": reg_path.as_posix(),
+            "count": len(entries),
+            "games": entries,
+        }
+        plain_lines = [f"registry={reg_path.as_posix()} count={len(entries)}"] + [
+            f"  {e['gameId']} -> {e['inputDir']}"
+            + (f" ({e['localAlias']})" if e["localAlias"] else "")
+            + f" [inputExists={e['inputDirExists']} stateExists={e['stateExists']}]"
+            for e in entries
+        ]
+        _emit(payload, as_json=as_json, plain_lines=plain_lines)
+        return 0
 
     if args.command == "init":
+        if (args.alias is not None or args.notes) and args.input_dir is None:
+            raise ValueError("--alias and --notes require --input-dir to register a local mapping")
+        game_id = args.game if args.game else generate_game_uuid()
+        paths = GamePaths(repo_root, game_id)
+        if args.input_dir is not None:
+            resolved_input = resolve_input_dir(paths, args.input_dir)
+            if not resolved_input.is_dir():
+                raise FileNotFoundError(f"Private input directory not found: {resolved_input}")
         state = init_state(paths, force=args.force)
-        _emit(
-            state.model_dump(mode="json"),
-            as_json=as_json,
-            plain_lines=[f"Initialized {paths.state_file} (phase={state.phase})"],
-        )
+        payload = state.model_dump(mode="json")
+        plain_lines = [
+            f"Initialized {paths.state_file} (gameId={paths.game_id}, phase={state.phase})"
+        ]
+        if args.input_dir is not None:
+            record = register_local_game(
+                repo_root,
+                paths.game_id,
+                args.input_dir,
+                local_alias=args.alias,
+                notes=args.notes,
+            )
+            payload["localRegistry"] = record.model_dump(mode="json")
+            plain_lines.append(
+                f"Registered local mapping: {record.gameId} -> {record.inputDir}"
+            )
+        _emit(payload, as_json=as_json, plain_lines=plain_lines)
         return 0
+
+    paths = GamePaths(repo_root, args.game)
 
     if args.command == "status":
         report = inspect_status(paths)

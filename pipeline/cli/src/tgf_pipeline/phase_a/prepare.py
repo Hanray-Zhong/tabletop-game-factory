@@ -1,49 +1,40 @@
-"""Deterministic Phase A input preparation: PDF rendering, text extraction, and asset inventory."""
+"""Deterministic Phase A input preparation: PDF rendering, text extraction, and sheet slicing."""
 
 from __future__ import annotations
 
 import csv
 import json
 import re
+import shutil
 from pathlib import Path
 from typing import Any
 
 import pypdfium2 as pdfium
-from PIL import Image
+from PIL import Image, UnidentifiedImageError
 
 from tgf_pipeline.paths import GamePaths
+from tgf_pipeline.phase_a.readiness import (
+    IMAGE_EXTENSIONS,
+    classify_input_files,
+)
+from tgf_pipeline.phase_a.sprites import (
+    detect_sprite_sheet_groups,
+    slice_sprite_sheet,
+)
+from tgf_pipeline.registry import resolve_input_dir
 from tgf_pipeline.state.store import atomic_write_text
-
-IMAGE_EXTENSIONS: frozenset[str] = frozenset({".png", ".jpg", ".jpeg", ".webp"})
-TEXT_EXTENSIONS: frozenset[str] = frozenset({".md", ".txt"})
-RULEBOOK_EXTENSIONS: frozenset[str] = frozenset({".pdf"}) | IMAGE_EXTENSIONS | TEXT_EXTENSIONS
-COMPONENT_EXTENSIONS: frozenset[str] = frozenset({".csv", ".json"}) | TEXT_EXTENSIONS
 
 STEM_SANITIZE_RE = re.compile(r"[^\w.-]+")
 PARALLEL_PAGE_THRESHOLD = 16
 
 
-def _rel_posix(target: Path, base: Path) -> str:
-    return target.resolve().relative_to(base.resolve()).as_posix()
-
-
-def _is_hidden(path: Path, root: Path) -> bool:
-    rel = path.relative_to(root)
-    return any(part.startswith(".") for part in rel.parts)
-
-
-def _list_supported_files(subdir: Path, allowed_exts: frozenset[str]) -> list[Path]:
-    if not subdir.is_dir():
-        return []
-    files = [
-        candidate
-        for candidate in subdir.rglob("*")
-        if candidate.is_file()
-        and not _is_hidden(candidate, subdir)
-        and candidate.suffix.lower() in allowed_exts
-    ]
-    files.sort(key=lambda p: p.relative_to(subdir).as_posix())
-    return files
+def _safe_rel_posix(target: Path, base: Path) -> str:
+    resolved_target = target.resolve()
+    resolved_base = base.resolve()
+    try:
+        return resolved_target.relative_to(resolved_base).as_posix()
+    except ValueError:
+        return resolved_target.as_posix()
 
 
 def _read_image_dimensions(image_path: Path) -> tuple[int, int]:
@@ -64,7 +55,7 @@ def _unique_stem_prefix(stem: str, used_stems: dict[str, int]) -> str:
 
 def _prepare_rulebook(
     paths: GamePaths,
-    rulebook_files: list[Path],
+    rulebook_files: tuple[Path, ...],
     pages_dir: Path,
     dpi: int,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -74,7 +65,7 @@ def _prepare_rulebook(
 
     for file_path in rulebook_files:
         suffix = file_path.suffix.lower()
-        rel_source = _rel_posix(file_path, paths.repo_root)
+        rel_source = _safe_rel_posix(file_path, paths.repo_root)
 
         if suffix == ".pdf":
             stem_prefix = _unique_stem_prefix(file_path.stem, used_stems)
@@ -98,14 +89,12 @@ def _prepare_rulebook(
                                 pil_img.close()
                         finally:
                             bitmap.close()
-                        rel_png = _rel_posix(out_path, paths.repo_root)
+                        rel_png = _safe_rel_posix(out_path, paths.repo_root)
                         rendered_paths.append(rel_png)
 
                         textpage = page.get_textpage()
                         try:
-                            text = (
-                                textpage.get_text_range().replace("\r\n", "\n").strip()
-                            )
+                            text = textpage.get_text_range().replace("\r\n", "\n").strip()
                         finally:
                             textpage.close()
                         pages_text.append(
@@ -162,7 +151,7 @@ def _prepare_rulebook(
             )
             continue
 
-        text = file_path.read_text(encoding="utf-8").strip()
+        text = file_path.read_text(encoding="utf-8", errors="replace").strip()
         pages_text.append(
             {
                 "globalPage": len(pages_text) + 1,
@@ -191,7 +180,7 @@ def _prepare_rulebook(
 def _parse_component_file(
     file_path: Path, repo_root: Path
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    rel_source = _rel_posix(file_path, repo_root)
+    rel_source = _safe_rel_posix(file_path, repo_root)
     suffix = file_path.suffix.lower()
 
     if suffix == ".csv":
@@ -238,7 +227,7 @@ def _parse_component_file(
         brief = {"path": rel_source, "kind": "json", "itemCount": item_count}
         return detail, brief
 
-    text = file_path.read_text(encoding="utf-8").strip()
+    text = file_path.read_text(encoding="utf-8", errors="replace").strip()
     detail = {"path": rel_source, "kind": "text", "charCount": len(text), "text": text}
     brief = {"path": rel_source, "kind": "text", "charCount": len(text)}
     return detail, brief
@@ -270,23 +259,30 @@ def prepare_inputs(
     paths: GamePaths,
     dpi: int = 150,
     chunk_size: int = 8,
+    *,
+    input_dir_override: Path | None = None,
+    sheet_grid: tuple[int, int] | None = None,
+    slice_sheets: bool = True,
 ) -> dict[str, Any]:
-    """Prepare raw inputs under `inputs/<gameId>` into `data/pipeline/<gameId>/prepared/`."""
+    """Prepare raw inputs (via local registry or `inputs/<gameId>`) into `data/pipeline/<id>/`."""
     if dpi <= 0:
         raise ValueError(f"dpi must be positive, got {dpi}")
     if chunk_size <= 0:
         raise ValueError(f"chunk_size must be positive, got {chunk_size}")
-    if not paths.inputs_dir.is_dir():
-        raise FileNotFoundError(f"Inputs directory not found: {paths.inputs_dir}")
 
-    rulebook_files = _list_supported_files(paths.inputs_dir / "rulebook", RULEBOOK_EXTENSIONS)
-    component_files = _list_supported_files(paths.inputs_dir / "components", COMPONENT_EXTENSIONS)
-    reference_files = _list_supported_files(paths.inputs_dir / "reference", IMAGE_EXTENSIONS)
+    resolved_input_dir = resolve_input_dir(paths, input_dir_override)
+    if not resolved_input_dir.is_dir():
+        raise FileNotFoundError(f"Inputs directory not found: {resolved_input_dir}")
 
-    if not (rulebook_files or component_files or reference_files):
+    classified = classify_input_files(resolved_input_dir)
+    if not (
+        classified.rulebook_files
+        or classified.component_files
+        or classified.visual_files
+        or classified.model_3d_files
+    ):
         raise ValueError(
-            f"Inputs directory {paths.inputs_dir} is empty or contains no supported files "
-            "under rulebook/, components/, or reference/"
+            f"Inputs directory {resolved_input_dir} is empty or contains no supported files"
         )
 
     prepared_dir = paths.work_dir / "prepared"
@@ -295,27 +291,81 @@ def prepare_inputs(
     for stale_png in pages_dir.glob("*.png"):
         stale_png.unlink(missing_ok=True)
 
-    pages_text, rulebook_manifest = _prepare_rulebook(paths, rulebook_files, pages_dir, dpi)
+    sheets_dir = prepared_dir / "sheets"
+    if sheets_dir.exists():
+        shutil.rmtree(sheets_dir)
+
+    pages_text, rulebook_manifest = _prepare_rulebook(
+        paths, classified.rulebook_files, pages_dir, dpi
+    )
 
     component_details: list[dict[str, Any]] = []
     component_manifest: list[dict[str, Any]] = []
-    for comp_file in component_files:
+    for comp_file in classified.component_files:
         detail, brief = _parse_component_file(comp_file, paths.repo_root)
         component_details.append(detail)
         component_manifest.append(brief)
 
+    visual_entries: list[tuple[Path, int, int]] = []
+    skipped_visual_files: list[dict[str, str]] = []
+    for vf in classified.visual_files:
+        try:
+            visual_entries.append((vf, *_read_image_dimensions(vf)))
+        except (UnidentifiedImageError, OSError, ValueError) as exc:
+            skipped_visual_files.append(
+                {"path": _safe_rel_posix(vf, paths.repo_root), "error": str(exc)}
+            )
+    sheet_groups = detect_sprite_sheet_groups(visual_entries, explicit_grid=sheet_grid)
+    sliced_sheet_files: set[Path] = set()
+    sprite_sheets_manifest: list[dict[str, Any]] = []
+    total_sheet_cells = 0
+
+    if slice_sheets and sheet_groups:
+        used_sheet_stems: dict[str, int] = {}
+        for group in sheet_groups:
+            if group.cols is None or group.rows is None:
+                continue
+            for sheet_path in group.files:
+                sliced_sheet_files.add(sheet_path)
+                stem_dir = sheets_dir / _unique_stem_prefix(sheet_path.stem, used_sheet_stems)
+                sheet_info = slice_sprite_sheet(
+                    sheet_path,
+                    group.cols,
+                    group.rows,
+                    stem_dir,
+                    grid_source=group.grid_source,
+                    rel_fn=lambda p: _safe_rel_posix(p, paths.repo_root),
+                )
+                total_sheet_cells += int(sheet_info["nonBlankCells"])
+                sprite_sheets_manifest.append(sheet_info)
+
     reference_images: list[dict[str, Any]] = []
-    for ref_file in reference_files:
-        width, height = _read_image_dimensions(ref_file)
+    for ref_file, width, height in visual_entries:
+        if ref_file in sliced_sheet_files:
+            continue
         reference_images.append(
             {
-                "path": _rel_posix(ref_file, paths.repo_root),
+                "path": _safe_rel_posix(ref_file, paths.repo_root),
                 "fileName": ref_file.name,
                 "width": width,
                 "height": height,
                 "aspectRatio": round(width / height, 4),
             }
         )
+
+    models_3d_manifest: list[dict[str, Any]] = [
+        {
+            "path": _safe_rel_posix(model_path, paths.repo_root),
+            "fileName": model_path.name,
+            "format": model_path.suffix.lower().lstrip("."),
+            "needsGlbConversion": model_path.suffix.lower() in {".obj", ".fbx"},
+        }
+        for model_path in classified.model_3d_files
+    ]
+
+    ignored_l2_rel = [
+        _safe_rel_posix(p, paths.repo_root) for p in classified.ignored_l2_files
+    ]
 
     total_pages = len(pages_text)
     chunk_plan = _build_chunk_plan(pages_text, chunk_size)
@@ -348,15 +398,21 @@ def prepare_inputs(
     manifest: dict[str, Any] = {
         "gameId": paths.game_id,
         "schemaVersion": 1,
+        "inputDir": _safe_rel_posix(resolved_input_dir, paths.repo_root),
         "dpi": dpi,
         "chunkSize": chunk_size,
-        "preparedDir": _rel_posix(prepared_dir, paths.repo_root),
-        "pagesTextPath": _rel_posix(pages_text_path, paths.repo_root),
-        "componentsSummaryPath": _rel_posix(components_summary_path, paths.repo_root),
+        "preparedDir": _safe_rel_posix(prepared_dir, paths.repo_root),
+        "pagesTextPath": _safe_rel_posix(pages_text_path, paths.repo_root),
+        "componentsSummaryPath": _safe_rel_posix(components_summary_path, paths.repo_root),
         "totalPages": total_pages,
         "rulebookFiles": rulebook_manifest,
         "componentFiles": component_manifest,
         "referenceImages": reference_images,
+        "skippedVisualFiles": skipped_visual_files,
+        "spriteSheets": sprite_sheets_manifest,
+        "totalSpriteSheetCells": total_sheet_cells,
+        "models3d": models_3d_manifest,
+        "ignoredL2Files": ignored_l2_rel,
         "chunkPlan": chunk_plan,
         "orchestrationHint": orchestration_hint,
     }

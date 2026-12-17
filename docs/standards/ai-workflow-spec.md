@@ -52,11 +52,38 @@
 
 | 阶段 | 输入源 | 强制产出物 | 自动化门禁 | 人工门禁 |
 | :--- | :--- | :--- | :--- | :--- |
-| **阶段 A：多源解析与选型** | `inputs/<id>/{rulebook,components,reference}/` | 去主题化 `rules/kb/{clauses,ambiguities,public-summary}.json`、`assets/slots.json`、本地私有 `de-theme-map.local.json` & `index.local.sqlite`、`approval/phase-a-review.md`（含状态机图、缺失配件清单、歧义清单、**渲染框架选型推荐**与复杂度评估） | JSON Schema 校验、1A 去主题查重、配件完整性交叉核对 | **🚧 审批门 #1（必填）**：裁决歧义、补录缺失配件、确认渲染框架选型，CLI 写 `gate1Hash` 锁 |
+| **阶段 A：多源解析与选型** | 私有输入目录（经 `data/pipeline/game-registry.local.json` 映射至 UUID `gameId`，兼容 `rulebook/components/reference` 与实机 `rule-book/assets` 目录布局） | 去主题化 `rules/kb/{clauses,ambiguities,public-summary}.json`、`assets/slots.json`、本地私有 `de-theme-map.local.json` / `index.local.sqlite` / `web-research.local.json`（可选）、`approval/phase-a-review.md`（含状态机图、缺失配件清单、歧义清单、联网补录核验清单、**渲染框架选型推荐**与复杂度评估） | `check-readiness` L0/L1/L2 预检、JSON Schema 校验、1A 去主题查重、配件完整性交叉核对 | **🚧 审批门 #1（必填）**：裁决歧义、复核联网补录（如有）、补录缺失配件、确认渲染框架选型，CLI 写 `gate1Hash` 锁 |
 | **阶段 B：规则引擎与全量验证** | 审批锁 #1 + `rules/kb/` | `games/<id>/rules/src/` + `rules/tests/` | `build` + `typecheck` + `lint` + 条款 100% 覆盖 + 1,000 局 Fuzz 零失败 + Replay 确定性 + 版权/文本相似度查重 | 全自动闭环（仅熔断时升级人工） |
 | **阶段 C1：灰盒可交互原型** | 已过门禁的 `rules/` | `games/<id>/prototype/`（挂载 `/prototype/:gameId`，单机 Bot、视角切换、合法动作列表、`playtest-scenarios` 接入、Replay/诊断包导出） | 原型组件单测 + 基础 Playwright 可玩冒烟（依 `browser-playtest-spec.md` 覆核场景族 1–4 与 `data/logs/` 零报错） | **🚧 审批门 #2（必填）**：人工实操或显式授权 `/browser` 验证规则手感与操作流，CLI 写 `gate2Hash` 锁 |
 | **阶段 C2：1B 独立正式游戏** | 审批锁 #2 + `rules/` + `assets/slots.json` | 占位渲染器 + 3 套合成 Mock `.tgp` + 独立全视口 `games/<id>/app/`（按选定渲染栈实现 `mountApp` 返回 `{ update, unmount }` 并支持 `playtest-scenarios` 与 `diagnostics-bundle.json` 导出） | 全仓 `build` + `typecheck` + `lint` + 版权查重 + Playwright 全链路（依 `browser-playtest-spec.md` 6 大场景族覆盖 `?scenario=` 快进、全视口零滚动、双模式/残缺/篡改/卸载、联机隐藏信息隔离与重连、前后端 `data/logs/` 零报错）+ **Antigravity 原生多模态反网页表单视觉验收**（CLI 绑定 `appHash` 与截图校验 `visual-review.json`） | 全自动闭环（仅熔断时升级人工） |
 | **阶段 D：人工实机与回流** | 正式运行态 + 用户本机目录 `.tgp` 包 | `bug-replay.json` / `diagnostics-bundle.json` → `scripts/collect-ai-logs.mjs` 聚合 `data/logs/` 脱敏上下文 → 最小失败回归单测 / 剧本 → 修复补丁 | 回归用例由 RED 转 GREEN + 全量门禁与 `browser-playtest-spec.md` 复测绿灯 | **🚧 审批门 #3**：依 `browser-playtest-spec.md` 完成最终实机测试与体验验收（含显式授权 `/browser` 复核） |
+
+### 3.1 脱敏游戏标识（UUID v4）与本地私有映射表
+
+- 所有通过自动化流水线生产的新游戏，其可入库目录 `games/<game-id>/` **固定使用标准小写 RFC 4122 UUID v4** 作为 `gameId`（如 `550e8400-e29b-41d4-a716-446655440000`），避免目录名、包名、路由或任何源码片段泄露原版商业名称。
+- 本机私有映射关系仅保存于 `data/pipeline/game-registry.local.json`（受 `data/` 与 `*.local.*` 双重 `.gitignore` 隔离），记录 `gameId ↔ inputDir` 与可选本机备注（`localAlias`）。
+- 执行 `uv run --project pipeline/cli tgf-pipeline init --input-dir <private-dir>` 时自动生成 UUID 并登记映射；可通过 `tgf-pipeline list-local-games` 在本机查阅映射列表；后续 `check-readiness`、`prepare-inputs` 与 `check-copyright` 自动按映射定位对应私有输入目录。
+
+### 3.2 原始输入完备度三级门禁（L0 / L1 / L2）
+
+阶段 A 启动前须先执行只读预检 `uv run --project pipeline/cli tgf-pipeline check-readiness --input-dir <private-dir>`（或 `--game <uuid>`），CLI 自动兼容标准三目录（`rulebook/components/reference`）与常见实机目录结构（如 `rule-book/`、`assets/Images/`、`assets/Models/`、根目录 PDF），按以下三级判定是否满足开发底线：
+
+| 级别 | 涵盖内容 | 缺失时的处理策略 |
+| :--- | :--- | :--- |
+| **L0 阻断级（必须齐备）** | ① 完整核心规则文本（PDF/MD/TXT 或规则书扫描页图）；② 全部卡牌/实体机制数据（规则书附录、结构化配件表或可切分的卡表图集） | 任一 L0 缺失立即返回 `BLOCKED`（退出码 `1`），暂停进入阶段 A，提示用户补齐材料或显式授权阶段 A 联网补录 |
+| **L1 降级级（缺失不阻塞）** | 指示物/Token、行内图标、版图插画、卡背、桌面背景、3D 模型（`.obj`/`.fbx` 提示在打包 `.tgp` 前转为 `.glb`） | 缺失**绝不阻塞**流水线，严格遵循 1A 策略在占位模式下以程序化几何/中性标签可玩呈现，待用户后续通过本地 `.tgp` 注入正式素材 |
+| **L2 忽略级（自动跳过）** | 封面、盒绘、缩略图、宣传图（如 `thumbnails/`、`covers/`、`promo/`、`__MACOSX/`） | 预处理与就绪检直接忽略并列明清单，不纳入槽位或规则解析 |
+
+- 当输入包含多张同尺寸卡表图集（Sprite Sheet）时，`check-readiness` 与 `prepare-inputs` 自动推断（或接受 `--sheet-grid <列>x<行>` 显式指定）网格布局，切出非空单卡 PNG 至 `data/pipeline/<game-id>/prepared/sheets/` 供多模态核验，同时自动过滤纯白/纯黑/透明空位。
+
+### 3.3 阶段 A 可选联网检索补录规范（默认关闭）
+
+为应对官方勘误（FAQ/Errata）、边界规则澄清或缺失配件参数表，阶段 A 允许在严格约束下使用联网检索，但必须同时满足**四条护栏**：
+
+1. **默认关闭、显式授权**：流水线默认纯离线运行；仅在用户当前会话显式授权联网搜索时启用。
+2. **严格限定用途与 1A 零抄录**：仅用于核对官方 FAQ/勘误、规则边界澄清或缺失配件清单；严禁将原版说明长句复制到仓库，严禁下载官方图片/模型/PDF 进入 `games/`。
+3. **原始链接与查询词严格私有**：所有联网查询词（`query`）与外部链接（`url`）仅允许写入已 `.gitignore` 的 `data/pipeline/<game-id>/web-research.local.json`，**严禁**写入 `games/<uuid>/approval/phase-a-review.md` 或任何可入库文件（防止 URL 路径泄露商业游戏名）。
+4. **审批门 #1 人工逐条签字**：所有联网补录条目必须以去主题化中性中文摘要（不含任何 URL 与原版专有名词）、来源权威级别（`official_faq_errata` / `community_ruling` / `third_party_cardlist`）与置信度呈现于 `approval/phase-a-review.md` 第 7 节，经审批门 #1 人工确认后方可锁定进入阶段 B。
 
 ---
 

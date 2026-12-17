@@ -133,3 +133,7 @@ class GamePaths:
     @property
     def circuit_breaker_report_file(self) -> Path:
         return self.work_dir / "circuit-breaker-report.md"
+
+    @property
+    def web_research_file(self) -> Path:
+        return self.work_dir / "web-research.local.json"
