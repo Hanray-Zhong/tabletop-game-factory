@@ -1,0 +1,235 @@
+"""1A Copyright, private isolation, de-theming term leak, and n-gram similarity gate."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from pydantic import ValidationError
+
+from tgf_pipeline.gates.copyright_isolation import (
+    FORBIDDEN_BINARY_EXTENSIONS,
+    REQUIRED_GITIGNORE_ENTRIES,
+    CopyrightFinding,
+    CopyrightReport,
+    check_binary_assets,
+    check_private_isolation,
+    rel_posix,
+    walk_files,
+)
+from tgf_pipeline.gates.copyright_ngram import (
+    build_input_ngram_index,
+    collect_ngram_target_files,
+    find_ngram_matches,
+    has_cjk,
+)
+from tgf_pipeline.paths import GAME_ID_RE, validate_game_id
+from tgf_pipeline.schemas.kb import DeThemeMapLocal
+
+__all__ = [
+    "FORBIDDEN_BINARY_EXTENSIONS",
+    "REQUIRED_GITIGNORE_ENTRIES",
+    "CopyrightFinding",
+    "CopyrightReport",
+    "run_copyright_check",
+]
+
+_ASCII_WORD_CHAR_RE = re.compile(r"[A-Za-z0-9_]")
+
+
+def _discover_games(repo_root: Path) -> list[str]:
+    games_dir = repo_root / "games"
+    if not games_dir.is_dir():
+        return []
+    discovered: list[str] = []
+    for entry in sorted(games_dir.iterdir()):
+        if entry.is_dir() and not entry.is_symlink() and GAME_ID_RE.fullmatch(entry.name):
+            discovered.append(entry.name)
+    return discovered
+
+
+def _compile_latin_term_regex(term: str) -> re.Pattern[str]:
+    escaped = re.escape(term)
+    if _ASCII_WORD_CHAR_RE.fullmatch(term[0]) and _ASCII_WORD_CHAR_RE.fullmatch(term[-1]):
+        return re.compile(rf"\b{escaped}\b", re.IGNORECASE | re.ASCII)
+    return re.compile(rf"(?<![A-Za-z0-9_]){escaped}(?![A-Za-z0-9_])", re.IGNORECASE)
+
+
+def _check_detheme_leaks(
+    repo_root: Path,
+    game_id: str,
+    findings: list[CopyrightFinding],
+    notes: list[str],
+) -> None:
+    game_dir = repo_root / "games" / game_id
+    de_theme_file = game_dir / "rules" / "kb" / "de-theme-map.local.json"
+    if not de_theme_file.is_file():
+        notes.append(f"{game_id}: de-theme-map.local.json not found; skipped term leak scan")
+        return
+
+    try:
+        doc = DeThemeMapLocal.model_validate_json(de_theme_file.read_text(encoding="utf-8"))
+    except (ValidationError, ValueError, OSError) as exc:
+        findings.append(
+            CopyrightFinding(
+                check="de-theme-leak",
+                severity="error",
+                path=rel_posix(repo_root, de_theme_file),
+                message=f"Failed to parse de-theme-map.local.json: {exc}",
+            )
+        )
+        return
+
+    if doc.gameId != game_id:
+        findings.append(
+            CopyrightFinding(
+                check="de-theme-leak",
+                severity="error",
+                path=rel_posix(repo_root, de_theme_file),
+                message=f"de-theme-map.local.json gameId {doc.gameId!r} != {game_id!r}",
+            )
+        )
+        return
+
+    term_to_key: dict[str, str] = {}
+    for entry in doc.mappings:
+        for raw_term in entry.originalTerms:
+            cleaned = raw_term.strip()
+            if cleaned and cleaned not in term_to_key:
+                term_to_key[cleaned] = entry.key
+    for raw_term in doc.forbiddenTerms:
+        cleaned = raw_term.strip()
+        if cleaned and cleaned not in term_to_key:
+            term_to_key[cleaned] = "FORBIDDEN_TERM"
+
+    cjk_terms: list[tuple[str, str]] = []
+    latin_terms: list[tuple[re.Pattern[str], str, int]] = []
+    for term, neutral_key in term_to_key.items():
+        if has_cjk(term):
+            if len(term) >= 2:
+                cjk_terms.append((term, neutral_key))
+        elif len(term) >= 3:
+            latin_terms.append((_compile_latin_term_regex(term), neutral_key, len(term)))
+
+    if not cjk_terms and not latin_terms:
+        return
+
+    for file_path in walk_files(game_dir):
+        fname = file_path.name
+        if (
+            fname == ".pipeline-state.json"
+            or ".local." in fname
+            or fname.lower().endswith(".sqlite")
+            or file_path.suffix.lower() in FORBIDDEN_BINARY_EXTENSIONS
+        ):
+            continue
+        rel = rel_posix(repo_root, file_path)
+        text = file_path.read_text(encoding="utf-8", errors="replace")
+        for line_no, line in enumerate(text.splitlines(), start=1):
+            for term, neutral_key in cjk_terms:
+                if term in line:
+                    findings.append(
+                        CopyrightFinding(
+                            check="de-theme-leak",
+                            severity="error",
+                            path=rel,
+                            line=line_no,
+                            neutralKey=neutral_key,
+                            message=(
+                                f"Detected leaked CJK term for neutral key {neutral_key!r} "
+                                f"(len={len(term)})"
+                            ),
+                        )
+                    )
+            for pattern, neutral_key, term_len in latin_terms:
+                if pattern.search(line):
+                    findings.append(
+                        CopyrightFinding(
+                            check="de-theme-leak",
+                            severity="error",
+                            path=rel,
+                            line=line_no,
+                            neutralKey=neutral_key,
+                            message=(
+                                f"Detected leaked Latin term for neutral key {neutral_key!r} "
+                                f"(len={term_len})"
+                            ),
+                        )
+                    )
+
+
+def _check_ngram_similarity(
+    repo_root: Path,
+    game_id: str,
+    inputs_dir: Path,
+    findings: list[CopyrightFinding],
+    notes: list[str],
+) -> None:
+    if not inputs_dir.is_dir():
+        notes.append(f"{game_id}: private inputs directory not found; skipped n-gram scan")
+        return
+    index = build_input_ngram_index(inputs_dir)
+    if index.is_empty:
+        notes.append(f"{game_id}: no extractable n-gram text in inputs; skipped n-gram scan")
+        return
+
+    game_dir = repo_root / "games" / game_id
+    for target_file in collect_ngram_target_files(game_dir, FORBIDDEN_BINARY_EXTENSIONS):
+        rel = rel_posix(repo_root, target_file)
+        text = target_file.read_text(encoding="utf-8", errors="replace")
+        for match in find_ngram_matches(text, index):
+            findings.append(
+                CopyrightFinding(
+                    check="ngram-similarity",
+                    severity="error",
+                    path=rel,
+                    line=match.line,
+                    message=(
+                        f"Matched {match.kind} {match.window_len}-unit shingle from private "
+                        f"inputs/{game_id} source text"
+                    ),
+                )
+            )
+
+
+def run_copyright_check(
+    repo_root: Path,
+    game_id: str | None = None,
+    inputs_dir_override: Path | None = None,
+) -> CopyrightReport:
+    """Execute the four-layer 1A copyright and private isolation gate."""
+    resolved_root = repo_root.expanduser().resolve()
+    if game_id is not None:
+        target_games = [validate_game_id(game_id)]
+    else:
+        target_games = _discover_games(resolved_root)
+
+    findings: list[CopyrightFinding] = []
+    notes: list[str] = []
+
+    check_binary_assets(resolved_root, findings)
+    check_private_isolation(resolved_root, findings, notes)
+
+    for gid in target_games:
+        _check_detheme_leaks(resolved_root, gid, findings, notes)
+        if inputs_dir_override is not None:
+            override_resolved = inputs_dir_override.expanduser().resolve()
+            if game_id is not None:
+                inputs_dir = override_resolved
+            elif (override_resolved / gid).is_dir():
+                inputs_dir = override_resolved / gid
+            elif len(target_games) == 1:
+                inputs_dir = override_resolved
+            else:
+                inputs_dir = override_resolved / gid
+        else:
+            inputs_dir = resolved_root / "inputs" / gid
+        _check_ngram_similarity(resolved_root, gid, inputs_dir, findings, notes)
+
+    passed = not any(item.severity == "error" for item in findings)
+    return CopyrightReport(
+        passed=passed,
+        findings=findings,
+        checkedGames=target_games,
+        notes=notes,
+    )

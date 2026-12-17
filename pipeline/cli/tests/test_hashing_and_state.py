@@ -46,6 +46,10 @@ def _make_fake_repo(tmp_path: Path, game_id: str = "synth-duel") -> tuple[Path, 
     repo_root.mkdir()
     (repo_root / "pnpm-workspace.yaml").write_text("packages:\n  - packages/*\n", encoding="utf-8")
     (repo_root / "AGENTS.md").write_text("# Root Charter\n", encoding="utf-8")
+    (repo_root / ".gitignore").write_text(
+        "inputs/\ndata/\n.worktrees/\n*.local.*\n*.sqlite\n.venv/\n",
+        encoding="utf-8",
+    )
     paths = GamePaths(repo_root, game_id)
     return repo_root, paths
 

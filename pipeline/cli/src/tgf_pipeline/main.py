@@ -11,6 +11,12 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from tgf_pipeline.cli_handlers import (
+    WORKFLOW_COMMANDS,
+    dispatch_workflow_command,
+    register_workflow_subparsers,
+)
+from tgf_pipeline.gates import run_copyright_check
 from tgf_pipeline.hashing import compute_app_hash, compute_prototype_hash, compute_spec_hash
 from tgf_pipeline.paths import GamePaths, resolve_repo_root
 from tgf_pipeline.state import (
@@ -90,6 +96,11 @@ def _build_parser() -> argparse.ArgumentParser:
     p_reset.add_argument("--game", required=True, help="Target kebab-case gameId")
     p_reset.add_argument("--reason", required=True, help="Manual justification for resetting halt")
 
+    register_workflow_subparsers(
+        subparsers,
+        lambda p, is_root: _add_common_flags(p, is_root=is_root),
+    )
+
     return parser
 
 
@@ -157,8 +168,16 @@ def _handle_hash(paths: GamePaths, target: str, *, as_json: bool) -> int:
 
 def _dispatch(args: argparse.Namespace) -> int:
     repo_root = resolve_repo_root(args.repo_root)
-    paths = GamePaths(repo_root, args.game)
     as_json: bool = bool(args.as_json)
+
+    if args.command in WORKFLOW_COMMANDS:
+        return dispatch_workflow_command(
+            args,
+            repo_root,
+            lambda payload, is_json, lines: _emit(payload, as_json=is_json, plain_lines=lines),
+        )
+
+    paths = GamePaths(repo_root, args.game)
 
     if args.command == "init":
         state = init_state(paths, force=args.force)
@@ -190,7 +209,11 @@ def _dispatch(args: argparse.Namespace) -> int:
         return _handle_hash(paths, args.target, as_json=as_json)
 
     if args.command == "approve-gate1":
-        state = approve_gate1(paths, rendering_stack=args.framework)
+        state = approve_gate1(
+            paths,
+            rendering_stack=args.framework,
+            copyright_checker=lambda p: run_copyright_check(p.repo_root, game_id=p.game_id),
+        )
         _emit(
             state.model_dump(mode="json"),
             as_json=as_json,
