@@ -2,6 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolveDefaultDbPath } from './auth/db.js';
+import {
+  parseOptionalRetentionDays,
+  resolvePlaytestScenariosEnabled,
+} from './logging/server-log-helpers.js';
 import { createDefaultGameRegistry } from './registry.js';
 import { createFactoryServer, type FactoryServer } from './ws-server.js';
 
@@ -41,6 +45,9 @@ export async function startCliServer(options: CliStartOptions = {}): Promise<Fac
   const host = env.HOST || '127.0.0.1';
   const staticDir = resolveStaticDir(env.STATIC_DIR);
   const dbPath = resolveDefaultDbPath(env.DATA_DIR, env.DB_PATH);
+  const logsDir = env.LOG_DIR?.trim() || undefined;
+  const logRetentionDays = parseOptionalRetentionDays(env.LOG_RETENTION_DAYS);
+  const playtestScenariosEnabled = resolvePlaytestScenariosEnabled(undefined, env);
 
   const server = await createFactoryServer({
     registry: createDefaultGameRegistry(),
@@ -48,6 +55,9 @@ export async function startCliServer(options: CliStartOptions = {}): Promise<Fac
     dbPath,
     port,
     host,
+    logsDir,
+    logRetentionDays,
+    playtestScenariosEnabled,
   });
 
   const originalClose = server.close;

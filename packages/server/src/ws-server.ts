@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import http, { type IncomingMessage, type Server as HttpServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { WebSocket, WebSocketServer } from 'ws';
@@ -5,12 +6,20 @@ import { AuthService } from './auth/auth-service.js';
 import { openAuthDatabase } from './auth/db.js';
 import { createHttpRequestHandler } from './http-api.js';
 import {
-  parseClientMessage,
-  type ClientMessage,
-  type ServerMessage,
-} from './protocol.js';
+  SlidingWindowClientLogLimiter,
+  type ClientLogRateLimitOptions,
+} from './logging/client-logs-route.js';
+import { JsonlLogger } from './logging/jsonl-logger.js';
+import { logWsEvent, resolveServerLoggerOptions } from './logging/server-log-helpers.js';
+import { parseClientMessage, type ServerMessage } from './protocol.js';
 import type { GameRegistry } from './registry.js';
 import { RoomManager } from './room-manager.js';
+import {
+  createWsMessageHandler,
+  sendWsError,
+  sendWsMessage,
+  type SocketSession,
+} from './ws-message-handler.js';
 
 const MAX_WS_PAYLOAD_BYTES = 256 * 1024;
 
@@ -22,6 +31,13 @@ export interface FactoryServerOptions {
   host?: string;
   maxBotStepsPerTurn?: number;
   resolveRemoteAddress?: (req: IncomingMessage) => string | undefined;
+  logsDir?: string;
+  disableFileLogs?: boolean;
+  logMaxFileBytes?: number;
+  logRetentionDays?: number;
+  logNow?: () => Date;
+  playtestScenariosEnabled?: boolean;
+  clientLogRateLimit?: ClientLogRateLimitOptions;
 }
 
 export interface FactoryServer {
@@ -31,26 +47,9 @@ export interface FactoryServer {
   host: string;
   roomManager: RoomManager;
   authService: AuthService;
+  logger: JsonlLogger;
   dbPath: string;
   close: () => Promise<void>;
-}
-
-interface SocketSession {
-  roomCode: string;
-  playerId: string;
-}
-
-function sendWsMessage(ws: WebSocket, message: ServerMessage): void {
-  if (ws.readyState !== WebSocket.OPEN) return;
-  try {
-    ws.send(JSON.stringify(message));
-  } catch {
-    ws.terminate();
-  }
-}
-
-function sendError(ws: WebSocket, code: string, message: string): void {
-  sendWsMessage(ws, { type: 'ERROR', code, message });
 }
 
 function parseUpgradePathname(rawUrl: string | undefined): string | null {
@@ -76,6 +75,20 @@ export async function createFactoryServer(
   const requestedPort = options.port ?? 3001;
   const authDb = openAuthDatabase(options.dbPath);
   const authService = new AuthService(authDb.db);
+  const logger = new JsonlLogger(
+    resolveServerLoggerOptions({
+      dbPath: authDb.dbPath,
+      logsDir: options.logsDir,
+      disableFileLogs: options.disableFileLogs,
+      maxFileBytes: options.logMaxFileBytes,
+      retentionDays: options.logRetentionDays,
+      now: options.logNow,
+    }),
+  );
+  const rateLimiter = new SlidingWindowClientLogLimiter(
+    options.clientLogRateLimit,
+    options.logNow ? () => options.logNow!().getTime() : undefined,
+  );
   const resolveRemoteAddress =
     options.resolveRemoteAddress ?? ((req: IncomingMessage) => req.socket?.remoteAddress);
 
@@ -85,16 +98,16 @@ export async function createFactoryServer(
   });
 
   const socketToSession = new Map<WebSocket, SocketSession>();
+  const socketIds = new WeakMap<WebSocket, string>();
+  const disconnectedSockets = new WeakSet<WebSocket>();
   const roomSockets = new Map<string, Map<string, WebSocket>>();
 
-  const getOrCreateRoomMap = (roomCode: string): Map<string, WebSocket> => {
-    let map = roomSockets.get(roomCode);
-    if (!map) {
-      map = new Map<string, WebSocket>();
-      roomSockets.set(roomCode, map);
-    }
-    return map;
-  };
+  const handleClientMessage = createWsMessageHandler({
+    roomManager,
+    logger,
+    socketToSession,
+    roomSockets,
+  });
 
   const broadcastToRoom = (roomCode: string, message: ServerMessage): void => {
     const map = roomSockets.get(roomCode);
@@ -104,175 +117,30 @@ export async function createFactoryServer(
     }
   };
 
-  const sendViewsToRoom = (
-    roomCode: string,
-    views: readonly Extract<ServerMessage, { type: 'GAME_VIEW' }>[],
-  ): void => {
-    const map = roomSockets.get(roomCode);
-    if (!map) return;
-    for (const viewMsg of views) {
-      const targetSocket = map.get(viewMsg.playerId);
-      if (targetSocket) {
-        sendWsMessage(targetSocket, viewMsg);
-      }
-    }
-  };
-
-  const bindSeatSocket = (ws: WebSocket, roomCode: string, playerId: string): void => {
-    const map = getOrCreateRoomMap(roomCode);
-    const existing = map.get(playerId);
-    if (existing && existing !== ws) {
-      socketToSession.delete(existing);
-      existing.close(4001, 'Superseded by new connection');
-    }
-    map.set(playerId, ws);
-    socketToSession.set(ws, { roomCode, playerId });
-  };
-
-  const requireRoomSession = (ws: WebSocket, roomCode: string): SocketSession | null => {
-    const session = socketToSession.get(ws);
-    if (!session) {
-      sendError(ws, 'NOT_IN_ROOM', 'Connection is not bound to any room seat');
-      return null;
-    }
-    if (roomCode.trim().toUpperCase() !== session.roomCode) {
-      sendError(ws, 'ROOM_MISMATCH', 'Connection is bound to a different room');
-      return null;
-    }
-    return session;
-  };
-
-  const handleClientMessage = (ws: WebSocket, msg: ClientMessage): void => {
-    switch (msg.type) {
-      case 'CREATE_ROOM': {
-        if (socketToSession.has(ws)) {
-          sendError(ws, 'ALREADY_IN_ROOM', 'Connection is already bound to a room seat');
-          return;
-        }
-        const res = roomManager.createRoom(msg);
-        if (!res.ok) {
-          sendWsMessage(ws, res.error);
-          return;
-        }
-        bindSeatSocket(ws, res.roomCode, res.seat.playerId);
-        sendWsMessage(ws, res.seat);
-        broadcastToRoom(res.roomCode, res.roomState);
-        return;
-      }
-      case 'SELECT_GAME': {
-        const session = requireRoomSession(ws, msg.roomCode);
-        if (!session) return;
-        const res = roomManager.selectGame({
-          roomCode: session.roomCode,
-          actorId: session.playerId,
-          gameId: msg.gameId,
-          botSeats: msg.botSeats,
-        });
-        if (!res.ok) {
-          sendWsMessage(ws, res.error);
-          return;
-        }
-        broadcastToRoom(session.roomCode, res.roomState);
-        return;
-      }
-      case 'JOIN_ROOM': {
-        if (socketToSession.has(ws)) {
-          sendError(ws, 'ALREADY_IN_ROOM', 'Connection is already bound to a room seat');
-          return;
-        }
-        const res = roomManager.joinRoom(msg);
-        if (!res.ok) {
-          sendWsMessage(ws, res.error);
-          return;
-        }
-        bindSeatSocket(ws, res.seat.roomCode, res.seat.playerId);
-        sendWsMessage(ws, res.seat);
-        broadcastToRoom(res.seat.roomCode, res.roomState);
-        return;
-      }
-      case 'RECONNECT': {
-        if (socketToSession.has(ws)) {
-          sendError(ws, 'ALREADY_IN_ROOM', 'Connection is already bound to a room seat');
-          return;
-        }
-        const res = roomManager.reconnect(msg);
-        if (!res.ok) {
-          sendWsMessage(ws, res.error);
-          return;
-        }
-        bindSeatSocket(ws, res.seat.roomCode, res.seat.playerId);
-        sendWsMessage(ws, res.seat);
-        broadcastToRoom(res.seat.roomCode, res.roomState);
-        if (res.gameView !== null) {
-          sendWsMessage(ws, res.gameView);
-        }
-        return;
-      }
-      case 'START_GAME': {
-        const session = requireRoomSession(ws, msg.roomCode);
-        if (!session) return;
-        const res = roomManager.startGame({
-          roomCode: session.roomCode,
-          actorId: session.playerId,
-        });
-        if (!res.ok) {
-          sendWsMessage(ws, res.error);
-          return;
-        }
-        broadcastToRoom(session.roomCode, res.roomState);
-        sendViewsToRoom(session.roomCode, res.views);
-        return;
-      }
-      case 'DISPATCH_ACTION': {
-        const session = requireRoomSession(ws, msg.roomCode);
-        if (!session) return;
-        // Authoritative actorId comes strictly from socket session; msg.actorId is ignored.
-        const res = roomManager.dispatchAction({
-          roomCode: session.roomCode,
-          actorId: session.playerId,
-          action: msg.action,
-        });
-        if (res.kind === 'error') {
-          sendWsMessage(ws, res.error);
-          return;
-        }
-        if (res.kind === 'rejected') {
-          sendWsMessage(ws, res.rejected);
-          return;
-        }
-        if (res.roomState.status === 'FINISHED') {
-          broadcastToRoom(session.roomCode, res.roomState);
-        }
-        sendViewsToRoom(session.roomCode, res.views);
-        return;
-      }
-      case 'REQUEST_REPLAY': {
-        const session = requireRoomSession(ws, msg.roomCode);
-        if (!session) return;
-        const res = roomManager.requestReplay({
-          roomCode: session.roomCode,
-          actorId: session.playerId,
-        });
-        if (!res.ok) {
-          sendWsMessage(ws, res.error);
-          return;
-        }
-        sendWsMessage(ws, res.replay);
-      }
-    }
-  };
-
   const httpHandler = createHttpRequestHandler({
     authService,
     staticDir: options.staticDir,
     resolveRemoteAddress,
+    logger,
+    rateLimiter,
+    playtestScenariosEnabled: options.playtestScenariosEnabled,
+    now: options.logNow,
   });
   const httpServer = http.createServer(httpHandler);
-
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_WS_PAYLOAD_BYTES });
 
   const detachSocket = (ws: WebSocket): void => {
     const session = socketToSession.get(ws);
+    if (!disconnectedSockets.has(ws)) {
+      disconnectedSockets.add(ws);
+      logWsEvent(logger, {
+        event: 'ws.disconnect',
+        roomCode: session?.roomCode,
+        playerId: session?.playerId,
+        message: 'WebSocket client disconnected',
+        meta: { wsId: socketIds.get(ws), bound: Boolean(session) },
+      });
+    }
     if (!session) return;
     socketToSession.delete(ws);
     const map = roomSockets.get(session.roomCode);
@@ -315,12 +183,35 @@ export async function createFactoryServer(
     });
   });
 
-  wss.on('error', () => {
-    // Isolate WebSocketServer-level errors to keep HTTP/remaining sockets alive.
+  wss.on('error', (err) => {
+    logWsEvent(logger, {
+      event: 'ws.error',
+      level: 'error',
+      errorCode: 'WSS_SERVER_ERROR',
+      message: err instanceof Error ? err.message : String(err),
+    });
   });
 
   wss.on('connection', (ws) => {
-    ws.on('error', () => {
+    const wsId = `ws_${crypto.randomBytes(4).toString('hex')}`;
+    socketIds.set(ws, wsId);
+    logWsEvent(logger, {
+      event: 'ws.connect',
+      message: 'WebSocket client connected',
+      meta: { wsId },
+    });
+
+    ws.on('error', (err) => {
+      const session = socketToSession.get(ws);
+      logWsEvent(logger, {
+        event: 'ws.error',
+        level: 'error',
+        errorCode: 'WS_SOCKET_ERROR',
+        roomCode: session?.roomCode,
+        playerId: session?.playerId,
+        message: err instanceof Error ? err.message : String(err),
+        meta: { wsId },
+      });
       detachSocket(ws);
       ws.terminate();
     });
@@ -331,19 +222,45 @@ export async function createFactoryServer(
       try {
         rawJson = JSON.parse(rawText);
       } catch {
-        sendError(ws, 'INVALID_JSON', 'Invalid JSON payload');
+        const session = socketToSession.get(ws);
+        logWsEvent(logger, {
+          event: 'ws.error',
+          errorCode: 'INVALID_JSON',
+          roomCode: session?.roomCode,
+          playerId: session?.playerId,
+          message: 'Invalid JSON payload',
+        });
+        sendWsError(ws, 'INVALID_JSON', 'Invalid JSON payload');
         return;
       }
       const parsed = parseClientMessage(rawJson);
       if (!parsed.success) {
-        sendError(ws, 'INVALID_MESSAGE', parsed.error.issues[0]?.message ?? 'Invalid message');
+        const session = socketToSession.get(ws);
+        const msg = parsed.error.issues[0]?.message ?? 'Invalid message';
+        logWsEvent(logger, {
+          event: 'ws.error',
+          errorCode: 'INVALID_MESSAGE',
+          roomCode: session?.roomCode,
+          playerId: session?.playerId,
+          message: msg,
+        });
+        sendWsError(ws, 'INVALID_MESSAGE', msg);
         return;
       }
       try {
         handleClientMessage(ws, parsed.data);
       } catch (err) {
+        const session = socketToSession.get(ws);
         const msg = err instanceof Error ? err.message : String(err);
-        sendError(ws, 'INTERNAL_ERROR', msg);
+        logWsEvent(logger, {
+          event: 'ws.error',
+          level: 'error',
+          errorCode: 'INTERNAL_ERROR',
+          roomCode: session?.roomCode,
+          playerId: session?.playerId,
+          message: msg,
+        });
+        sendWsError(ws, 'INTERNAL_ERROR', msg);
       }
     });
 
@@ -369,6 +286,7 @@ export async function createFactoryServer(
     });
   } catch (err) {
     authDb.close();
+    await logger.close();
     throw err;
   }
 
@@ -394,6 +312,7 @@ export async function createFactoryServer(
         });
       } finally {
         authDb.close();
+        await logger.close();
       }
     })();
     return closePromise;
@@ -406,6 +325,7 @@ export async function createFactoryServer(
     host,
     roomManager,
     authService,
+    logger,
     dbPath: authDb.dbPath,
     close,
   };

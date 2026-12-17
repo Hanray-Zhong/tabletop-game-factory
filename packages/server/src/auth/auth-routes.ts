@@ -10,11 +10,15 @@ import {
   sendJson,
   sendJsonError,
 } from '../http-helpers.js';
+import type { JsonlLogger } from '../logging/jsonl-logger.js';
+import { logAuthEvent } from '../logging/server-log-helpers.js';
 import type { AuthService } from './auth-service.js';
 
 export interface AuthRouteContext {
   authService: AuthService;
   resolveRemoteAddress: (req: IncomingMessage) => string | undefined;
+  logger?: JsonlLogger;
+  requestId?: string;
 }
 
 function asObjectRecord(value: unknown): Record<string, unknown> | null {
@@ -34,6 +38,7 @@ export async function handleAuthRoutes(
   if (segments[0] !== 'api') return false;
 
   const method = (req.method ?? 'GET').toUpperCase();
+  const requestId = ctx.requestId ?? '';
 
   try {
     if (segments[1] === 'auth' && segments.length === 3) {
@@ -56,11 +61,25 @@ export async function handleAuthRoutes(
           return true;
         }
         if (!isSameOriginRequest(req)) {
+          logAuthEvent(ctx.logger, {
+            event: 'auth.denied',
+            requestId,
+            errorCode: 'FORBIDDEN_ORIGIN',
+            message: 'Register rejected due to cross-origin request',
+            meta: { action: 'register' },
+          });
           sendJsonError(res, 403, 'FORBIDDEN_ORIGIN', 'Cross-origin request rejected');
           return true;
         }
         const rawBody = asObjectRecord(await readJsonBody(req));
         if (!rawBody) {
+          logAuthEvent(ctx.logger, {
+            event: 'auth.denied',
+            requestId,
+            errorCode: 'INVALID_INPUT',
+            message: 'Register rejected: expected JSON object body',
+            meta: { action: 'register' },
+          });
           sendJsonError(res, 400, 'INVALID_INPUT', 'Expected JSON object body');
           return true;
         }
@@ -70,9 +89,22 @@ export async function handleAuthRoutes(
           nickname: rawBody.nickname,
         });
         if (!result.ok) {
+          logAuthEvent(ctx.logger, {
+            event: 'auth.denied',
+            requestId,
+            errorCode: result.code,
+            message: `Register denied (${result.code})`,
+            meta: { action: 'register', statusCode: result.status },
+          });
           sendJsonError(res, result.status, result.code, result.message);
           return true;
         }
+        logAuthEvent(ctx.logger, {
+          event: 'auth.register',
+          requestId,
+          message: `Registered account ${result.data.username}`,
+          meta: { userId: result.data.id, username: result.data.username },
+        });
         sendJson(
           res,
           201,
@@ -90,11 +122,25 @@ export async function handleAuthRoutes(
           return true;
         }
         if (!isSameOriginRequest(req)) {
+          logAuthEvent(ctx.logger, {
+            event: 'auth.denied',
+            requestId,
+            errorCode: 'FORBIDDEN_ORIGIN',
+            message: 'Login rejected due to cross-origin request',
+            meta: { action: 'login' },
+          });
           sendJsonError(res, 403, 'FORBIDDEN_ORIGIN', 'Cross-origin request rejected');
           return true;
         }
         const rawBody = asObjectRecord(await readJsonBody(req));
         if (!rawBody) {
+          logAuthEvent(ctx.logger, {
+            event: 'auth.denied',
+            requestId,
+            errorCode: 'INVALID_CREDENTIALS',
+            message: 'Login rejected: expected JSON object body',
+            meta: { action: 'login', statusCode: 400 },
+          });
           sendJsonError(res, 400, 'INVALID_CREDENTIALS', 'Invalid username or password');
           return true;
         }
@@ -103,9 +149,22 @@ export async function handleAuthRoutes(
           password: rawBody.password,
         });
         if (!result.ok) {
+          logAuthEvent(ctx.logger, {
+            event: 'auth.denied',
+            requestId,
+            errorCode: result.code,
+            message: `Login denied (${result.code})`,
+            meta: { action: 'login', statusCode: result.status },
+          });
           sendJsonError(res, result.status, result.code, result.message);
           return true;
         }
+        logAuthEvent(ctx.logger, {
+          event: 'auth.login',
+          requestId,
+          message: `User ${result.data.username} logged in`,
+          meta: { userId: result.data.id, username: result.data.username },
+        });
         sendJson(
           res,
           200,
@@ -123,11 +182,24 @@ export async function handleAuthRoutes(
           return true;
         }
         if (!isSameOriginRequest(req)) {
+          logAuthEvent(ctx.logger, {
+            event: 'auth.denied',
+            requestId,
+            errorCode: 'FORBIDDEN_ORIGIN',
+            message: 'Logout rejected due to cross-origin request',
+            meta: { action: 'logout' },
+          });
           sendJsonError(res, 403, 'FORBIDDEN_ORIGIN', 'Cross-origin request rejected');
           return true;
         }
         const token = extractSessionToken(req);
         ctx.authService.logout(token);
+        logAuthEvent(ctx.logger, {
+          event: 'auth.logout',
+          requestId,
+          message: 'User session logged out',
+          meta: { hadSession: Boolean(token) },
+        });
         sendJson(res, 200, { ok: true }, { 'Set-Cookie': buildClearedSessionCookieHeader() });
         return true;
       }
@@ -141,10 +213,24 @@ export async function handleAuthRoutes(
       const token = extractSessionToken(req);
       const user = ctx.authService.getUserBySessionToken(token);
       if (!user) {
+        logAuthEvent(ctx.logger, {
+          event: 'auth.denied',
+          requestId,
+          errorCode: 'UNAUTHORIZED',
+          message: 'Profile update rejected: unauthenticated',
+          meta: { action: 'profile' },
+        });
         sendJsonError(res, 401, 'UNAUTHORIZED', 'Authentication required');
         return true;
       }
       if (!isSameOriginRequest(req)) {
+        logAuthEvent(ctx.logger, {
+          event: 'auth.denied',
+          requestId,
+          errorCode: 'FORBIDDEN_ORIGIN',
+          message: 'Profile update rejected due to cross-origin request',
+          meta: { action: 'profile', userId: user.id },
+        });
         sendJsonError(res, 403, 'FORBIDDEN_ORIGIN', 'Cross-origin request rejected');
         return true;
       }
@@ -165,6 +251,13 @@ export async function handleAuthRoutes(
         isLoopback,
       );
       if (!updated.ok) {
+        logAuthEvent(ctx.logger, {
+          event: 'auth.denied',
+          requestId,
+          errorCode: updated.code,
+          message: `Profile update denied (${updated.code})`,
+          meta: { action: 'profile', userId: user.id, statusCode: updated.status },
+        });
         sendJsonError(res, updated.status, updated.code, updated.message);
         return true;
       }
@@ -173,6 +266,13 @@ export async function handleAuthRoutes(
     }
   } catch (err) {
     if (err instanceof HttpBodyError) {
+      logAuthEvent(ctx.logger, {
+        event: 'auth.denied',
+        requestId,
+        errorCode: err.code,
+        message: err.message,
+        meta: { statusCode: err.status },
+      });
       sendJsonError(res, err.status, err.code, err.message);
       return true;
     }

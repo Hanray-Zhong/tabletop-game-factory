@@ -27,10 +27,14 @@ import {
   resolvePackTarget,
   resolveVerifiedBaseDir,
 } from './local-pack-fs.js';
+import type { JsonlLogger } from './logging/jsonl-logger.js';
+import { logLocalPacksEvent } from './logging/server-log-helpers.js';
 
 export interface LocalPacksRouteContext {
   authService: AuthService;
   resolveRemoteAddress: (req: IncomingMessage) => string | undefined;
+  logger?: JsonlLogger;
+  requestId?: string;
 }
 
 function parseOptionalSchemaVersion(rawValue: string | null): number | undefined {
@@ -68,24 +72,41 @@ export async function handleLocalPacksRoutes(
   }
 
   const method = (req.method ?? 'GET').toUpperCase();
+  const requestId = ctx.requestId ?? '';
+  let resolvedGameId: string | undefined;
+
+  const sendPackError = (
+    status: number,
+    code: string,
+    message: string,
+    gameIdForLog?: string,
+  ): true => {
+    logLocalPacksEvent(ctx.logger, {
+      event: 'local_packs.error',
+      requestId,
+      level: status >= 500 ? 'error' : 'warn',
+      gameId: gameIdForLog ?? resolvedGameId,
+      errorCode: code,
+      message,
+    });
+    sendJsonError(res, status, code, message);
+    return true;
+  };
 
   try {
     // 1. Strict loopback check using socket remoteAddress only (never X-Forwarded-For).
     if (!isLoopbackAddress(ctx.resolveRemoteAddress(req))) {
-      sendJsonError(
-        res,
+      return sendPackError(
         403,
         'LOOPBACK_ONLY',
         'Local pack directory API only accepts loopback connections',
       );
-      return true;
     }
 
     // 2. Session authentication check.
     const user = ctx.authService.getUserBySessionToken(extractSessionToken(req));
     if (!user) {
-      sendJsonError(res, 401, 'UNAUTHORIZED', 'Authentication required');
-      return true;
+      return sendPackError(401, 'UNAUTHORIZED', 'Authentication required');
     }
 
     // 3. Same-Origin CSRF guard on write methods.
@@ -93,34 +114,30 @@ export async function handleLocalPacksRoutes(
       (method === 'POST' || method === 'PUT' || method === 'DELETE' || method === 'PATCH') &&
       !isSameOriginRequest(req)
     ) {
-      sendJsonError(res, 403, 'FORBIDDEN_ORIGIN', 'Cross-origin write request rejected');
-      return true;
+      return sendPackError(403, 'FORBIDDEN_ORIGIN', 'Cross-origin write request rejected');
     }
 
     // 4. localPacksDir must be configured on the user account.
     if (!user.localPacksDir) {
-      sendJsonError(res, 400, 'LOCAL_DIR_NOT_SET', 'Local packs directory is not configured');
-      return true;
+      return sendPackError(400, 'LOCAL_DIR_NOT_SET', 'Local packs directory is not configured');
     }
 
     const tail = segments.slice(2);
     if (tail.length === 0) {
-      sendJsonError(res, 404, 'NOT_FOUND', 'Missing gameId');
-      return true;
+      return sendPackError(404, 'NOT_FOUND', 'Missing gameId');
     }
     if (tail.length > 2) {
       const hasTraversal = tail.some((seg) => seg === '.' || seg === '..' || seg.includes('..'));
-      sendJsonError(
-        res,
+      return sendPackError(
         hasTraversal ? 403 : 404,
         hasTraversal ? 'FORBIDDEN_PATH' : 'NOT_FOUND',
         hasTraversal ? 'Path traversal rejected' : 'Not Found',
       );
-      return true;
     }
 
     const realBaseDir = await resolveVerifiedBaseDir(user.localPacksDir);
     const gameId = tail[0] ?? '';
+    resolvedGameId = gameId;
 
     if (tail.length === 1) {
       if (method !== 'GET') {
@@ -199,35 +216,44 @@ export async function handleLocalPacksRoutes(
         if (rawPackId === null) {
           await resolveGameDir(realBaseDir, gameId, false);
           ctx.authService.setActivePackId(user.id, gameId, null);
+          logLocalPacksEvent(ctx.logger, {
+            event: 'local_packs.activate',
+            requestId,
+            gameId,
+            message: `Deactivated local pack for ${gameId}`,
+            meta: { userId: user.id, packId: null },
+          });
           sendJson(res, 200, { activePackId: null });
           return true;
         }
         if (typeof rawPackId !== 'string') {
-          sendJsonError(res, 400, 'INVALID_INPUT', 'packId must be a string or null');
-          return true;
+          return sendPackError(400, 'INVALID_INPUT', 'packId must be a string or null');
         }
         const gameDirInfo = await resolveGameDir(realBaseDir, gameId, false);
         assertValidPathId(rawPackId, 'packId');
         if (!gameDirInfo.exists) {
-          sendJsonError(
-            res,
+          return sendPackError(
             404,
             'PACK_NOT_FOUND',
             `Pack "${rawPackId}" not found for game "${gameId}"`,
           );
-          return true;
         }
         const target = await resolvePackTarget(realBaseDir, gameDirInfo.realGameDir, rawPackId);
         if (!target.exists) {
-          sendJsonError(
-            res,
+          return sendPackError(
             404,
             'PACK_NOT_FOUND',
             `Pack "${rawPackId}" not found for game "${gameId}"`,
           );
-          return true;
         }
         ctx.authService.setActivePackId(user.id, gameId, rawPackId);
+        logLocalPacksEvent(ctx.logger, {
+          event: 'local_packs.activate',
+          requestId,
+          gameId,
+          message: `Activated local pack ${rawPackId} for ${gameId}`,
+          meta: { userId: user.id, packId: rawPackId },
+        });
         sendJson(res, 200, { activePackId: rawPackId });
         return true;
       }
@@ -280,13 +306,24 @@ export async function handleLocalPacksRoutes(
         importedAt: new Date().toISOString(),
         active: activePackId === verified.manifest.packId,
       };
+      logLocalPacksEvent(ctx.logger, {
+        event: 'local_packs.import',
+        requestId,
+        gameId,
+        message: `Imported local pack ${summary.packId} for ${gameId}`,
+        meta: {
+          userId: user.id,
+          packId: summary.packId,
+          schemaVersion: summary.schemaVersion,
+          activate,
+        },
+      });
       sendJson(res, 200, summary);
       return true;
     }
 
     if (method !== 'DELETE') {
-      sendJsonError(res, 405, 'METHOD_NOT_ALLOWED', 'Method Not Allowed');
-      return true;
+      return sendPackError(405, 'METHOD_NOT_ALLOWED', 'Method Not Allowed');
     }
 
     assertValidPathId(second, 'packId');
@@ -300,6 +337,13 @@ export async function handleLocalPacksRoutes(
     if (ctx.authService.getActivePackId(user.id, gameId) === second) {
       ctx.authService.setActivePackId(user.id, gameId, null);
     }
+    logLocalPacksEvent(ctx.logger, {
+      event: 'local_packs.delete',
+      requestId,
+      gameId,
+      message: `Deleted local pack ${second} for ${gameId}`,
+      meta: { userId: user.id, packId: second },
+    });
     sendJson(res, 200, {
       ok: true,
       activePackId: ctx.authService.getActivePackId(user.id, gameId),
@@ -307,15 +351,12 @@ export async function handleLocalPacksRoutes(
     return true;
   } catch (err) {
     if (err instanceof LocalPacksHttpError || err instanceof HttpBodyError) {
-      sendJsonError(res, err.status, err.code, err.message);
-      return true;
+      return sendPackError(err.status, err.code, err.message);
     }
     if (err instanceof TgpValidationError) {
-      sendJsonError(res, 400, err.code, err.message);
-      return true;
+      return sendPackError(400, err.code, err.message);
     }
     const detail = err instanceof Error ? err.message : String(err);
-    sendJsonError(res, 500, 'INTERNAL_ERROR', detail);
-    return true;
+    return sendPackError(500, 'INTERNAL_ERROR', detail);
   }
 }

@@ -17,6 +17,16 @@ export class HttpBodyError extends Error {
   }
 }
 
+const responseErrorCodes = new WeakMap<ServerResponse, string>();
+
+export function markResponseErrorCode(res: ServerResponse, code: string): void {
+  responseErrorCodes.set(res, code);
+}
+
+export function getResponseErrorCode(res: ServerResponse): string | undefined {
+  return responseErrorCodes.get(res);
+}
+
 export function sendJson(
   res: ServerResponse,
   statusCode: number,
@@ -38,6 +48,7 @@ export function sendJsonError(
   code: string,
   message: string,
 ): void {
+  markResponseErrorCode(res, code);
   sendJson(res, statusCode, { code, message });
 }
 
@@ -126,6 +137,13 @@ export async function readRawBody(req: IncomingMessage, maxBytes: number): Promi
 
   const combined = Buffer.concat(chunks, totalBytes);
   return new Uint8Array(combined.buffer, combined.byteOffset, combined.byteLength);
+}
+
+export async function readBodyWithLimit(
+  req: IncomingMessage,
+  maxBytes: number,
+): Promise<Uint8Array> {
+  return readRawBody(req, maxBytes);
 }
 
 export async function readJsonBody(

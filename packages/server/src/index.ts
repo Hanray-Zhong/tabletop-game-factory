@@ -49,3 +49,13 @@ export {
 
 export { AuthService, type UserProfile } from './auth/auth-service.js';
 export { openAuthDatabase, resolveDefaultDbPath, type AuthDatabase } from './auth/db.js';
+export {
+  DEFAULT_LOG_RETENTION_DAYS,
+  DEFAULT_MAX_LOG_FILE_BYTES,
+  JsonlLogger,
+  type JsonlLoggerOptions,
+  type LogEntryInput,
+  type LogStreamName,
+} from './logging/jsonl-logger.js';
+export type { ClientLogRateLimitOptions } from './logging/client-logs-route.js';
+export { resolvePlaytestScenariosEnabled } from './logging/server-log-helpers.js';

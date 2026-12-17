@@ -1,6 +1,6 @@
 # `@factory/server` — 权威联机服务端、账号与 S2 本机目录规范
 
-本包负责单源 HTTP/静态托管、`node:sqlite` 轻量账号、S2 本机磁盘目录受控接口、`/ws` WebSocket 升级与房间权威裁决。
+本包负责单源 HTTP/静态托管、`node:sqlite` 轻量账号、S2 本机磁盘目录受控接口、结构化 JSONL 诊断日志、`/ws` WebSocket 升级与房间权威裁决。
 
 ## 1. 服务端权威、房间选游与多活跃玩家
 
@@ -20,5 +20,10 @@
 
 ## 4. HTTP、静态托管与生命周期
 
-- WebSocket 升级仅允许 `/ws`；`GET /health` 返回 `200 {"ok":true}`；`staticDir` 严格防路径穿越并回退 `index.html`。
-- 测试与 CLI 退出时必须关闭连接、HTTP 服务与 `db.close()`，严禁遗留后台进程；单文件必须 ≤ 500 物理行。
+- WebSocket 升级仅允许 `/ws`；`GET /health` 返回 `200 {"ok":true,"playtestScenariosEnabled":boolean}`（非生产环境或 `ENABLE_PLAYTEST_SCENARIOS=1` 为 `true`）；`staticDir` 严格防路径穿越并回退 `index.html`。
+- 每个 HTTP 响应附加 `X-Request-Id`；测试与 CLI 退出时必须关闭连接、HTTP 服务、`logger.close()` 与 `db.close()`，严禁遗留后台进程；单文件必须 ≤ 500 物理行。
+
+## 5. 结构化 JSONL 日志与 `POST /api/client-logs`
+
+- **按天轮转日志（`src/logging/jsonl-logger.ts`）**：默认落盘至 `<dirname(dbPath)>/logs/`（支持 `LOG_DIR` / `logsDir` 与 `LOG_RETENTION_DAYS` 默认 14 天，`:memory:` 默认关闭落盘）；按 UTC 写入 `server-YYYY-MM-DD.jsonl` 与 `client-YYYY-MM-DD.jsonl`（单分片软上限 10 MiB 递增 `.1.jsonl`），全链路经 `redactSensitive` 脱敏，严禁记录密码、Cookie、`seatToken` 或 `GAME_VIEW` 手牌。
+- **受控客户端上报（`POST /api/client-logs`）**：允许访客与登录用户上报，强制四道防线——① 同源 CSRF 校验（`403 FORBIDDEN_ORIGIN`）；② 体积上限 `32 KiB`（`413 PAYLOAD_TOO_LARGE`）；③ `1..20` 条白名单校验（`400 INVALID_CLIENT_LOGS`）；④ 按 IP 滑动窗口限流（默认 `60 req/min` & `300 entries/min` → `429 RATE_LIMITED`）与服务端二次脱敏，返回 `202` `{ accepted, requestId }`。

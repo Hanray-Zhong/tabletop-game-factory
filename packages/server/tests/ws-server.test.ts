@@ -344,10 +344,15 @@ describe('WebSocket authoritative server (Review Focus #2 & #3)', () => {
     });
     activeServers.push(server);
 
+    const expectedHealthFlag =
+      process.env.ENABLE_PLAYTEST_SCENARIOS === '1' || process.env.NODE_ENV !== 'production';
     const healthRes = await fetch(`http://127.0.0.1:${server.port}/health`);
     expect(healthRes.status).toBe(200);
     expect(healthRes.headers.get('content-type')).toContain('application/json');
-    expect(await healthRes.json()).toEqual({ ok: true });
+    expect(await healthRes.json()).toEqual({
+      ok: true,
+      playtestScenariosEnabled: expectedHealthFlag,
+    });
 
     const jsRes = await fetch(`http://127.0.0.1:${server.port}/assets/app.js`);
     expect(jsRes.status).toBe(200);
@@ -477,7 +482,11 @@ describe('WebSocket authoritative server (Review Focus #2 & #3)', () => {
     // Server must still serve /health and healthy clients
     const healthRes = await fetch(`http://127.0.0.1:${server.port}/health`);
     expect(healthRes.status).toBe(200);
-    expect(await healthRes.json()).toEqual({ ok: true });
+    expect(await healthRes.json()).toEqual({
+      ok: true,
+      playtestScenariosEnabled:
+        process.env.ENABLE_PLAYTEST_SCENARIOS === '1' || process.env.NODE_ENV !== 'production',
+    });
 
     const wsSecond = await connectClient(server.port);
     if (joined.type !== 'ROOM_JOINED') throw new Error('Expected ROOM_JOINED');
@@ -519,7 +528,7 @@ describe('WebSocket authoritative server (Review Focus #2 & #3)', () => {
 
     const healthDisabled = await fetch(`http://127.0.0.1:${cliDisabledStatic.port}/health`);
     expect(healthDisabled.status).toBe(200);
-    expect(await healthDisabled.json()).toEqual({ ok: true });
+    expect(await healthDisabled.json()).toEqual({ ok: true, playtestScenariosEnabled: true });
 
     const rootDisabled = await fetch(`http://127.0.0.1:${cliDisabledStatic.port}/`);
     expect(rootDisabled.status).toBe(404);
