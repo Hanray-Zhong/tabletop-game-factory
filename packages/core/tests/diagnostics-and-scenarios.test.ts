@@ -453,6 +453,39 @@ describe('redactSensitive', () => {
     expect(output.aggErr.errors).toHaveLength(1);
     expect(output.aggErr.errors[0]?.message).toBe('Inner <HOME>/x with Bearer [REDACTED]');
   });
+
+  it('redacts real production session cookie name tgp_session and tgpSession across keys and inline strings', () => {
+    const objInput = {
+      tgp_session: 'real-cookie-val',
+      tgpSession: 'real-camel-val',
+      userTgpSessionId: 'nested-cookie-val',
+      clientSessionId: 'cs_safe_keep',
+    };
+    const objOut = redactSensitive(objInput);
+    expect(objOut.tgp_session).toBe('[REDACTED]');
+    expect(objOut.tgpSession).toBe('[REDACTED]');
+    expect(objOut.userTgpSessionId).toBe('[REDACTED]');
+    expect(objOut.clientSessionId).toBe('cs_safe_keep');
+
+    const headerStr = redactSensitive('Cookie: tgp_session=real-cookie-val');
+    expect(headerStr).toBe('Cookie: tgp_session=[REDACTED]');
+    expect(headerStr).not.toContain('real-cookie-val');
+
+    const kvStr = redactSensitive('tgp_session=real-cookie-val');
+    expect(kvStr).toBe('tgp_session=[REDACTED]');
+    expect(kvStr).not.toContain('real-cookie-val');
+
+    const camelKvStr = redactSensitive('tgpSession=real-cookie-val');
+    expect(camelKvStr).toBe('tgpSession=[REDACTED]');
+
+    const jsonStr = redactSensitive('{"tgp_session":"real-cookie-val"}');
+    expect(jsonStr).toBe('{"tgp_session":"[REDACTED]"}');
+    expect(jsonStr).not.toContain('real-cookie-val');
+
+    const escapedJsonStr = redactSensitive('{\\"tgp_session\\":\\"real-cookie-val\\"}');
+    expect(escapedJsonStr).toBe('{\\"tgp_session\\":\\"[REDACTED]\\"}');
+    expect(escapedJsonStr).not.toContain('real-cookie-val');
+  });
 });
 
 describe('exportDiagnosticsBundle', () => {

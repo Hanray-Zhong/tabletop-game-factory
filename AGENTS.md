@@ -43,5 +43,5 @@ pnpm typecheck   # 全仓 TypeScript 类型检查
 pnpm lint        # ESLint 三层边界与静态检查
 pnpm test        # Vitest 架构与包/游戏单元测试
 pnpm build       # 全仓 Workspace 构建
-pnpm verify:m1   # M1/M1.1 端到端集成验收门禁
+pnpm verify:m1   # M1/M1.1/M1.2 端到端集成验收门禁
 ```

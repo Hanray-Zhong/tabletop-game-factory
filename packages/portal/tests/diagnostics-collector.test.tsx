@@ -443,4 +443,165 @@ describe('@factory/portal 客户端诊断采集器与安全门控', () => {
     expect(isPlaytestScenarioAllowed('play.example.com', false)).toBe(false);
     expect(isPlaytestScenarioAllowed('play.example.com', true)).toBe(true);
   });
+
+  it('shrinks a single >28 KiB meta entry below 32 KiB, falls back empty console.error/warn, and serializes concurrent flush() calls', async () => {
+    const originalError = console.error;
+    const originalWarn = console.warn;
+    console.error = vi.fn() as unknown as typeof console.error;
+    console.warn = vi.fn() as unknown as typeof console.warn;
+
+    let activeFetches = 0;
+    let maxConcurrentFetches = 0;
+    const pendingResolvers: Array<() => void> = [];
+    const uploadedPayloads: Array<{ bytes: number; body: Record<string, unknown> }> = [];
+    let shouldInjectThirdInSecondFetch = false;
+
+    const collectorRef: { current: ReturnType<typeof createClientDiagnosticsCollector> | null } = {
+      current: null,
+    };
+
+    const fetchSpy = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      activeFetches += 1;
+      maxConcurrentFetches = Math.max(maxConcurrentFetches, activeFetches);
+      const raw = String(init?.body ?? '{}');
+      const callIndex = uploadedPayloads.length + 1;
+      uploadedPayloads.push({
+        bytes: new TextEncoder().encode(raw).byteLength,
+        body: JSON.parse(raw) as Record<string, unknown>,
+      });
+
+      if (callIndex === 2 && shouldInjectThirdInSecondFetch) {
+        shouldInjectThirdInSecondFetch = false;
+        collectorRef.current?.record({
+          level: 'error',
+          source: 'client',
+          event: 'flush.seq.3',
+          message: 'third-entry-during-second-fetch',
+        });
+      }
+
+      await new Promise<void>((resolve) => {
+        pendingResolvers.push(resolve);
+      });
+      activeFetches -= 1;
+      return new Response(JSON.stringify({ accepted: 1, requestId: `req_${callIndex}` }), {
+        status: 202,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    const collector = createClientDiagnosticsCollector({
+      fetchImpl: fetchSpy as unknown as typeof fetch,
+      flushDelayMs: 60_000,
+    });
+    collectorRef.current = collector;
+
+    try {
+      collector.install();
+
+      // 1. Empty-arg console.error() and console.warn() fall back cleanly.
+      console.error();
+      console.warn();
+      const recent = collector.getRecentLogs();
+      expect(recent).toHaveLength(2);
+      expect(recent[0]).toMatchObject({ event: 'console.error', message: 'console.error' });
+      expect(recent[1]).toMatchObject({ event: 'console.warn', message: 'console.warn' });
+
+      // 2. Single entry with >28 KiB meta is shrunk below 32 KiB with valid envelope.
+      const hugeMeta: Record<string, string> = {};
+      for (let i = 0; i < 30; i += 1) {
+        hugeMeta[`k${i}`] = 'v'.repeat(1_200);
+      }
+      collector.record({
+        level: 'error',
+        source: 'client',
+        event: 'oversized.single',
+        message: 'single-giant-meta',
+        stack: 'Error: giant\n' + 's'.repeat(1_000),
+        meta: hugeMeta,
+      });
+
+      const firstFlush = collector.flush();
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(uploadedPayloads[0]!.bytes).toBeLessThan(32 * 1024);
+      const firstBatchEntries = uploadedPayloads[0]!.body.entries as Array<Record<string, unknown>>;
+      expect(firstBatchEntries).toHaveLength(1);
+      expect(firstBatchEntries[0]!.event).toBe('console.error');
+      expect(firstBatchEntries[0]!.message).toBe('console.error');
+
+      // Resolve batch #1 so drainPendingQueue proceeds to the >28 KiB single entry (batch #2).
+      pendingResolvers.shift()!();
+      for (let i = 0; i < 6; i += 1) {
+        await Promise.resolve();
+      }
+      expect(pendingResolvers.length).toBe(1);
+      pendingResolvers.shift()!();
+      await firstFlush;
+
+      expect(uploadedPayloads.length).toBe(2);
+      const shrunkBatch = uploadedPayloads[1]!;
+      expect(shrunkBatch.bytes).toBeLessThan(32 * 1024);
+      const shrunkEntry = (shrunkBatch.body.entries as Array<Record<string, unknown>>)[0]!;
+      expect(shrunkEntry.event).toBe('oversized.single');
+      expect(shrunkEntry.meta).toBeUndefined();
+      expect(String(shrunkEntry.stack).length).toBeLessThanOrEqual(512);
+
+      // 3. Concurrent flush() serialization under in-flight race + mid-flight record().
+      uploadedPayloads.length = 0;
+      const callsBeforeConcurrent = fetchSpy.mock.calls.length;
+
+      collector.record({
+        level: 'error',
+        source: 'client',
+        event: 'flush.seq.1',
+        message: 'first-entry',
+      });
+      const p1 = collector.flush();
+      expect(fetchSpy).toHaveBeenCalledTimes(callsBeforeConcurrent + 1);
+
+      collector.record({
+        level: 'error',
+        source: 'client',
+        event: 'flush.seq.2',
+        message: 'second-entry',
+      });
+      shouldInjectThirdInSecondFetch = true;
+      const p2 = collector.flush();
+      const p3 = collector.flush();
+
+      // While #1 is still pending, neither #2 nor #3 can start concurrently.
+      expect(activeFetches).toBe(1);
+      expect(fetchSpy).toHaveBeenCalledTimes(callsBeforeConcurrent + 1);
+
+      // Resolve #1 -> p2 starts #2 (which records entry #3); p3 must wait on #2, not race!
+      pendingResolvers.shift()!();
+      for (let i = 0; i < 6; i += 1) {
+        await Promise.resolve();
+      }
+      expect(activeFetches).toBe(1);
+      expect(maxConcurrentFetches).toBe(1);
+      expect(fetchSpy).toHaveBeenCalledTimes(callsBeforeConcurrent + 2);
+
+      // Resolve #2 -> p3 sends #3 cleanly.
+      pendingResolvers.shift()!();
+      for (let i = 0; i < 6; i += 1) {
+        await Promise.resolve();
+      }
+      expect(maxConcurrentFetches).toBe(1);
+      expect(fetchSpy).toHaveBeenCalledTimes(callsBeforeConcurrent + 3);
+
+      pendingResolvers.shift()!();
+      await Promise.all([p1, p2, p3]);
+      expect(maxConcurrentFetches).toBe(1);
+      expect(
+        uploadedPayloads.flatMap((call) =>
+          (call.body.entries as Array<Record<string, unknown>>).map((e) => e.event),
+        ),
+      ).toEqual(['flush.seq.1', 'flush.seq.2', 'flush.seq.3']);
+    } finally {
+      collector.dispose();
+      console.error = originalError;
+      console.warn = originalWarn;
+    }
+  });
 });

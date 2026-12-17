@@ -214,7 +214,7 @@ export function createClientDiagnosticsCollector(
       clearTimeout(flushTimer);
       flushTimer = null;
     }
-    if (inFlightPromise) {
+    while (inFlightPromise) {
       await inFlightPromise;
       if (pendingQueue.length === 0 || now() < backoffUntilMs) {
         return;
@@ -241,11 +241,13 @@ export function createClientDiagnosticsCollector(
       parts.push(formatArgForMessage(arg));
     }
     const { stack, errorCode } = extractErrorDetails(firstError);
+    const event = level === 'error' ? 'console.error' : 'console.warn';
+    const joined = parts.join(' ');
     record({
       level,
       source: 'client',
-      event: level === 'error' ? 'console.error' : 'console.warn',
-      message: parts.join(' '),
+      event,
+      message: joined.trim().length > 0 ? joined : event,
       stack,
       errorCode,
     });

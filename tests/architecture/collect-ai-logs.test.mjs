@@ -518,8 +518,17 @@ describe('scripts/collect-ai-logs.mjs', () => {
         level: 'error',
         source: 'server',
         event: 'fallback.check',
-        message: 'Leaked password=pw123 seatToken=st-999 data:image/png;base64,AAA /Users/alice/foo/x.ts',
-        meta: { password: 'pw-meta', seatToken: 'st-meta', hand: ['CARD_A'] },
+        message:
+          'Leaked password=pw123 seatToken=st-999 tgp_session=real-cookie-val "Cookie: tgp_session=real-cookie-val" {"tgp_session":"real-cookie-val"} {\\"tgp_session\\":\\"real-cookie-val\\"} data:image/png;base64,AAA /Users/alice/foo/x.ts',
+        meta: {
+          password: 'pw-meta',
+          seatToken: 'st-meta',
+          tgp_session: 'real-cookie-val',
+          CSRFToken: 'csrf-secret-val',
+          hand: ['CARD_A'],
+          TOKEN_HP: 10,
+          tokenCount: 5,
+        },
       },
     ]);
 
@@ -529,12 +538,160 @@ describe('scripts/collect-ai-logs.mjs', () => {
       { encoding: 'utf8', env: { ...process.env } },
     );
     expect(res.status, `stderr: ${res.stderr}`).toBe(0);
-    for (const secret of ['pw123', 'st-999', 'data:image/png;base64,AAA', '/Users/alice/foo', 'pw-meta', 'st-meta', 'CARD_A']) {
+    for (const secret of [
+      'pw123',
+      'st-999',
+      'real-cookie-val',
+      'csrf-secret-val',
+      'data:image/png;base64,AAA',
+      '/Users/alice/foo',
+      'pw-meta',
+      'st-meta',
+      'CARD_A',
+    ]) {
       expect(res.stdout).not.toContain(secret);
     }
     expect(res.stdout).toContain('<HOME>/foo');
     expect(res.stdout).toContain('[REDACTED]');
     expect(res.stdout).toContain('[REDACTED_DATA_URI]');
     expect(res.stdout).toContain('[REDACTED_HIDDEN_INFO]');
+    const parsedFallback = JSON.parse(res.stdout);
+    expect(parsedFallback.timeline[0].meta.TOKEN_HP).toBe(10);
+    expect(parsedFallback.timeline[0].meta.tokenCount).toBe(5);
+    expect(parsedFallback.timeline[0].meta.tgp_session).toBe('[REDACTED]');
+    expect(parsedFallback.timeline[0].meta.CSRFToken).toBe('[REDACTED]');
+  });
+
+  it('retains correlated http.request logs under --bundle + --game, correlates meta.clientRequestId, redacts tgp_session, and falls back empty ts to receivedAt', () => {
+    const tmp = makeTempDir('collect-logs-correlate-');
+    const logsDir = path.join(tmp, 'logs');
+    fs.mkdirSync(logsDir, { recursive: true });
+    const bundlePath = path.join(tmp, 'bundle.json');
+
+    writeJsonl(path.join(logsDir, 'server-2026-12-17.jsonl'), [
+      {
+        ts: '2026-12-17T13:00:00.000Z',
+        level: 'error',
+        source: 'server',
+        event: 'http.request',
+        message: 'POST /api/rooms -> 500 tgp_session=real-cookie-val',
+        requestId: 'req_prior_fail',
+        meta: {
+          method: 'POST',
+          pathname: '/api/rooms',
+          statusCode: 500,
+          tgp_session: 'real-cookie-val',
+          cookieHeader: 'Cookie: tgp_session=real-cookie-val',
+          rawJson: '{"tgp_session":"real-cookie-val"}',
+          escapedJson: '{\\"tgp_session\\":\\"real-cookie-val\\"}',
+        },
+      },
+      {
+        ts: '2026-12-17T13:00:05.100Z',
+        level: 'info',
+        source: 'server',
+        event: 'http.request',
+        message: 'POST /api/client-logs -> 202',
+        requestId: 'req_upload_batch',
+        meta: { method: 'POST', pathname: '/api/client-logs', statusCode: 202 },
+      },
+      {
+        ts: '2026-12-17T13:00:06.000Z',
+        level: 'info',
+        source: 'server',
+        event: 'http.request',
+        message: 'GET /api/rooms -> 200',
+        requestId: 'req_unrelated',
+        gameId: 'other-game',
+      },
+    ]);
+
+    writeJsonl(path.join(logsDir, 'client-2026-12-17.jsonl'), [
+      {
+        ts: '   ',
+        receivedAt: '2026-12-17T13:00:05.050Z',
+        level: 'error',
+        source: 'client',
+        event: 'api.failure',
+        message: 'Room API failed tgp_session=real-cookie-val',
+        clientSessionId: 'cs_corr',
+        gameId: 'reference-duel',
+        requestId: 'req_upload_batch',
+        meta: { clientRequestId: 'req_prior_fail' },
+      },
+    ]);
+
+    fs.writeFileSync(
+      bundlePath,
+      JSON.stringify({
+        schemaVersion: 1,
+        exportedAt: '2026-12-17T13:01:00.000Z',
+        clientSessionId: 'cs_corr',
+        gameId: 'reference-duel',
+        mode: 'solo',
+        roomCode: null,
+        scenarioId: null,
+        viewport: { width: 1280, height: 720, dpr: 1 },
+        activePackMeta: null,
+        replay: null,
+        clientLogs: [
+          {
+            ts: '   ',
+            receivedAt: '2026-12-17T13:00:05.050Z',
+            level: 'error',
+            source: 'client',
+            event: 'api.failure',
+            message: 'Room API failed tgp_session=real-cookie-val',
+            clientSessionId: 'cs_corr',
+            gameId: 'reference-duel',
+          },
+        ],
+        summary: { totalClientLogs: 1, errorCount: 1, warnCount: 0 },
+      }),
+      'utf8',
+    );
+
+    const gameRes = runCollector([
+      '--logs-dir',
+      logsDir,
+      '--bundle',
+      bundlePath,
+      '--game',
+      'reference-duel',
+      '--format',
+      'json',
+    ]);
+    expect(gameRes.status, `stderr: ${gameRes.stderr}`).toBe(0);
+    expect(gameRes.stdout).not.toContain('real-cookie-val');
+
+    const gameReport = JSON.parse(gameRes.stdout);
+    const events = gameReport.timeline.map((item) => ({
+      event: item.event,
+      requestId: item.requestId,
+      ts: item.ts,
+    }));
+    expect(events).toEqual([
+      { event: 'http.request', requestId: 'req_prior_fail', ts: '2026-12-17T13:00:00.000Z' },
+      { event: 'api.failure', requestId: 'req_upload_batch', ts: '2026-12-17T13:00:05.050Z' },
+      { event: 'http.request', requestId: 'req_upload_batch', ts: '2026-12-17T13:00:05.100Z' },
+    ]);
+
+    const reqRes = runCollector([
+      '--logs-dir',
+      logsDir,
+      '--since',
+      'all',
+      '--request',
+      'req_prior_fail',
+      '--format',
+      'json',
+    ]);
+    expect(reqRes.status, `stderr: ${reqRes.stderr}`).toBe(0);
+    const reqReport = JSON.parse(reqRes.stdout);
+    expect(reqReport.timeline.map((item) => item.event)).toContain('http.request');
+    expect(reqReport.timeline.map((item) => item.event)).toContain('api.failure');
+    expect(reqReport.timeline.find((item) => item.event === 'api.failure')?.meta?.clientRequestId).toBe(
+      'req_prior_fail',
+    );
   });
 });

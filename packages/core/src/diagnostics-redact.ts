@@ -37,6 +37,7 @@ const SECRET_EXACT = new Set([
   'proxyauthorization',
   'token',
   'tgfsession',
+  'tgpsession',
   'secret',
   'secrets',
   'apikey',
@@ -98,7 +99,7 @@ const URL_CREDENTIALS_RE =
 const INLINE_BEARER_RE = /\bBearer\s+[^\s"',;]+/gi;
 
 const INLINE_SECRET_KEYS =
-  'passwordHash|password_hash|password|passwd|passphrase|salt|set-cookie|setCookie|cookies|cookie|proxy-authorization|authorization|tgf_session|tgfSession|sessionToken|session_token|seatToken|seat_token|accessToken|access_token|refreshToken|refresh_token|authToken|auth_token|csrfToken|csrf_token|idToken|id_token|tokenHash|token_hash|tokenValue|token_value|tokenSecret|token_secret|x-auth-token|x-api-key|apiKey|api_key|privateKey|private_key|clientSecret|client_secret|secrets|secret|credentials|credential|token';
+  'passwordHash|password_hash|password|passwd|passphrase|salt|set-cookie|setCookie|cookies|cookie|proxy-authorization|authorization|tgp_session|tgpSession|tgf_session|tgfSession|sessionToken|session_token|seatToken|seat_token|accessToken|access_token|refreshToken|refresh_token|authToken|auth_token|csrfToken|csrf_token|idToken|id_token|tokenHash|token_hash|tokenValue|token_value|tokenSecret|token_secret|x-auth-token|x-api-key|apiKey|api_key|privateKey|private_key|clientSecret|client_secret|secrets|secret|credentials|credential|token';
 
 const INLINE_KV_SECRET_RE = new RegExp(
   `\\b(${INLINE_SECRET_KEYS})\\s*=\\s*(?!Bearer\\s+\\[REDACTED\\])("(?:\\\\.|[^"\\\\])*"|'(?:\\\\.|[^'\\\\])*'|[^\\s;,&"']+)`,
@@ -166,7 +167,12 @@ function classifyKey(key: string, redactHiddenInfo: boolean): 'secret' | 'hidden
   }
   for (let i = 0; i < segments.length - 1; i += 1) {
     const pair = `${segments[i]}${segments[i + 1]}`;
-    if (pair === 'apikey' || pair === 'privatekey' || pair === 'tgfsession') {
+    if (
+      pair === 'apikey' ||
+      pair === 'privatekey' ||
+      pair === 'tgfsession' ||
+      pair === 'tgpsession'
+    ) {
       return 'secret';
     }
   }

@@ -11,9 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **平台规范与工程模板**：落盘四大正式规范（`docs/standards/ai-workflow-spec.md`、`docs/standards/game-presentation-spec.md`、`docs/standards/browser-playtest-spec.md`、`docs/standards/git-and-issue-workflow.md`），新增 `.github/ISSUE_TEMPLATE/{bug_report,new_game,feature_request}.yml`、`.github/pull_request_template.md` 与可显式授权项目 Skill `.agents/skills/browser-playtest/SKILL.md`。
-- **M1.2 `/browser` 实机验证与 AI 全链路日志诊断底座（进行中）**：
-  - 已落地 `docs/standards/browser-playtest-spec.md`（6 步 SOP、6 大必测场景族、5 维度 × P0–P3 判定红线、标准报告模板）与 `.agents/skills/browser-playtest/SKILL.md`。
-  - 规划与实现中：`@factory/core` 统一递归脱敏器 `redactSensitive`、`DiagnosticsBundle` 与合法动作序列快进 `fastForwardPlaytestScenario`；`@factory/asset-kit` 零 `@factory/core` 耦合宿主句柄扩展；`@factory/server` 按天轮转 `JsonlLogger`、`X-Request-Id` 埋点与 `POST /api/client-logs`；`@factory/portal` 顶层全局异常采集器与受控 `?scenario=` 路由；`games/reference-duel` 4 套示范剧本与诊断包导出；`scripts/collect-ai-logs.mjs` AI 日志聚合脚本。
+- **M1.2 `/browser` 实机验证与 AI 全链路日志诊断底座（已完成）**：
+  - 新增 `docs/standards/browser-playtest-spec.md`（6 步 SOP、6 大必测场景族、5 维度 × P0–P3 判定红线、标准报告模板）与可显式授权项目 Skill `.agents/skills/browser-playtest/SKILL.md`。
+  - `@factory/core`：新增统一递归脱敏器 `redactSensitive`（覆盖密码/Cookie 含 `tgp_session` 与 `tgf_session`/`seatToken`/隐匿手牌牌库/`data:` 与 `blob:` URI/个人绝对路径）、`DiagnosticsBundle`（`schemaVersion: 1`）与 `exportDiagnosticsBundle`、`fastForwardPlaytestScenario`（经 `validateAction`/`applyAction`/`checkInvariant` 逐步校验的合法动作序列快进）。
+  - `@factory/asset-kit`：新增零 `@factory/core`、零 React 运行时依赖的 `ClientDiagnosticsHandle`、`HostDiagnosticLogEntry` 与 `PlaytestScenarioRef` 宿主契约扩展。
+  - `@factory/server`：新增 `JsonlLogger`（写入 `data/logs/`，按 UTC 日期与 10 MiB 分片轮转并自动清理 14 天前历史日志）、全请求 `X-Request-Id` 响应头与全链路脱敏埋点、`GET /health` 返回 `playtestScenariosEnabled` 标记，以及 `POST /api/client-logs` 端到端上报接口（同源防 CSRF、32 KiB 体积上限、严格 Zod Schema、IP 滑动窗口限流与服务端二次脱敏）。
+  - `@factory/portal`：新增全局 `ClientDiagnosticsCollector`（200 条环形缓冲、5 秒去重、指数退避静音、28 KiB 分批上报）与受控单人 `?scenario=` 路由门控（仅单人模式且本地回环或服务端显式开启 `playtestScenariosEnabled` 时生效）。
+  - `games/reference-duel`：新增 4 套已校验示范剧本（`natural-full-game`、`all-cards-and-zones`、`deck-reshuffle-boundary`、`pre-endgame-lethal`；其中 `deck-reshuffle-boundary` 按 Option A 裁决：在不修改规则引擎前提下快进至第 8 轮极薄牌库与负向边界态，空牌库重洗仍由 `clauses.test.ts` 中 `R-TURN-02` / `R-CARD-06` 单测直测覆盖），并在 HUD 新增 `game-scenario-badge` 与 `export-diagnostics-btn` 诊断包导出按钮。
+  - `scripts/collect-ai-logs.mjs` 与第 5 个 Playwright E2E 规范（`tests/e2e/diagnostics-and-playtest-scenario.spec.ts`）：支持服务端/客户端 JSONL 与 `DiagnosticsBundle` 多维度关联、去重、二次脱敏及 Markdown/JSON 输出，并端到端覆盖 `?scenario=` 快进、真实终局结算、受控异常上报 `202` + `X-Request-Id` 与日志聚合校验。
 - **轻量账号与 S2 本机目录后端（`@factory/server`）**：
   - 引入 Node 24 原生 `node:sqlite` 持久化（默认 `data/factory.db`，支持 `DATA_DIR` / `DB_PATH` 覆盖与 `:memory:` 单测模式），新增 `users`、`sessions`、`user_active_packs` 表及 `/api/auth/{register,login,logout,me}`、`/api/profile` 接口。
   - 新增 S2 本机磁盘目录接口 `/api/local-packs/*` 与 `local-pack-fs` 原子写入/读取/激活/删除能力，并支持 `createLocalApiPackStorage` 对接。
@@ -35,7 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 - **账号与 S2 本机目录防线**：口令采用 `crypto.scrypt` 加盐与 `timingSafeEqual` 比对并签发 `HttpOnly; SameSite=Lax` Cookie；`/api/local-packs/*` 严格校验回环来源（`127.0.0.1` / `::1`，忽略 `X-Forwarded-For`）、有效会话、同源防 CSRF、`fs.realpath` 严格子树越界防护、保留名称（`'active'` / `'import'`）拦截与写入前全量 `decodeAndVerifyTgpPack` 校验，绝不向联机同房玩家转发本地资源包。
-- **M1.2 诊断与日志安全防线（进行中）**：全链路强制脱敏密码/Cookie/`seatToken`/隐藏手牌/`data:image/*` 与个人绝对路径；`POST /api/client-logs` 实施同源 CSRF、体积/条数上限、IP 限流与二次脱敏；`?scenario=` 剧本快进严格限定单人模式且仅允许本地回环或显式服务端开关。
+- **M1.2 诊断与日志安全防线**：全链路强制脱敏密码/Cookie（含 `tgp_session` 与 `tgf_session`）/`seatToken`/隐匿手牌牌库/`data:image/*` 与个人绝对路径；`POST /api/client-logs` 实施同源防 CSRF、32 KiB 体积与单批 20 条上限、IP 滑动窗口限流与服务端二次脱敏；`?scenario=` 剧本快进严格限定单人模式且仅允许本地回环或显式服务端开关。
 
 ## [0.1.0] - 2026-12-16
 

@@ -6,9 +6,13 @@ const LEVEL_RANK = { debug: 0, info: 1, warn: 2, error: 3 };
 const LOG_FILE_RE = /^(server|client)-(\d{4})-(\d{2})-(\d{2})(?:\.(\d+))?\.jsonl$/;
 const DURATION_RE = /^(\d+(?:\.\d+)?)(ms|s|m|h|d)$/i;
 const UNIT_MS = { ms: 1, s: 1_000, m: 60_000, h: 3_600_000, d: 86_400_000 };
-const SECRET_KEYS = new Set(['password', 'passwordhash', 'passwd', 'passphrase', 'salt', 'cookie', 'cookies', 'setcookie', 'authorization', 'proxyauthorization', 'token', 'tgfsession', 'secret', 'secrets', 'apikey', 'privatekey', 'credential', 'credentials']);
+const SECRET_EXACT = new Set(['password', 'passwordhash', 'passwd', 'passphrase', 'salt', 'cookie', 'cookies', 'setcookie', 'authorization', 'proxyauthorization', 'token', 'tgfsession', 'tgpsession', 'secret', 'secrets', 'apikey', 'privatekey', 'credential', 'credentials']);
+const SECRET_SEGS = new Set(['password', 'passwd', 'passphrase', 'salt', 'cookie', 'cookies', 'authorization', 'secret', 'secrets', 'credential', 'credentials']);
+const TOKEN_QUALIFIERS = new Set(['hash', 'secret', 'value', 'key', 'raw', 'digest', 'cookie', 'auth', 'bearer']);
+const PAIR_SECRETS = new Set(['apikey', 'privatekey', 'tgfsession', 'tgpsession']);
 const HIDDEN_KEYS = new Set(['hand', 'hands', 'deck', 'decks', 'hiddencards', 'opponenthand', 'opponenthands', 'playerhand', 'playerhands', 'viewerhand', 'viewerhands', 'hiddendeck', 'hiddenhand']);
-const INLINE_KEYS = 'passwordHash|password_hash|password|passwd|passphrase|salt|set-cookie|setCookie|cookies|cookie|proxy-authorization|authorization|tgf_session|tgfSession|sessionToken|session_token|seatToken|seat_token|accessToken|access_token|refreshToken|refresh_token|authToken|auth_token|csrfToken|csrf_token|idToken|id_token|tokenHash|token_hash|tokenValue|token_value|tokenSecret|token_secret|x-auth-token|x-api-key|apiKey|api_key|privateKey|private_key|clientSecret|client_secret|secrets|secret|credentials|credential|token';
+const HIDDEN_TERMINAL = new Set(['hand', 'hands', 'deck', 'decks']);
+const INLINE_KEYS = 'passwordHash|password_hash|password|passwd|passphrase|salt|set-cookie|setCookie|cookies|cookie|proxy-authorization|authorization|tgp_session|tgpSession|tgf_session|tgfSession|sessionToken|session_token|seatToken|seat_token|accessToken|access_token|refreshToken|refresh_token|authToken|auth_token|csrfToken|csrf_token|idToken|id_token|tokenHash|token_hash|tokenValue|token_value|tokenSecret|token_secret|x-auth-token|x-api-key|apiKey|api_key|privateKey|private_key|clientSecret|client_secret|secrets|secret|credentials|credential|token';
 const DATA_URI_RE = /\b(?:data:(?:image|application)\/[a-z0-9.+_-]+(?:;[a-z0-9=.+_-]+)*,[^\s"'`)]*|data:[a-z0-9.+_-]+\/[a-z0-9.+_-]+;base64,[^\s"'`)]*|blob:https?:[^\s"'`<>)]+|blob:null\/[^\s"'`<>)]+)/gi;
 const URL_CRED_RE = /\b([a-z][a-z0-9+.-]*:\/\/)([^:\s/@"'`<>]*):([^@\s/@"'`<>]+)@/gi;
 const BEARER_RE = /\bBearer\s+[^\s"',;]+/gi;
@@ -35,12 +39,16 @@ function scrubStr(raw, maxLen) {
 }
 
 function classifyKey(key) {
-  const segs = key.replace(/([a-z0-9])([A-Z])/g, '$1 $2').split(/[^a-zA-Z0-9]+/).filter(Boolean).map((s) => s.toLowerCase());
+  const segs = key.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').split(/[^a-zA-Z0-9]+/).filter(Boolean).map((s) => s.toLowerCase());
   if (segs.length === 0) return 'safe';
   const compact = segs.join('');
-  if (SECRET_KEYS.has(compact) || segs.some((s) => SECRET_KEYS.has(s))) return 'secret';
-  if (segs.at(-1) === 'token' || compact === 'tgfsession' || compact.includes('apikey') || compact.includes('privatekey')) return 'secret';
-  if (HIDDEN_KEYS.has(compact) || HIDDEN_KEYS.has(segs.at(-1) ?? '')) return 'hidden';
+  if (SECRET_EXACT.has(compact) || segs.some((s) => SECRET_SEGS.has(s))) return 'secret';
+  const last = segs.at(-1) ?? '';
+  if (last === 'token' || (segs.includes('token') && segs.some((s) => TOKEN_QUALIFIERS.has(s)))) return 'secret';
+  for (let i = 0; i < segs.length - 1; i += 1) {
+    if (PAIR_SECRETS.has(`${segs[i]}${segs[i + 1]}`)) return 'secret';
+  }
+  if (HIDDEN_KEYS.has(compact) || HIDDEN_TERMINAL.has(last) || (segs.includes('hidden') && (segs.includes('cards') || segs.includes('card')))) return 'hidden';
   return 'safe';
 }
 
@@ -62,10 +70,7 @@ function fallbackRedactSensitive(value, options = {}) {
     seen.add(node);
     try {
       if (Array.isArray(node)) {
-        return node.slice(0, maxArr).map((item) => {
-          const r = walk(item, depth + 1, seen);
-          return r === undefined ? null : r;
-        });
+        return node.slice(0, maxArr).map((item) => walk(item, depth + 1, seen) ?? null);
       }
       const out = {};
       for (const [k, v] of Object.entries(node)) {
@@ -139,9 +144,14 @@ function resolveSinceMs(rawSince, hasBundle, nowMs) {
   throw new Error(`Invalid --since "${effective}" (expected duration like 30m/2h/7d, ISO date, or all)`);
 }
 
+function getClientRequestId(entry) {
+  const raw = entry.meta?.clientRequestId;
+  return typeof raw === 'string' && raw.trim().length > 0 ? raw.trim() : null;
+}
+
 function normalizeEntry(raw, streamHint, order, redactFn) {
   const redacted = redactFn(raw);
-  const ts = typeof redacted.ts === 'string' ? redacted.ts : typeof redacted.receivedAt === 'string' ? redacted.receivedAt : '';
+  const ts = (typeof redacted.ts === 'string' && redacted.ts.trim()) || (typeof redacted.receivedAt === 'string' && redacted.receivedAt.trim()) || '';
   const tsMs = Date.parse(ts);
   const level = Object.hasOwn(LEVEL_RANK, redacted.level) ? redacted.level : 'info';
   const source = typeof redacted.source === 'string' && redacted.source ? redacted.source : streamHint;
@@ -201,7 +211,7 @@ function readDiskLogs(logsDir, redactFn) {
 
 function matchesDirectScope(entry, filters) {
   if (filters.game && entry.gameId !== filters.game) return false;
-  if (filters.request && entry.requestId !== filters.request) return false;
+  if (filters.request && entry.requestId !== filters.request && getClientRequestId(entry) !== filters.request) return false;
   if (filters.session && filters.room) {
     if (entry.clientSessionId) return entry.clientSessionId === filters.session && (!entry.roomCode || entry.roomCode === filters.room);
     return entry.roomCode ? entry.roomCode === filters.room : false;
@@ -212,8 +222,9 @@ function matchesDirectScope(entry, filters) {
 }
 
 function matchesCorrelatedRequest(entry, filters, correlatedRequestIds) {
-  if (!entry.requestId || !correlatedRequestIds.has(entry.requestId)) return false;
-  if (filters.game && entry.gameId !== filters.game) return false;
+  const clientReqId = getClientRequestId(entry);
+  if (!((entry.requestId && correlatedRequestIds.has(entry.requestId)) || (clientReqId && correlatedRequestIds.has(clientReqId)))) return false;
+  if (filters.game && entry.gameId && entry.gameId !== filters.game) return false;
   if (filters.session && entry.clientSessionId && entry.clientSessionId !== filters.session) return false;
   if (filters.room && entry.roomCode && entry.roomCode !== filters.room) return false;
   return true;
@@ -223,17 +234,10 @@ function summarizeReplay(replay, redactFn) {
   if (!replay || typeof replay !== 'object') return null;
   const actions = Array.isArray(replay.actionLog) ? replay.actionLog : [];
   return redactFn({
-    gameId: replay.gameId ?? null,
-    seed: replay.seed ?? null,
+    gameId: replay.gameId ?? null, seed: replay.seed ?? null,
     players: Array.isArray(replay.config?.playerIds) ? replay.config.playerIds : [],
-    actionCount: actions.length,
-    finalStateHash: replay.finalStateHash ?? null,
-    activePackMeta: replay.activePackMeta ?? null,
-    lastActions: actions.slice(-5).map((item, idx) => ({
-      step: Math.max(0, actions.length - 5) + idx + 1,
-      actorId: item?.actorId ?? null,
-      type: item?.action?.type ?? null,
-    })),
+    actionCount: actions.length, finalStateHash: replay.finalStateHash ?? null, activePackMeta: replay.activePackMeta ?? null,
+    lastActions: actions.slice(-5).map((item, idx) => ({ step: Math.max(0, actions.length - 5) + idx + 1, actorId: item?.actorId ?? null, type: item?.action?.type ?? null })),
   });
 }
 
@@ -249,9 +253,7 @@ function aggregateErrors(timeline) {
     }
     group.count += 1;
     group.lastTs = item.ts;
-    if (item.requestId && group.requestIds.length < 5 && !group.requestIds.includes(item.requestId)) {
-      group.requestIds.push(item.requestId);
-    }
+    if (item.requestId && group.requestIds.length < 5 && !group.requestIds.includes(item.requestId)) group.requestIds.push(item.requestId);
   }
   return Array.from(map.values());
 }
@@ -302,19 +304,24 @@ async function main() {
   }
   const allRecords = [...disk.records];
   let nextOrder = disk.records.length;
+  const bundleSessionId = typeof rawBundle?.clientSessionId === 'string' ? rawBundle.clientSessionId.trim() : '';
   for (const item of Array.isArray(rawBundle?.clientLogs) ? rawBundle.clientLogs : []) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
     const normalized = normalizeEntry(item, 'client', nextOrder++, redactFn);
-    if (!normalized.entry.clientSessionId && typeof rawBundle.clientSessionId === 'string') {
-      normalized.entry.clientSessionId = redactFn(rawBundle.clientSessionId);
-    }
+    if (!normalized.entry.clientSessionId && bundleSessionId) normalized.entry.clientSessionId = redactFn(bundleSessionId);
     const sig = entrySignature(normalized.entry);
     const count = diskSigs.get(sig) ?? 0;
     if (count > 0) { diskSigs.set(sig, count - 1); continue; }
     allRecords.push(normalized);
   }
   const inTime = allRecords.filter((rec) => sinceMs === null || (rec.tsMs !== null && rec.tsMs >= sinceMs));
-  const correlatedReqs = new Set(inTime.filter((r) => matchesDirectScope(r.entry, filters) && r.entry.requestId).map((r) => r.entry.requestId));
+  const correlatedReqs = new Set();
+  for (const r of inTime) {
+    if (!matchesDirectScope(r.entry, filters)) continue;
+    if (r.entry.requestId) correlatedReqs.add(r.entry.requestId);
+    const cr = getClientRequestId(r.entry);
+    if (cr) correlatedReqs.add(cr);
+  }
   const minRank = LEVEL_RANK[opts.level];
   const matched = inTime
     .filter((rec) => (matchesDirectScope(rec.entry, filters) || matchesCorrelatedRequest(rec.entry, filters, correlatedReqs)) && LEVEL_RANK[rec.entry.level] >= minRank)
