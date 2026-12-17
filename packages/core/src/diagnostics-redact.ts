@@ -92,28 +92,26 @@ const HIDDEN_TERMINAL_SEGMENTS = new Set(['hand', 'hands', 'deck', 'decks']);
 const DATA_OR_BLOB_URI_RE =
   /\b(?:data:(?:image|application)\/[a-z0-9.+_-]+(?:;[a-z0-9=.+_-]+)*,[^\s"'`)]*|data:[a-z0-9.+_-]+\/[a-z0-9.+_-]+;base64,[^\s"'`)]*|blob:https?:[^\s"'`<>)]+|blob:null\/[^\s"'`<>)]+)/gi;
 
-const URL_CREDENTIALS_RE = /\b([a-z][a-z0-9+.-]*:\/\/)([^/\s:@"'`<>]+):([^/\s@"'`<>]*)@/gi;
+const URL_CREDENTIALS_RE =
+  /\b([a-z][a-z0-9+.-]*:\/\/)([^:\s/@"'`<>]*):([^@\s/@"'`<>]+)@/gi;
 
 const INLINE_BEARER_RE = /\bBearer\s+[^\s"',;]+/gi;
 
-const INLINE_KV_SECRET_KEYS =
-  'passwordHash|password_hash|password|passwd|passphrase|salt|set-cookie|setCookie|cookie|tgf_session|tgfSession|authorization|seatToken|seat_token|sessionToken|session_token|accessToken|access_token|refreshToken|refresh_token|authToken|auth_token|csrfToken|csrf_token|idToken|id_token|clientSecret|client_secret|apiKey|api_key|privateKey|private_key|secret|token';
+const INLINE_SECRET_KEYS =
+  'passwordHash|password_hash|password|passwd|passphrase|salt|set-cookie|setCookie|cookies|cookie|proxy-authorization|authorization|tgf_session|tgfSession|sessionToken|session_token|seatToken|seat_token|accessToken|access_token|refreshToken|refresh_token|authToken|auth_token|csrfToken|csrf_token|idToken|id_token|tokenHash|token_hash|tokenValue|token_value|tokenSecret|token_secret|x-auth-token|x-api-key|apiKey|api_key|privateKey|private_key|clientSecret|client_secret|secrets|secret|credentials|credential|token';
 
 const INLINE_KV_SECRET_RE = new RegExp(
-  `\\b(${INLINE_KV_SECRET_KEYS})\\s*=\\s*(?!Bearer\\s+\\[REDACTED\\])("(?:\\\\.|[^"\\\\])*"|'(?:\\\\.|[^'\\\\])*'|[^\\s;,&"']+)`,
+  `\\b(${INLINE_SECRET_KEYS})\\s*=\\s*(?!Bearer\\s+\\[REDACTED\\])("(?:\\\\.|[^"\\\\])*"|'(?:\\\\.|[^'\\\\])*'|[^\\s;,&"']+)`,
   'gi',
 );
 
-const INLINE_JSON_SECRET_KEYS =
-  'passwordHash|password_hash|password|passwd|passphrase|salt|set-cookie|setCookie|cookies|cookie|proxy-authorization|authorization|tgf_session|tgfSession|sessionToken|session_token|seatToken|seat_token|accessToken|access_token|refreshToken|refresh_token|authToken|auth_token|csrfToken|csrf_token|idToken|id_token|x-auth-token|x-api-key|apiKey|api_key|privateKey|private_key|clientSecret|client_secret|secrets|secret|credentials|credential|token';
-
 const INLINE_JSON_SECRET_RE = new RegExp(
-  `("(?:${INLINE_JSON_SECRET_KEYS})"\\s*:\\s*)"(?:\\\\.|[^"\\\\])*"`,
+  `("(?:${INLINE_SECRET_KEYS})"\\s*:\\s*)"(?:\\\\.|[^"\\\\])*"`,
   'gi',
 );
 
 const INLINE_ESCAPED_JSON_SECRET_RE = new RegExp(
-  `(\\\\"(?:${INLINE_JSON_SECRET_KEYS})\\\\"\\s*:\\s*)\\\\"(?:\\\\\\\\|[^"\\\\])*\\\\"`,
+  `(\\\\"(?:${INLINE_SECRET_KEYS})\\\\"\\s*:\\s*)\\\\"(?:\\\\\\\\(?:\\\\"|\\\\\\\\|[^"\\\\])|\\\\[^"\\\\]|[^"\\\\])*\\\\"`,
   'gi',
 );
 

@@ -384,12 +384,16 @@ describe('redactSensitive', () => {
 
     const payload = {
       quotedKv:
-        'password="my secret pass" client_secret=\'top secret\' password_hash=ph1 api_key=ak_live',
+        'password="my secret pass" client_secret=\'top secret\' password_hash=ph1 api_key=ak_live tokenHash=th1 tokenValue=tv1 tokenSecret=ts1 credentials=cr1 x-api-key=xak1 x-auth-token=xat1',
       queryStr: 'GET /cb?access_token=at1&authToken=at2&refresh_token=rt3&seat_token=st4&TOKEN_HP=7',
-      rawJson: '{"password":"hunter2","clientSecret":"cs99","TOKEN_HP":8}',
+      rawJson:
+        '{"password":"hunter2","clientSecret":"cs99","tokenHash":"th2","token_secret":"ts2","TOKEN_HP":8}',
       escapedJson: '{\\"password\\":\\"hunter2\\",\\"seatToken\\":\\"st999\\",\\"TOKEN_HP\\":9}',
+      escapedJsonQuotes: '{\\"password\\":\\"a\\\\\\"b\\",\\"tokenValue\\":\\"tv2\\"}',
+      escapedJsonNewline: '{\\"password\\":\\"a\\nb\\",\\"credentials\\":\\"a\\\\nb\\"}',
       escapedWinPath: '{"file":"C:\\\\Users\\\\carol\\\\Documents\\\\save.json"}',
       basicAuthUrlStr: 'connect to https://bob:s3cr3t@api.example.com/v1?room=RM1',
+      emptyUserAuthUrlStr: 'connect to https://:secret@example.com/v1?room=RM2',
       urlWithAuth,
       mixedMap,
       aggErr,
@@ -400,27 +404,41 @@ describe('redactSensitive', () => {
       queryStr: string;
       rawJson: string;
       escapedJson: string;
+      escapedJsonQuotes: string;
+      escapedJsonNewline: string;
       escapedWinPath: string;
       basicAuthUrlStr: string;
+      emptyUserAuthUrlStr: string;
       urlWithAuth: string;
       mixedMap: Record<string, unknown>;
       aggErr: { message: string; errors: Array<{ message: string }> };
     };
 
     expect(output.quotedKv).toBe(
-      'password=[REDACTED] client_secret=[REDACTED] password_hash=[REDACTED] api_key=[REDACTED]',
+      'password=[REDACTED] client_secret=[REDACTED] password_hash=[REDACTED] api_key=[REDACTED] tokenHash=[REDACTED] tokenValue=[REDACTED] tokenSecret=[REDACTED] credentials=[REDACTED] x-api-key=[REDACTED] x-auth-token=[REDACTED]',
     );
     expect(output.queryStr).toBe(
       'GET /cb?access_token=[REDACTED]&authToken=[REDACTED]&refresh_token=[REDACTED]&seat_token=[REDACTED]&TOKEN_HP=7',
     );
-    expect(output.rawJson).toBe('{"password":"[REDACTED]","clientSecret":"[REDACTED]","TOKEN_HP":8}');
+    expect(output.rawJson).toBe(
+      '{"password":"[REDACTED]","clientSecret":"[REDACTED]","tokenHash":"[REDACTED]","token_secret":"[REDACTED]","TOKEN_HP":8}',
+    );
     expect(output.escapedJson).toBe(
       '{\\"password\\":\\"[REDACTED]\\",\\"seatToken\\":\\"[REDACTED]\\",\\"TOKEN_HP\\":9}',
+    );
+    expect(output.escapedJsonQuotes).toBe(
+      '{\\"password\\":\\"[REDACTED]\\",\\"tokenValue\\":\\"[REDACTED]\\"}',
+    );
+    expect(output.escapedJsonNewline).toBe(
+      '{\\"password\\":\\"[REDACTED]\\",\\"credentials\\":\\"[REDACTED]\\"}',
     );
     expect(output.escapedWinPath).toBe('{"file":"<HOME>/Documents\\\\save.json"}');
     expect(output.escapedWinPath).not.toContain('carol');
     expect(output.basicAuthUrlStr).toBe(
       'connect to https://[REDACTED]:[REDACTED]@api.example.com/v1?room=RM1',
+    );
+    expect(output.emptyUserAuthUrlStr).toBe(
+      'connect to https://[REDACTED]:[REDACTED]@example.com/v1?room=RM2',
     );
 
     expect(output.urlWithAuth).toBe(
