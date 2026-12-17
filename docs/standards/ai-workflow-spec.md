@@ -55,7 +55,7 @@
 | **阶段 A：多源解析与选型** | `inputs/<id>/{rulebook,components,reference}/` | 去主题化 `rules/kb/{clauses,ambiguities,public-summary}.json`、`assets/slots.json`、本地私有 `de-theme-map.local.json` & `index.local.sqlite`、`approval/phase-a-review.md`（含状态机图、缺失配件清单、歧义清单、**渲染框架选型推荐**与复杂度评估） | JSON Schema 校验、1A 去主题查重、配件完整性交叉核对 | **🚧 审批门 #1（必填）**：裁决歧义、补录缺失配件、确认渲染框架选型，CLI 写 `gate1Hash` 锁 |
 | **阶段 B：规则引擎与全量验证** | 审批锁 #1 + `rules/kb/` | `games/<id>/rules/src/` + `rules/tests/` | `build` + `typecheck` + `lint` + 条款 100% 覆盖 + 1,000 局 Fuzz 零失败 + Replay 确定性 + 版权/文本相似度查重 | 全自动闭环（仅熔断时升级人工） |
 | **阶段 C1：灰盒可交互原型** | 已过门禁的 `rules/` | `games/<id>/prototype/`（挂载 `/prototype/:gameId`，单机 Bot、视角切换、合法动作列表、`playtest-scenarios` 接入、Replay/诊断包导出） | 原型组件单测 + 基础 Playwright 可玩冒烟（依 `browser-playtest-spec.md` 覆核场景族 1–4 与 `data/logs/` 零报错） | **🚧 审批门 #2（必填）**：人工实操或显式授权 `/browser` 验证规则手感与操作流，CLI 写 `gate2Hash` 锁 |
-| **阶段 C2：1B 独立正式游戏** | 审批锁 #2 + `rules/` + `assets/slots.json` | 占位渲染器 + 3 套合成 Mock `.tgp` + 独立全视口 `games/<id>/app/`（按选定渲染栈实现 `mountApp` 返回 `{ update, unmount }` 并支持 `playtest-scenarios` 与 `diagnostics-bundle.json` 导出） | 全仓 `build` + `typecheck` + `lint` + 版权查重 + Playwright 全链路（依 `browser-playtest-spec.md` 6 大场景族覆盖 `?scenario=` 快进、全视口零滚动、双模式/残缺/篡改/卸载、联机隐藏信息隔离与重连、前后端 `data/logs/` 零报错）+ **Gemini 多模态反网页表单视觉验收** | 全自动闭环（仅熔断时升级人工） |
+| **阶段 C2：1B 独立正式游戏** | 审批锁 #2 + `rules/` + `assets/slots.json` | 占位渲染器 + 3 套合成 Mock `.tgp` + 独立全视口 `games/<id>/app/`（按选定渲染栈实现 `mountApp` 返回 `{ update, unmount }` 并支持 `playtest-scenarios` 与 `diagnostics-bundle.json` 导出） | 全仓 `build` + `typecheck` + `lint` + 版权查重 + Playwright 全链路（依 `browser-playtest-spec.md` 6 大场景族覆盖 `?scenario=` 快进、全视口零滚动、双模式/残缺/篡改/卸载、联机隐藏信息隔离与重连、前后端 `data/logs/` 零报错）+ **Antigravity 原生多模态反网页表单视觉验收**（CLI 绑定 `appHash` 与截图校验 `visual-review.json`） | 全自动闭环（仅熔断时升级人工） |
 | **阶段 D：人工实机与回流** | 正式运行态 + 用户本机目录 `.tgp` 包 | `bug-replay.json` / `diagnostics-bundle.json` → `scripts/collect-ai-logs.mjs` 聚合 `data/logs/` 脱敏上下文 → 最小失败回归单测 / 剧本 → 修复补丁 | 回归用例由 RED 转 GREEN + 全量门禁与 `browser-playtest-spec.md` 复测绿灯 | **🚧 审批门 #3**：依 `browser-playtest-spec.md` 完成最终实机测试与体验验收（含显式授权 `/browser` 复核） |
 
 ---
@@ -84,7 +84,7 @@
 ## 5. 多 Agent 编排引擎与 Gemini 模型分层规范
 
 ### 5.1 三档编排模式
-1. **确定性脚本节点（Python `google-genai`）**：规则书多模态页图解析（Structured Outputs + Context Caching）、本地 SQLite FTS5 索引构建、1A 版权与 n-gram 文本查重、Playwright 截图多模态视觉评审——全部使用确定性脚本执行，不靠对话自由发挥。
+1. **Antigravity 原生多模态驱动 + Python CLI 确定性 `prepare/ingest/validate` 契约（零外部 API Key）**：`pipeline/cli/`（Python 3.13 + `uv`）负责确定性预处理与强门禁（`prepare-inputs` PDF 拆页与文本提取、SQLite FTS5 索引构建、Pydantic 契约校验、1A 版权与 n-gram 文本查重、`prepare-visual-review` / `validate-visual-review` 截图绑定校验、统一 `run-gate` 与熔断器）；规则书多模态页图解析与 C2 截图视觉评审由 Antigravity 会话 / `run_workflow` 子代理按专属 Skill 直接读图产出强类型 JSON 交由 CLI 入库验收，同时保留未来零重构外接 `google-genai` / `google-adk` 的无状态扩展口。
 2. **标准编码与动态并发（默认无人值守引擎）**：
    - 平台建设与有序强耦合任务：采用 `Subagent-driven`（每任务独立实现子代理 + 独立审阅子代理 + 终审单波修复）；
    - M2 桌游生产：CLI 根据规则与槽位规模自动判别——轻中体量顺序执行；中大型复杂桌游（如卡牌/实体 ≥ 30 或独立交互模块 ≥ 5）自动使用 Antigravity `run_workflow`（`parallel()` + `pipeline()`）按卡组/子模块分片并发，再汇总验收。

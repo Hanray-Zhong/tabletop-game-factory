@@ -1,0 +1,57 @@
+---
+name: rulebook-to-spec
+description: 默认禁用，仅在用户当前会话显式点名授权时启用。指导阶段 A 将规则书与配件源解析为 1A 去主题化的 clauses/ambiguities/slots 与选型草案，经 CLI 校验入库并移交审批门 #1。
+---
+
+# 阶段 A：规则解析、去主题化与选型工作流（项目 Skill）
+
+> **最高授权铁律**：
+> 1. 遵循全局规则、`AGENTS.md` 与 [ai-workflow-spec.md](../../../docs/standards/ai-workflow-spec.md) §1.2，本 Skill **默认禁用，仅在用户当前会话显式点名授权时启用**。
+> 2. 严格执行 [copyright-and-detheming.md](../../../.agents/rules/copyright-and-detheming.md)：所有可入库产出物**严禁**出现商业桌游/平台名称、原版专有名词、原书原句或本机绝对路径。
+> 3. **严禁越权放行审批门 #1**，也严禁在未获用户显式 `/swarm` 指令时自启 `/swarm`。
+
+## 核心依据
+
+- 流水线与 1A 规范：[ai-workflow-spec.md](../../../docs/standards/ai-workflow-spec.md)、[pipeline/AGENTS.md](../../../pipeline/AGENTS.md)
+- 渲染栈选型矩阵：[game-presentation-spec.md](../../../docs/standards/game-presentation-spec.md) §2
+- 草案契约参考：[phase-a-draft-schema.md](./references/phase-a-draft-schema.md)
+- 大规则书并发模板：[phase_a_parallel_extract.py](../../../pipeline/antigravity/workflows/phase_a_parallel_extract.py)
+
+---
+
+## 执行步骤
+
+### Step 1：初始化与确定性输入预处理
+- [ ] 执行初始化与输入预处理（所有临时页图与 JSON 均写入 `data/pipeline/<game-id>/`，绝不落入 `games/`）：
+  ```bash
+  uv run --project pipeline/cli tgf-pipeline init --game <game-id>
+  uv run --project pipeline/cli tgf-pipeline prepare-inputs --game <game-id>
+  ```
+- [ ] 使用 `read_file` 查看 `data/pipeline/<game-id>/prepared/manifest.json`、`components-summary.json` 与 `pages-text.json`，记录 `totalPages`、`orchestrationHint` 与 `chunkPlan`。
+
+### Step 2：多模态页图阅读（单代理或 `run_workflow` 分章并行）
+- [ ] **页数 `< 16`（`orchestrationHint === "sequential"`）**：在当前会话直接用 `read_file` 逐页读取 `data/pipeline/<game-id>/prepared/pages/*.png` 及 `referenceImages`，提取全部规则机制、边界条件、配件列表、版图热区与歧义点。
+- [ ] **页数 `>= 16`（`orchestrationHint === "run_workflow_parallel"`）**：通过 `run_workflow` 工具执行 [phase_a_parallel_extract.py](../../../pipeline/antigravity/workflows/phase_a_parallel_extract.py)，按 `manifest["chunkPlan"]` 分章派发 `flash` 级子代理并行读图提取，再由高推理档汇总去主题合并。
+
+### Step 3：生成 `data/pipeline/<game-id>/phase-a-draft.json`
+- [ ] 严格按 [phase-a-draft-schema.md](./references/phase-a-draft-schema.md) 编写草案（`extra="forbid"`）：
+  - **1A 去主题化与简体中文（`zh-CN`）**：`clauses`、`ambiguities`、`publicSummary`、`slots.defaultStrings` 全部用中性代号、`{{KEY}}` 模板键与中性机制描述；严禁照搬原书长句（规避中文 18 字 / 英文 10 词 n-gram 命中）。
+  - **模板键完备**：上述结构中引用的每个 `{{KEY}}` 均须在 `slots.defaultStrings` 中有对应中文默认值。
+  - **全品类槽位覆盖**：`slots.slots` 覆盖适用品类（13 类 2D/3D 子集），2D 棋盘/区域声明归一化 `[0,1]` `hotspots`，`model-3d` 必须填写 `model3dMeta`。
+  - **私有映射隔离**：全部原版专有名词、角色/派系/卡名及禁词完整登记到 `deThemeMap`（仅落盘至 `de-theme-map.local.json`）。
+  - **选型与复杂度**：依 `game-presentation-spec.md` §2 填写 `renderingRecommendation`；按实际页数、实体数与交互模块数填写 `complexity`（即使建议 `swarm_candidate`，也仅作报告提示）。
+
+### Step 4：入库、建索引与 1A 自动查重
+- [ ] 运行确定性入库命令（自动完成 Pydantic 校验、模板键校验、落盘 KB/slots、构建 SQLite FTS5 `index.local.sqlite`、执行 `check-copyright` 四重查重与渲染 `approval/phase-a-review.md`）：
+  ```bash
+  uv run --project pipeline/cli tgf-pipeline ingest-spec --game <game-id> --draft data/pipeline/<game-id>/phase-a-draft.json
+  ```
+- [ ] 若报错（如未知字段、模板键缺失、1A 专有名词或 n-gram 抄录），修正 `phase-a-draft.json` 后重跑 `ingest-spec`，直至通过。
+
+### Step 5：停步移交人工审批门 #1
+- [ ] 使用 `read_file` 核查生成的 `games/<game-id>/approval/phase-a-review.md`，确认状态机 Mermaid 图、槽位统计、缺失配件、歧义列表与选型建议无误。
+- [ ] 向用户汇报审查报告路径与待裁决 `open` 歧义清单后**立即停止**，等待人工审核并执行：
+  ```bash
+  uv run --project pipeline/cli tgf-pipeline resolve-ambiguity --game <game-id> --id <AMB-ID> --resolution "<中性中文裁决模板>"
+  uv run --project pipeline/cli tgf-pipeline approve-gate1 --game <game-id> --framework "<approved-stack>"
+  ```

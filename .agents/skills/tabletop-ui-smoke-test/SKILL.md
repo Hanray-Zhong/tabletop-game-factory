@@ -1,0 +1,55 @@
+---
+name: tabletop-ui-smoke-test
+description: 默认禁用，仅在用户当前会话显式点名授权时启用。指导阶段 C2 实现 1B 全视口游戏应用、Playwright 六场景族截图、原生多模态视觉评审、run-gate 门禁与阶段 D 缺陷回流。
+---
+
+# 阶段 C2 / 阶段 D：1B 全视口应用、Playwright 与视觉验收（项目 Skill）
+
+> **最高授权铁律**：
+> 1. 遵循全局规则、`AGENTS.md` 与 [ai-workflow-spec.md](../../../docs/standards/ai-workflow-spec.md) §1.2，本 Skill **默认禁用，仅在用户当前会话显式点名授权时启用**。
+> 2. 需启动 `/browser` 实机复核时，**必须另获用户显式授权**后方可启用 [browser-playtest](../browser-playtest/SKILL.md)。
+> 3. 严禁未过 Gate #2 写入 `app/`、严禁篡改 `.pipeline-state.json` 或伪造 `visual-review.json` 截图哈希。
+
+## 核心依据
+
+- 表现与 E2E 规范：[game-presentation-spec.md](../../../docs/standards/game-presentation-spec.md)、[browser-playtest-spec.md](../../../docs/standards/browser-playtest-spec.md)
+- 子域与并发模板：[games/AGENTS.md](../../../games/AGENTS.md)、[phase_b_c_parallel_build.py](../../../pipeline/antigravity/workflows/phase_b_c_parallel_build.py)
+- 视觉评审 Schema：[visual-review-schema.md](./references/visual-review-schema.md)
+
+---
+
+## 执行步骤
+
+### Step 1：核验审批锁 #2
+- [ ] 运行状态命令确认 `canEditAppSrc === true`（Gate #1 + Gate #2 有效且 `halted === false`）：
+  ```bash
+  uv run --project pipeline/cli tgf-pipeline status --game <game-id>
+  ```
+
+### Step 2：实现 1B 全视口正式应用（`games/<game-id>/app/src/`）
+- [ ] 采用阶段 A 批准的 `renderingStack`（框架自由）导出 `mount<Game>App(container, ctx): MountedHandle`，单文件 `≤ 500` 物理行，严禁导入 `node:fs`、`rules/kb/**` 或静态图片/模型。
+- [ ] 严格满足 [game-presentation-spec.md](../../../docs/standards/game-presentation-spec.md) §1–§5：
+  - `100vw × 100vh` 锁定全视口，零滚动条，舞台占比 `>= 65%`，角落悬浮辅助入口（返回货架、规则速查、资源管理、诊断导出）；
+  - 空间化桌面与直接操纵（拖拽/点选/骰盘）+ Game Feel 演出 + 极薄透明语义交互层（`aria-label`、`data-testid`）；
+  - 全简体中文（`zh-CN`），支持 `artwork-only` 与 `full-card`（主卡面零叠字，信息保留于详情抽屉与 `aria-label`）及残缺包无缝回退；
+  - `handle.update(nextCtx)` 原地热刷新包与房码，严禁重置对局或断开 WS；接入 `?scenario=` 与 `export-diagnostics-btn`。
+- [ ] 若交互模块 `>= 5`，用 `run_workflow` 执行 [phase_b_c_parallel_build.py](../../../pipeline/antigravity/workflows/phase_b_c_parallel_build.py) 分片并行。
+
+### Step 3：Playwright 全链路与 4 张必采截图
+- [ ] 编写 `tests/e2e/<game-id>.spec.ts` 覆盖 6 大场景族，并输出 4 张截图至 `data/pipeline/<game-id>/screenshots/`：
+  `placeholder-1280x720.png`、`artwork-only.png`、`full-card.png`、`viewport-1440x900.png`。
+
+### Step 4：原生多模态视觉评审闭环
+- [ ] 生成任务清单并用 `read_file` 逐张审阅真实 PNG 截图，对照 [visual-review-schema.md](./references/visual-review-schema.md) 编写 `data/pipeline/<game-id>/visual-review.json`（完整核查 `V1`–`V8` 与 `F1`–`F6`）：
+  ```bash
+  uv run --project pipeline/cli tgf-pipeline prepare-visual-review --game <game-id> --screenshots-dir data/pipeline/<game-id>/screenshots
+  uv run --project pipeline/cli tgf-pipeline validate-visual-review --game <game-id> --require-tag placeholder-1280x720 --require-tag artwork-only --require-tag full-card --require-tag viewport-1440x900
+  ```
+
+### Step 5：阶段 C2 门禁、Gate #3 移交与阶段 D 回流
+- [ ] 执行总门禁（`build`、`typecheck`、`eslint`、`vitest`、`playwright`、`check-copyright` 与 `validate-visual-review`）：
+  ```bash
+  uv run --project pipeline/cli tgf-pipeline run-gate --game <game-id> --stage C2
+  ```
+- [ ] 若 `halted: true`，立即停步呈报 `circuit-breaker-report.md`；门禁绿灯且清理全部测试进程后，移交人工审批门 #3（获显式授权时联动 [browser-playtest](../browser-playtest/SKILL.md) 复核并执行 `approve-gate3`）。
+- [ ] 阶段 D 收到故障包时运行 `ingest-bug-replay --game <game-id> --bundle <path>` 固化回归用例后跑 `run-gate --stage D`。

@@ -31,9 +31,9 @@ Web 电子桌游自动化生产平台与单源聚合站（Monorepo），前瞻�
   - `packages/portal/AGENTS.md` — 游戏货架、统一房间大厅、账号登录与 `/games/:gameId` 1B 全视口接管
   - `packages/server/AGENTS.md` — `node:sqlite` 账号、回环 S2 本地目录 API、房间选游与 `seatToken` 重连
   - `games/AGENTS.md` — 单款桌游四子目录规范、条款覆盖矩阵与 1B 全视口表现基线
-  - `pipeline/AGENTS.md` — （M2 落地）Python CLI 状态机、双审批锁、查重与视觉验收
+  - `pipeline/AGENTS.md` — Python `uv` CLI 状态机 + Antigravity 原生编排、双审批锁、查重与视觉验收
 - **按需 Rules & Skills**：`.agents/rules/` 采用 `trigger: model_decision` 按需加载；项目与全局 Skills 默认禁用，仅用户显式点名授权后才可读取调用。
-- **确定性 Hooks（`.agents/hooks.json`）**：拦截违禁静态资源/私有路径/超 500 行写入、`git add` 误暂存私有目录与 `.worktrees/`，并在结束前核验无残留后台服务进程。
+- **确定性 Hooks（`.agents/hooks.json`）**：`write-guard`、`pipeline-gate-guard`（双审批锁/熔断阻断/禁改 `.pipeline-state.json`）、`git-guard` 与 `stop-process-guard`。
 - **运行期诊断与日志**：脱敏 JSONL 写入 `data/logs/`（严禁入库）；排障时用 `node scripts/collect-ai-logs.mjs --bundle <path>` 关联前后端日志与 Replay。
 
 ## 4. 标准验证命令
@@ -44,4 +44,5 @@ pnpm lint        # ESLint 三层边界与静态检查
 pnpm test        # Vitest 架构与包/游戏单元测试
 pnpm build       # 全仓 Workspace 构建
 pnpm verify:m1   # M1/M1.1/M1.2 端到端集成验收门禁
+pnpm verify:m2   # M2.1 Python CLI、跨语言哈希与 Hook 离线验收门禁
 ```
