@@ -89,10 +89,15 @@ export {
 } from './mock-pack.js';
 
 export {
+  type ClientDiagnosticsHandle,
   type FrameworkAgnosticGameAdapter,
   type GameHostContext,
   type GameRendererKind,
+  type HostDiagnosticLogEntry,
+  type HostDiagnosticLogLevel,
+  type HostDiagnosticSource,
   type MountedHandle,
+  type PlaytestScenarioRef,
   type PrototypeHostContext,
   type SlotPreviewContext,
 } from './host.js';

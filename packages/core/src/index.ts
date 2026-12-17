@@ -38,3 +38,23 @@ export {
   type FuzzOptions,
   type FuzzReport,
 } from './fuzz.js';
+
+export { redactSensitive, type RedactOptions } from './diagnostics-redact.js';
+
+export {
+  exportDiagnosticsBundle,
+  type DiagnosticLogEntry,
+  type DiagnosticLogLevel,
+  type DiagnosticSource,
+  type DiagnosticsBundle,
+  type DiagnosticsBundleSummary,
+  type ExportDiagnosticsBundleInput,
+} from './diagnostics.js';
+
+export {
+  PLAYTEST_SCENARIO_FAMILIES,
+  fastForwardPlaytestScenario,
+  type FastForwardScenarioResult,
+  type PlaytestScenario,
+  type PlaytestScenarioFamily,
+} from './playtest-scenario.js';

@@ -19,10 +19,15 @@ import {
   isSafeTgpAssetPath,
   isSafeTgpImagePath,
   validateSlotsManifest,
+  type ClientDiagnosticsHandle,
   type FrameworkAgnosticGameAdapter,
   type GameHostContext,
   type GameSlotsManifest,
+  type HostDiagnosticLogEntry,
+  type HostDiagnosticLogLevel,
+  type HostDiagnosticSource,
   type MountedHandle,
+  type PlaytestScenarioRef,
   type PrototypeHostContext,
   type SlotPreviewContext,
 } from '../src/index.js';
@@ -146,9 +151,24 @@ describe('Zero-React root split', () => {
     ]);
 
     expect(jsContent).not.toMatch(/react/i);
+    expect(jsContent).not.toContain('@factory/core');
     expect(jsContent).not.toContain('placeholder');
     expect(dtsContent).not.toMatch(/react/i);
+    expect(dtsContent).not.toContain('@factory/core');
     expect(dtsContent).not.toContain('placeholder');
+    expect(dtsContent).toContain('ClientDiagnosticsHandle');
+    expect(dtsContent).toContain('HostDiagnosticLogEntry');
+    expect(dtsContent).toContain('PlaytestScenarioRef');
+
+    const pkgRaw = await readFile(new URL('../package.json', import.meta.url), 'utf8');
+    const pkgJson = JSON.parse(pkgRaw) as {
+      dependencies?: Record<string, string>;
+      peerDependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    };
+    expect(pkgJson.dependencies?.['@factory/core']).toBeUndefined();
+    expect(pkgJson.peerDependencies?.['@factory/core']).toBeUndefined();
+    expect(pkgJson.devDependencies?.['@factory/core']).toBeUndefined();
 
     const builtRoot: Record<string, unknown> = await import('../dist/index.js');
     expect(typeof builtRoot.createI18n).toBe('function');
@@ -656,5 +676,100 @@ describe('zh-CN i18n & framework-agnostic host contract', () => {
       'updatePreview:MODEL_HERO',
       'unmountPreview',
     ]);
+  });
+
+  it('supports zero-coupling HostDiagnosticLogEntry, ClientDiagnosticsHandle, and PlaytestScenarioRef', async () => {
+    const slots = buildMixed2d3dSlots();
+    const recorded: HostDiagnosticLogEntry[] = [];
+    const level: HostDiagnosticLogLevel = 'warn';
+    const source: HostDiagnosticSource = 'game';
+    let flushed = false;
+
+    const diagnostics: ClientDiagnosticsHandle = {
+      clientSessionId: 'cs_host_test',
+      record(entry) {
+        recorded.push({
+          ts: '2026-12-17T00:00:00.000Z',
+          clientSessionId: this.clientSessionId,
+          ...entry,
+        });
+      },
+      getRecentLogs() {
+        return recorded;
+      },
+      async flush() {
+        flushed = true;
+      },
+    };
+
+    const scenarios: readonly PlaytestScenarioRef[] = [
+      {
+        scenarioId: 'pre-endgame-lethal',
+        family: 'seeded-fast-forward',
+        title: '终局前一步',
+        description: '验证致胜动作与结算弹窗',
+      },
+    ];
+
+    let capturedScenarioId: string | undefined;
+    const adapter: FrameworkAgnosticGameAdapter = {
+      gameId: slots.gameId,
+      title: '测试对决',
+      subtitle: '诊断与剧本扩展',
+      playerRange: '2 人',
+      rendererKind: 'canvas-2d',
+      slots,
+      playtestScenarios: scenarios,
+      mountApp(_container, ctx): MountedHandle<GameHostContext> {
+        capturedScenarioId = ctx.playtestScenarioId;
+        ctx.diagnostics?.record({
+          level,
+          source,
+          event: 'scenario.mounted',
+          message: 'Mounted with scenario',
+          gameId: ctx.gameId,
+        });
+        return {
+          update: () => undefined,
+          unmount: () => undefined,
+        };
+      },
+      mountPrototype() {
+        return { update: () => undefined, unmount: () => undefined };
+      },
+      mountSlotPreview() {
+        return { update: () => undefined, unmount: () => undefined };
+      },
+    };
+
+    const assetResolver = createAssetResolver(slots, null);
+    const stringResolver = createStringResolver(slots.defaultStrings);
+    const handle = adapter.mountApp({} as HTMLElement, {
+      gameId: slots.gameId,
+      mode: 'solo',
+      wsUrl: 'ws://127.0.0.1:3001/ws',
+      assetResolver,
+      stringResolver,
+      activePackMeta: null,
+      diagnostics,
+      playtestScenarioId: 'pre-endgame-lethal',
+      onExitToShelf: () => undefined,
+      onOpenAssetManager: () => undefined,
+      onRoomCodeChange: () => undefined,
+    });
+    await diagnostics.flush();
+    handle.unmount();
+    assetResolver.dispose();
+
+    expect(adapter.playtestScenarios).toHaveLength(1);
+    expect(capturedScenarioId).toBe('pre-endgame-lethal');
+    expect(flushed).toBe(true);
+    expect(diagnostics.getRecentLogs()).toHaveLength(1);
+    expect(diagnostics.getRecentLogs()[0]).toMatchObject({
+      clientSessionId: 'cs_host_test',
+      level: 'warn',
+      source: 'game',
+      event: 'scenario.mounted',
+    });
   });
 });

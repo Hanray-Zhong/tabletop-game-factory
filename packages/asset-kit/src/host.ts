@@ -4,6 +4,40 @@ import type { StringResolver } from './strings.js';
 
 export type GameRendererKind = 'canvas-2d' | 'webgl-2d' | 'webgl-3d' | 'spatial-dom';
 
+export type HostDiagnosticLogLevel = 'debug' | 'info' | 'warn' | 'error';
+
+export type HostDiagnosticSource = 'server' | 'client' | 'game' | 'playtest';
+
+export interface HostDiagnosticLogEntry {
+  ts: string;
+  level: HostDiagnosticLogLevel;
+  source: HostDiagnosticSource;
+  event: string;
+  message: string;
+  clientSessionId?: string;
+  requestId?: string;
+  roomCode?: string;
+  gameId?: string;
+  playerId?: string;
+  errorCode?: string;
+  stack?: string;
+  meta?: Record<string, unknown>;
+}
+
+export interface ClientDiagnosticsHandle {
+  readonly clientSessionId: string;
+  record(entry: Omit<HostDiagnosticLogEntry, 'ts' | 'clientSessionId'>): void;
+  getRecentLogs(): readonly HostDiagnosticLogEntry[];
+  flush(): Promise<void>;
+}
+
+export interface PlaytestScenarioRef {
+  scenarioId: string;
+  family: string;
+  title: string;
+  description: string;
+}
+
 export interface MountedHandle<TCtx> {
   update(nextCtx: TCtx): void;
   unmount(): void;
@@ -18,6 +52,8 @@ export interface GameHostContext {
   assetResolver: AssetResolver;
   stringResolver: StringResolver;
   activePackMeta: ActivePackMeta | null;
+  diagnostics?: ClientDiagnosticsHandle;
+  playtestScenarioId?: string;
   onExitToShelf: () => void;
   onOpenAssetManager: () => void;
   onRoomCodeChange: (roomCode: string | null) => void;
@@ -44,6 +80,7 @@ export interface FrameworkAgnosticGameAdapter {
   playerRange: string;
   rendererKind: GameRendererKind;
   slots: GameSlotsManifest;
+  playtestScenarios?: readonly PlaytestScenarioRef[];
   mountApp(container: HTMLElement, ctx: GameHostContext): MountedHandle<GameHostContext>;
   mountPrototype(
     container: HTMLElement,
