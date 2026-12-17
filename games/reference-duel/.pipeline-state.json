@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "gameId": "reference-duel",
+  "phase": "D",
+  "renderingStack": "html5-canvas-2d",
+  "gate1": {
+    "approved": true,
+    "approvedAt": "2026-12-17T06:54:50.237682Z",
+    "specHash": "sha256:8100be7db20a393396b9af3e636a2fd39f29d1cb604ebac0bcdd8165d85ff4cb",
+    "renderingStack": "html5-canvas-2d"
+  },
+  "gate2": {
+    "approved": true,
+    "approvedAt": "2026-12-17T06:54:56.790318Z",
+    "prototypeHash": "sha256:4595d137a8438949c3d88629671c75bc98c869c7c6d7b740cd32bcd05c3ba010"
+  },
+  "gate3": {
+    "approved": true,
+    "approvedAt": "2026-12-17T06:55:05.166018Z",
+    "appHash": "sha256:32ee3108449f6347edb6717be915bf46a0c09c60c55feb62f1b3b9dbed663881",
+    "playtestReportRef": null
+  },
+  "fixLoop": {
+    "stage": null,
+    "round": 0,
+    "maxRounds": 5,
+    "lastFailureHash": null,
+    "consecutiveSameFailures": 0,
+    "halted": false,
+    "haltedReason": null,
+    "history": []
+  },
+  "lastPassedGates": {
+    "A": "2026-12-17T06:54:50.237682Z",
+    "C1": "2026-12-17T06:54:56.790318Z",
+    "C2": "2026-12-17T06:55:05.166018Z"
+  },
+  "updatedAt": "2026-12-17T06:55:05.166018Z"
+}

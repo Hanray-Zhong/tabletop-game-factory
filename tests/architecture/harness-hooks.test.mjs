@@ -4,6 +4,26 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { evaluateStopPayload } from '../../.agents/hooks/stop-process-guard.mjs';
+import {
+  computeAppHash,
+  computePrototypeHash,
+  computeSpecHash,
+  evaluatePipelineGatePayload,
+} from '../../.agents/hooks/pipeline-gate-guard.mjs';
+
+function resolveExecutableOnPath(binName) {
+  for (const dir of (process.env.PATH ?? '').split(path.delimiter)) {
+    if (!dir) continue;
+    const candidate = path.join(dir, binName);
+    try {
+      fs.accessSync(candidate, fs.constants.X_OK);
+      return candidate;
+    } catch {
+      // Skip inaccessible or missing PATH entries (e.g. restricted sandbox dirs)
+    }
+  }
+  return binName;
+}
 
 function runHook(script, payload, envOverrides = {}) {
   const res = spawnSync('node', [script], {
@@ -20,12 +40,24 @@ describe('Antigravity native harness hooks', () => {
     const raw = fs.readFileSync('.agents/hooks.json', 'utf8');
     const config = JSON.parse(raw);
 
-    expect(Object.keys(config)).toEqual(['write-guard', 'git-guard', 'stop-process-guard']);
+    expect(Object.keys(config)).toEqual([
+      'write-guard',
+      'pipeline-gate-guard',
+      'git-guard',
+      'stop-process-guard',
+    ]);
 
     expect(config['write-guard'].PreToolUse).toEqual([
       {
         matcher: 'write_file|edit_file',
         hooks: [{ type: 'command', command: 'node ./hooks/write-guard.mjs', timeout: 10 }],
+      },
+    ]);
+
+    expect(config['pipeline-gate-guard'].PreToolUse).toEqual([
+      {
+        matcher: 'write_file|edit_file',
+        hooks: [{ type: 'command', command: 'node ./hooks/pipeline-gate-guard.mjs', timeout: 10 }],
       },
     ]);
 
@@ -231,6 +263,306 @@ describe('Antigravity native harness hooks', () => {
       expect(out, `expected allow for ${toolCall.args.Path}`).toEqual({ decision: 'allow' });
     }
   });
+
+  it('enforces the 500-line limit on pipeline/cli/src/** handwritten Python sources while exempting tests', () => {
+    const denyWrite = runHook('.agents/hooks/write-guard.mjs', {
+      hookEventName: 'PreToolUse',
+      toolCall: {
+        name: 'write_file',
+        args: {
+          Path: '/repo/pipeline/cli/src/tgf_pipeline/oversized.py',
+          Content: 'x = 1\n'.repeat(501),
+        },
+      },
+    });
+    expect(denyWrite.decision).toBe('deny');
+    expect(denyWrite.reason).toContain('501');
+
+    const allowWrite = runHook('.agents/hooks/write-guard.mjs', {
+      hookEventName: 'PreToolUse',
+      toolCall: {
+        name: 'write_file',
+        args: {
+          Path: '/repo/pipeline/cli/src/tgf_pipeline/compact.py',
+          Content: 'x = 1\n'.repeat(500),
+        },
+      },
+    });
+    expect(allowWrite).toEqual({ decision: 'allow' });
+
+    const allowTest = runHook('.agents/hooks/write-guard.mjs', {
+      hookEventName: 'PreToolUse',
+      toolCall: {
+        name: 'write_file',
+        args: {
+          Path: '/repo/pipeline/cli/tests/test_large.py',
+          Content: 'assert True\n'.repeat(600),
+        },
+      },
+    });
+    expect(allowTest).toEqual({ decision: 'allow' });
+  });
+
+  it('enforces pipeline-gate-guard tamper protection, dual approval locks, drift checks, and halt lockouts', () => {
+    const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'pipeline-gate-guard-'));
+    try {
+      const gameId = 'demo-game';
+      const gameRoot = path.join(tmpRepo, 'games', gameId);
+      const writeText = (rel, text) => {
+        const full = path.join(gameRoot, rel);
+        fs.mkdirSync(path.dirname(full), { recursive: true });
+        fs.writeFileSync(full, text, 'utf8');
+      };
+
+      writeText('rules/kb/clauses.json', '{"gameId":"demo-game","clauses":[]}\n');
+      writeText('rules/kb/ambiguities.json', '{"gameId":"demo-game","items":[]}\n');
+      writeText('assets/slots.json', '{"gameId":"demo-game","slots":[]}\n');
+      writeText('prototype/src/index.ts', 'export const proto = 1;\n');
+      writeText('app/src/index.ts', 'export const app = 1;\n');
+
+      const invokeGate = (name, targetPath, cwd = tmpRepo) =>
+        runHook('.agents/hooks/pipeline-gate-guard.mjs', {
+          hookEventName: 'PreToolUse',
+          cwd,
+          toolCall: { name, args: { Path: targetPath, Content: 'export {};\n' } },
+        });
+
+      // Rule 1: Direct write/edit to .pipeline-state.json is ALWAYS denied (absolute, relative, traversal)
+      for (const toolName of ['write_file', 'edit_file']) {
+        for (const stateTarget of [
+          path.join(gameRoot, '.pipeline-state.json'),
+          `games/${gameId}/.pipeline-state.json`,
+          `games/${gameId}/approval/../.pipeline-state.json`,
+        ]) {
+          const out = invokeGate(toolName, stateTarget);
+          expect(out.decision, `expected deny for ${toolName} ${stateTarget}`).toBe('deny');
+          expect(out.reason).toContain('tgf-pipeline');
+        }
+      }
+
+      // Non-gated paths & outside games/<id>/ are allowed before Gate #1 / Gate #2
+      for (const allowedTarget of [
+        `games/${gameId}/rules/kb/clauses.json`,
+        `games/${gameId}/assets/slots.json`,
+        `games/${gameId}/approval/phase-a-review.md`,
+        `games/${gameId}/prototype/src/index.ts`,
+        'games/AGENTS.md',
+        'packages/core/src/index.ts',
+      ]) {
+        expect(invokeGate('write_file', allowedTarget), `expected allow for ${allowedTarget}`).toEqual({
+          decision: 'allow',
+        });
+      }
+
+      // Rule 3 & 4: Without .pipeline-state.json, rules/src/** and app/** are denied
+      expect(invokeGate('write_file', `games/${gameId}/rules/src/engine.ts`).decision).toBe('deny');
+      expect(invokeGate('write_file', `games/${gameId}/app/src/index.ts`).decision).toBe('deny');
+      expect(invokeGate('edit_file', `games/${gameId}/app/package.json`).decision).toBe('deny');
+
+      // Unapproved Gate #1 denies rules/src/**
+      const statePath = path.join(gameRoot, '.pipeline-state.json');
+      const writeState = (obj) => fs.writeFileSync(statePath, `${JSON.stringify(obj, null, 2)}\n`, 'utf8');
+      writeState({
+        schemaVersion: 1,
+        gameId,
+        phase: 'A',
+        gate1: { approved: false, specHash: null },
+        gate2: { approved: false, prototypeHash: null },
+        fixLoop: { halted: false },
+      });
+      expect(invokeGate('write_file', `games/${gameId}/rules/src/engine.ts`).decision).toBe('deny');
+
+      // Valid Gate #1 allows rules/src/** while STILL denying app/** before Gate #2
+      const specHash = computeSpecHash(gameRoot);
+      const protoHash = computePrototypeHash(gameRoot);
+      writeState({
+        schemaVersion: 1,
+        gameId,
+        phase: 'B',
+        gate1: { approved: true, specHash },
+        gate2: { approved: false, prototypeHash: null },
+        fixLoop: { halted: false },
+      });
+      expect(invokeGate('write_file', `games/${gameId}/rules/src/engine.ts`)).toEqual({ decision: 'allow' });
+      expect(invokeGate('edit_file', `games/${gameId}/app/src/index.ts`).decision).toBe('deny');
+
+      // Drifted specHash denies rules/src/**
+      writeText('rules/kb/clauses.json', '{"gameId":"demo-game","clauses":[{"id":"C1"}]}\n');
+      const specDriftOut = invokeGate('write_file', `games/${gameId}/rules/src/engine.ts`);
+      expect(specDriftOut.decision).toBe('deny');
+      expect(specDriftOut.reason).toMatch(/specHash drift/i);
+
+      // Re-lock Gate #1 + approve Gate #2 -> allows both rules/src/** and app/**
+      const refreshedSpecHash = computeSpecHash(gameRoot);
+      writeState({
+        schemaVersion: 1,
+        gameId,
+        phase: 'C2',
+        gate1: { approved: true, specHash: refreshedSpecHash },
+        gate2: { approved: true, prototypeHash: protoHash },
+        fixLoop: { halted: false },
+      });
+      expect(invokeGate('write_file', `games/${gameId}/rules/src/engine.ts`)).toEqual({ decision: 'allow' });
+      expect(invokeGate('write_file', `games/${gameId}/app/src/index.ts`)).toEqual({ decision: 'allow' });
+
+      // Drifted prototypeHash denies app/** while rules/src/** remains allowed
+      writeText('prototype/src/index.ts', 'export const proto = 2;\n');
+      const protoDriftOut = invokeGate('write_file', `games/${gameId}/app/src/index.ts`);
+      expect(protoDriftOut.decision).toBe('deny');
+      expect(protoDriftOut.reason).toMatch(/prototypeHash drift/i);
+      expect(invokeGate('write_file', `games/${gameId}/rules/src/engine.ts`)).toEqual({ decision: 'allow' });
+
+      // Drifted specHash also denies app/** even when prototypeHash matches
+      const refreshedProtoHash = computePrototypeHash(gameRoot);
+      writeState({
+        schemaVersion: 1,
+        gameId,
+        phase: 'C2',
+        gate1: { approved: true, specHash: refreshedSpecHash },
+        gate2: { approved: true, prototypeHash: refreshedProtoHash },
+        fixLoop: { halted: false },
+      });
+      writeText('assets/slots.json', '{"gameId":"demo-game","slots":[{"slotId":"S1"}]}\n');
+      const appSpecDriftOut = invokeGate('write_file', `games/${gameId}/app/src/index.ts`);
+      expect(appSpecDriftOut.decision).toBe('deny');
+      expect(appSpecDriftOut.reason).toMatch(/specHash drift/i);
+
+      // Rule 2: fixLoop.halted === true denies ANY write inside games/<id>/**
+      const latestSpecHash = computeSpecHash(gameRoot);
+      writeState({
+        schemaVersion: 1,
+        gameId,
+        phase: 'C2',
+        gate1: { approved: true, specHash: latestSpecHash },
+        gate2: { approved: true, prototypeHash: refreshedProtoHash },
+        fixLoop: { halted: true, haltedReason: 'consecutive same failures (2)' },
+      });
+      for (const haltedTarget of [
+        `games/${gameId}/rules/kb/clauses.json`,
+        `games/${gameId}/assets/slots.json`,
+        `games/${gameId}/prototype/src/index.ts`,
+        `games/${gameId}/rules/src/engine.ts`,
+        `games/${gameId}/app/src/index.ts`,
+      ]) {
+        const out = invokeGate('write_file', haltedTarget);
+        expect(out.decision, `expected halt deny for ${haltedTarget}`).toBe('deny');
+        expect(out.reason).toContain('reset-fix-loop');
+      }
+
+      // Malformed .pipeline-state.json fails closed
+      fs.writeFileSync(statePath, '{not valid json', 'utf8');
+      expect(invokeGate('write_file', `games/${gameId}/rules/src/engine.ts`).decision).toBe('deny');
+      expect(invokeGate('write_file', `games/${gameId}/app/src/index.ts`).decision).toBe('deny');
+
+      // LF normalization, ignored dirs/files, AppleDouble, and symlink skipping parity checks
+      // Also cross-verify with Python tgf-pipeline hash on the synthetic game with CRLF & code-point sorting
+      fs.writeFileSync(path.join(tmpRepo, 'pnpm-workspace.yaml'), 'packages:\n  - games/*/*\n', 'utf8');
+      fs.writeFileSync(path.join(tmpRepo, 'AGENTS.md'), '# synthetic\n', 'utf8');
+      writeText('prototype/src/Z_file.ts', 'line1\r\nline2\r\n');
+      writeText('prototype/src/a_file.ts', 'line1\nline2\n');
+      const baselineProtoHash = computePrototypeHash(gameRoot);
+      writeText('prototype/src/Z_file.ts', 'line1\nline2\n');
+      expect(computePrototypeHash(gameRoot)).toBe(baselineProtoHash);
+      // Restore CRLF and add ignored/symlinked files and directories before cross-checking Python
+      writeText('prototype/src/Z_file.ts', 'line1\r\nline2\r\n');
+      writeText('prototype/src/dist/ignored.js', 'console.log(1);\n');
+      writeText('prototype/src/.DS_Store', 'junk');
+      writeText('prototype/src/._appledouble.ts', 'junk');
+      fs.symlinkSync(
+        path.join(gameRoot, 'prototype/src/a_file.ts'),
+        path.join(gameRoot, 'prototype/src/link_file.ts'),
+      );
+      fs.symlinkSync(
+        path.join(gameRoot, 'app/src'),
+        path.join(gameRoot, 'prototype/src/link_dir'),
+      );
+      expect(computePrototypeHash(gameRoot)).toBe(baselineProtoHash);
+
+      const uvBin = resolveExecutableOnPath('uv');
+      const synthPyRes = spawnSync(
+        uvBin,
+        [
+          'run',
+          '--offline',
+          '--project',
+          'pipeline/cli',
+          'tgf-pipeline',
+          '--repo-root',
+          tmpRepo,
+          'hash',
+          '--game',
+          gameId,
+          '--json',
+        ],
+        { cwd: process.cwd(), encoding: 'utf8' },
+      );
+      expect(
+        synthPyRes.status,
+        `synthetic tgf-pipeline hash failed: ${synthPyRes.stderr || synthPyRes.error?.message}`,
+      ).toBe(0);
+      const synthPyHashes = JSON.parse(synthPyRes.stdout);
+      expect(computeSpecHash(gameRoot)).toBe(synthPyHashes.specHash);
+      expect(computePrototypeHash(gameRoot)).toBe(synthPyHashes.prototypeHash);
+      expect(computeAppHash(gameRoot)).toBe(synthPyHashes.appHash);
+    } finally {
+      fs.rmSync(tmpRepo, { recursive: true, force: true });
+    }
+  }, 15_000);
+
+  it('matches Python tgf-pipeline SHA-256 hashes bit-for-bit on games/reference-duel and validates its approved state', () => {
+    const uvBin = resolveExecutableOnPath('uv');
+    const pyRes = spawnSync(
+      uvBin,
+      ['run', '--offline', '--project', 'pipeline/cli', 'tgf-pipeline', 'hash', '--game', 'reference-duel', '--json'],
+      { cwd: process.cwd(), encoding: 'utf8' },
+    );
+    expect(pyRes.status, `tgf-pipeline hash failed: ${pyRes.stderr || pyRes.error?.message}`).toBe(0);
+    const pyHashes = JSON.parse(pyRes.stdout);
+
+    const refGameDir = path.resolve(process.cwd(), 'games/reference-duel');
+    expect(computeSpecHash(refGameDir)).toBe(pyHashes.specHash);
+    expect(computePrototypeHash(refGameDir)).toBe(pyHashes.prototypeHash);
+    expect(computeAppHash(refGameDir)).toBe(pyHashes.appHash);
+
+    // Approved games/reference-duel/.pipeline-state.json allows editing rules/src and app/src,
+    // while still blocking direct mutation of .pipeline-state.json
+    expect(
+      evaluatePipelineGatePayload({
+        hookEventName: 'PreToolUse',
+        cwd: process.cwd(),
+        toolCall: {
+          name: 'edit_file',
+          args: { Path: 'games/reference-duel/rules/src/engine.ts', Target: 'a', Replacement: 'b' },
+        },
+      }),
+    ).toEqual({ decision: 'allow' });
+
+    expect(
+      runHook('.agents/hooks/pipeline-gate-guard.mjs', {
+        hookEventName: 'PreToolUse',
+        cwd: process.cwd(),
+        toolCall: {
+          name: 'edit_file',
+          args: {
+            Path: path.resolve(process.cwd(), 'games/reference-duel/app/src/index.ts'),
+            Target: 'a',
+            Replacement: 'b',
+          },
+        },
+      }),
+    ).toEqual({ decision: 'allow' });
+
+    expect(
+      runHook('.agents/hooks/pipeline-gate-guard.mjs', {
+        hookEventName: 'PreToolUse',
+        cwd: process.cwd(),
+        toolCall: {
+          name: 'edit_file',
+          args: { Path: 'games/reference-duel/.pipeline-state.json', Target: 'a', Replacement: 'b' },
+        },
+      }).decision,
+    ).toBe('deny');
+  }, 15_000);
 
   it('denies staging inputs/, data/, .worktrees/, *.local.*, or *.sqlite via git add and allows safe commands', () => {
     for (const cmd of [

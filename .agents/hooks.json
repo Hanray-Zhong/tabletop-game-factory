@@ -13,6 +13,20 @@
       }
     ]
   },
+  "pipeline-gate-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./hooks/pipeline-gate-guard.mjs",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
   "git-guard": {
     "PreToolUse": [
       {
