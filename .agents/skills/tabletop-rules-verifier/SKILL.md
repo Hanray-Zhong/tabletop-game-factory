@@ -1,12 +1,12 @@
 ---
 name: tabletop-rules-verifier
-description: 默认禁用，仅在用户当前会话显式点名授权时启用。指导阶段 B 基于审批门 #1 锁定的规则库，以 TDD 方式实现纯确定性规则引擎、全条款测试、千局 Fuzz、4 套标准剧本与阶段 B 门禁校验。
+description: 流水线阶段 B 自动启用（遵循 AGENTS.md 与 ai-workflow-spec.md §1.2）。指导阶段 B 基于审批门 #1 锁定的规则库，以 TDD 方式实现纯确定性规则引擎、全条款测试、千局 Fuzz、4 套标准剧本与阶段 B 门禁校验。
 ---
 
 # 阶段 B：确定性规则引擎与全量验证（项目 Skill）
 
-> **最高授权铁律**：
-> 1. 遵循全局规则、`AGENTS.md` 与 [ai-workflow-spec.md](../../../docs/standards/ai-workflow-spec.md) §1.2，本 Skill **默认禁用，仅在用户当前会话显式点名授权时启用**。
+> **治理与安全铁律**：
+> 1. 遵循 `AGENTS.md` 与 [ai-workflow-spec.md](../../../docs/standards/ai-workflow-spec.md) §1.2，本 Skill 在流水线阶段 B **由工作流自动启用**；遇到复杂卡牌/触发栈或策略 Bot 时可按需读取白名单全局 Skill（`card-game`、`ai-behavior-trees-utility-ai` / `game-ai`，若环境已安装），但须严格服从 `packages/core` 确定性与三层红线。
 > 2. 严禁篡改 `games/<game-id>/.pipeline-state.json` 或绕过审批门 #1；严禁删改断言或放宽覆盖率来换取绿灯。
 > 3. **触发熔断（`halted: true`）后必须立即停止修改并移交人工裁定**。
 

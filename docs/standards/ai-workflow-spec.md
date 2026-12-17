@@ -15,10 +15,22 @@
 5. 按需规则 `.agents/rules/*.md`（`trigger: model_decision` 渐进披露）；
 6. 项目与内置 Skills（`.agents/skills/*/SKILL.md`）。
 
-### 1.2 Skill 显式授权铁律
-- 所有项目内及全局 Skills（含 `.agents/skills/browser-playtest/SKILL.md`）与 `/browser` **默认禁用**；
-- 仅在用户当前任务中**明确点名授权**时，才允许读取对应 `SKILL.md` 或按其流程执行；
-- 任务内容与某个 Skill 描述匹配、或此前任务使用过，均不构成当前任务的授权。
+### 1.2 分层 Skill 与高权限自治策略（项目级覆盖个人全局默认）
+依据项目根宪章 [AGENTS.md](../../AGENTS.md) 的最高项目级优先级，本仓库将能力明确划分为「工作流自动按需启用」与「严格显式授权启用」两层：
+
+1. **自动按需启用（工作流自治，无需每次点名授权）**：
+   - **5 个本仓流水线内部 Skill**：`rulebook-to-spec`、`tabletop-rules-verifier`、`tabletop-interactive-prototype`、`asset-contract-and-mock`、`tabletop-ui-smoke-test`（全流程受 `pipeline/cli/` 状态机、双审批锁与熔断器强约束）；
+   - **Web/桌游领域白名单全局 Skill（13 项，可选优雅降级）**：若当前运行环境已安装对应全局 Skill，工作流可在命中对应子任务时按需读取，未安装时按仓库规范正常执行；其优先级**严格低于**本仓 `AGENTS.md`、三层解耦、1A 去主题与 `mountApp()` 契约：
+     - Web 2D/3D 渲染栈（阶段 C2 按审批门 #1 选型择一加载）：`pixijs-rendering`、`phaser-core`、`threejs-scene-setup`、`threejs-gltf-loading`、`threejs-materials-lighting`；
+     - 桌游核心机制与表现体验（阶段 B/C2 按需）：`card-game`、`game-feel`、`game-ui-ux`、`camera-systems`、`performance-optimization`；
+     - 专项增强（仅当该款桌游涉及对应需求时加载）：`audio-design`、`shader-programming`、`ai-behavior-trees-utility-ai`（及 `game-ai`）；
+   - **Worktree 开发态自治动作**：任务启动后，Agent 可在独立 `.worktrees/<slug>` 内自动执行依赖安装、构建、测试、Playwright、门禁校验、`run_workflow` 分片并行及分阶段本地 `git commit`（严禁触碰 `main` 或静默推送）。
+2. **严格默认禁用（仅在用户当前任务显式授权时启用）**：
+   - `/browser`（内置浏览器子代理）与项目 Skill [browser-playtest](../../.agents/skills/browser-playtest/SKILL.md)；
+   - 原生 `/swarm` 多代理群协作；
+   - 阶段 A 可选联网检索补录（见 §3.3）；
+   - 其余一切未列入上述白名单的全局/第三方 Skill（含 `router`、`create-game-assets`、`prototype-fast`、`game-docs`、`save-systems`、`game-jam` 及非 Web 引擎技能），防止跨引擎误加载或触碰 1A 红线；
+   - 3 道人工审批门（Gate #1/#2/#3）与 `git push` / 远端变更 / 破坏性 Git 操作。
 
 ---
 
@@ -42,7 +54,7 @@
 - **标准语言**：所有面向用户的界面文案与默认中性规则/槽位文本均以**简体中文（`zh-CN`）**为准，强制通过强类型 i18n 字典或 `StringResolver` 获取，暂不提供多语言切换 UI。
 - **代码规模**：手工维护的源代码文件不得超过 **500 物理行**（测试、文档、配置/数据、锁文件除外），按职责高内聚拆分，禁止无边界的机械拆分。
 - **TDD 与实证交付**：行为改动必须先写失败测试（RED）再实现最小代码（GREEN）；禁止未实际运行命令就宣称通过；任何启动过测试服务器或浏览器的任务必须在结束前核验零残留子进程。
-- **最小改动与 Git 纪律**：仅修改与当前任务直接相关的文件；未经用户明确授权不执行 `git commit`、`push`、改写历史或破坏性重置。
+- **最小改动与 Git 纪律**：仅修改与当前任务直接相关的文件；流水线执行期间允许在独立 `.worktrees/<slug>` 内自动做分阶段本地提交，但合并回 `main` 后执行 `git push`、改写历史或破坏性重置均须用户明确授权。
 
 ---
 

@@ -772,16 +772,16 @@ describe('Antigravity native harness hooks', () => {
     }
   });
 
-  it('requires all 6 project skills under .agents/skills/ with valid frontmatter, explicit-auth rule, and <= 180 lines', () => {
-    const requiredSkills = [
-      'browser-playtest',
+  it('requires all 6 project skills under .agents/skills/ with valid frontmatter, tiered auth rules, and <= 180 lines', () => {
+    const explicitAuthSkills = ['browser-playtest'];
+    const autoPipelineSkills = [
       'rulebook-to-spec',
       'tabletop-rules-verifier',
       'tabletop-interactive-prototype',
       'asset-contract-and-mock',
       'tabletop-ui-smoke-test',
     ];
-    for (const skillName of requiredSkills) {
+    for (const skillName of [...explicitAuthSkills, ...autoPipelineSkills]) {
       const skillPath = `.agents/skills/${skillName}/SKILL.md`;
       expect(fs.existsSync(skillPath), `${skillPath} must exist`).toBe(true);
       const skillText = fs.readFileSync(skillPath, 'utf8');
@@ -790,12 +790,27 @@ describe('Antigravity native harness hooks', () => {
       expect(fmMatch, `${skillPath} must contain YAML frontmatter`).not.toBeNull();
       expect(fmMatch[1]).toMatch(new RegExp(`^name:\\s*${skillName}\\s*$`, 'm'));
       expect(fmMatch[1]).toMatch(/^description:\s*.+/m);
-      expect(skillText).toMatch(/默认禁用/);
-      expect(skillText).toMatch(/显式.*授权|明确.*授权/);
+
+      if (explicitAuthSkills.includes(skillName)) {
+        expect(skillText).toMatch(/默认禁用/);
+        expect(skillText).toMatch(/显式.*授权|明确.*授权/);
+      } else {
+        expect(skillText).toMatch(/自动启用/);
+        expect(skillText).toContain('ai-workflow-spec.md');
+      }
 
       const physicalLines = skillText.replace(/\r?\n$/, '').split(/\r?\n/);
       expect(physicalLines.length, `${skillPath} must be <= 180 lines`).toBeLessThanOrEqual(180);
     }
+
+    const workflowSpec = fs.readFileSync('docs/standards/ai-workflow-spec.md', 'utf8');
+    expect(workflowSpec).toContain('pixijs-rendering');
+    expect(workflowSpec).toContain('threejs-scene-setup');
+    expect(workflowSpec).toContain('card-game');
+    expect(workflowSpec).toContain('game-feel');
+    expect(workflowSpec).toContain('game-ui-ux');
+    expect(workflowSpec).toContain('/browser');
+    expect(workflowSpec).toContain('/swarm');
 
     const pipelineAgentsPath = 'pipeline/AGENTS.md';
     expect(fs.existsSync(pipelineAgentsPath), `${pipelineAgentsPath} must exist`).toBe(true);

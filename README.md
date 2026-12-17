@@ -59,7 +59,7 @@ tabletop-game-factory/
 ├── .agents/
 │   ├── hooks/               # write-guard、pipeline-gate-guard、git-guard、stop-process-guard
 │   ├── rules/               # model_decision 按需披露规则（1A 去主题化、三层边界）
-│   └── skills/              # 6 个默认禁用、仅显式点名授权启用的领域 Skills
+│   └── skills/              # 5 个流水线阶段自动启用 Skills + 1 个显式授权 browser-playtest Skill
 ├── docs/
 │   ├── standards/           # 四大正式工程与验收规范
 │   └── superpowers/         # 已批准的设计方案与实施计划归档

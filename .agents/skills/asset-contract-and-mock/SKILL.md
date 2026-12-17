@@ -1,12 +1,12 @@
 ---
 name: asset-contract-and-mock
-description: 默认禁用，仅在用户当前会话显式点名授权时启用。指导阶段 C2 资源层核验 13 类 2D/3D slots.json 契约、实现零 React 程序化占位与槽位预览挂载，并验证 3 套合成 Mock .tgp 包与 1A 版权隔离。
+description: 流水线阶段 C2 自动启用（遵循 AGENTS.md 与 ai-workflow-spec.md §1.2）。指导阶段 C2 资源层核验 13 类 2D/3D slots.json 契约、实现零 React 程序化占位与槽位预览挂载，并验证 3 套合成 Mock .tgp 包与 1A 版权隔离。
 ---
 
 # 阶段 C2 资源层：13 类槽位契约、占位渲染与合成测试包（项目 Skill）
 
-> **最高授权铁律**：
-> 1. 遵循全局规则、`AGENTS.md` 与 [ai-workflow-spec.md](../../../docs/standards/ai-workflow-spec.md) §1.2，本 Skill **默认禁用，仅在用户当前会话显式点名授权时启用**。
+> **治理与安全铁律**：
+> 1. 遵循 `AGENTS.md` 与 [ai-workflow-spec.md](../../../docs/standards/ai-workflow-spec.md) §1.2，本 Skill 在流水线阶段 C2 **由工作流自动启用**；严禁自动调用 `create-game-assets` 向仓库生成正式位图或商业美术。
 > 2. 严禁向 `games/<game-id>/assets/` 放入任何静态图片、PDF、`.glb`/`.gltf` 模型或商业原版名称；全部测试资源必须由程序化占位或合成包动态生成。
 
 ## 核心依据

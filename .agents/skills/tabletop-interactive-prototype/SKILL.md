@@ -1,12 +1,12 @@
 ---
 name: tabletop-interactive-prototype
-description: 默认禁用，仅在用户当前会话显式点名授权时启用。指导阶段 C1 构建挂载于 /prototype/:gameId 的极简灰盒交互原型、执行原型单测与阶段 C1 门禁，并移交人工审批门 #2。
+description: 流水线阶段 C1 自动启用（遵循 AGENTS.md 与 ai-workflow-spec.md §1.2）。指导阶段 C1 构建挂载于 /prototype/:gameId 的极简灰盒交互原型、执行原型单测与阶段 C1 门禁，并移交人工审批门 #2。
 ---
 
 # 阶段 C1：灰盒可交互原型与审批门 #2 移交（项目 Skill）
 
-> **最高授权铁律**：
-> 1. 遵循全局规则、`AGENTS.md` 与 [ai-workflow-spec.md](../../../docs/standards/ai-workflow-spec.md) §1.2，本 Skill **默认禁用，仅在用户当前会话显式点名授权时启用**。
+> **治理与安全铁律**：
+> 1. 遵循 `AGENTS.md` 与 [ai-workflow-spec.md](../../../docs/standards/ai-workflow-spec.md) §1.2，本 Skill 在流水线阶段 C1 **由工作流自动启用**。
 > 2. 阶段 C1 原型仅用于验证规则手感与信息布局，**严禁在 `prototype/` 中私写或复写规则裁决逻辑**，且**严禁自行签核审批门 #2**。
 > 3. 若需使用 `/browser` 进行实机点玩，必须额外获得用户在当前会话的显式授权。
 

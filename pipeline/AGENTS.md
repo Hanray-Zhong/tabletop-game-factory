@@ -16,7 +16,7 @@
 - **1A 零泄露与联网隔离**：严禁把 `inputs/` 中的原版规则文本、专有名词、页图或外部检索 URL 写入 `games/`；联网补录原始查询词与 URL 仅存 `data/pipeline/<id>/web-research.local.json`，`check-copyright` 在阶段 A 入库与阶段 B/C/D 门禁中强制按映射回溯私有输入目录查重。
 - **单文件 ≤ 500 物理行**：`pipeline/cli/src/**` 下全部手工源码不得超过 500 物理行，高内聚按职责拆分。
 
-## 3. Antigravity 编排与 `/swarm` 边界
+## 3. Antigravity 编排与高权限边界
 
-- 常规与中大型桌游默认使用 `.agents/skills/` 中经用户显式授权的领域 Skill 与 `pipeline/antigravity/workflows/` 并发模板（页数 ≥ 16 或实体 ≥ 30 时分片并行）。
-- 严禁 CLI 或 Agent 静默自启 `/swarm`；仅在 `approval/phase-a-review.md` 给出人工参考建议，需用户显式触发。
+- 常规与中大型桌游由工作流自动按阶段调用 5 个本仓流水线 Skill、白名单 Web/桌游领域 Skill（见 `docs/standards/ai-workflow-spec.md` §1.2）及 `pipeline/antigravity/workflows/` 并发模板（页数 ≥ 16 或实体 ≥ 30 时分片并行），并在独立 Worktree 内自动执行验证与分阶段本地提交。
+- 严禁 CLI 或 Agent 静默自启 `/browser`（含 `browser-playtest`）、`/swarm` 或阶段 A 联网查询；`/swarm` 仅在 `approval/phase-a-review.md` 给出人工参考建议，须用户显式触发。

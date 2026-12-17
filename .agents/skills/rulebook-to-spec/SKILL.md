@@ -1,12 +1,12 @@
 ---
 name: rulebook-to-spec
-description: 默认禁用，仅在用户当前会话显式点名授权时启用。指导阶段 A 将规则书与配件源解析为 1A 去主题化的 clauses/ambiguities/slots 与选型草案，经 CLI 校验入库并移交审批门 #1。
+description: 流水线阶段 A 自动启用（遵循 AGENTS.md 与 ai-workflow-spec.md §1.2）。指导阶段 A 将规则书与配件源解析为 1A 去主题化的 clauses/ambiguities/slots 与选型草案，经 CLI 校验入库并移交审批门 #1。
 ---
 
 # 阶段 A：规则解析、去主题化与选型工作流（项目 Skill）
 
-> **最高授权铁律**：
-> 1. 遵循全局规则、`AGENTS.md` 与 [ai-workflow-spec.md](../../../docs/standards/ai-workflow-spec.md) §1.2，本 Skill **默认禁用，仅在用户当前会话显式点名授权时启用**。
+> **治理与安全铁律**：
+> 1. 遵循 `AGENTS.md` 与 [ai-workflow-spec.md](../../../docs/standards/ai-workflow-spec.md) §1.2，本 Skill 在流水线阶段 A **由工作流自动启用**；但阶段 A 可选联网检索与 `/swarm` 仍维持**默认禁用，仅用户显式授权时启用**。
 > 2. 严格执行 [copyright-and-detheming.md](../../../.agents/rules/copyright-and-detheming.md)：所有可入库产出物**严禁**出现商业桌游/平台名称、原版专有名词、原书原句或本机绝对路径。
 > 3. **严禁越权放行审批门 #1**，也严禁在未获用户显式 `/swarm` 指令时自启 `/swarm`。
 

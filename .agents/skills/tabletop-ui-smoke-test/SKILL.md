@@ -1,12 +1,12 @@
 ---
 name: tabletop-ui-smoke-test
-description: 默认禁用，仅在用户当前会话显式点名授权时启用。指导阶段 C2 实现 1B 全视口游戏应用、Playwright 六场景族截图、原生多模态视觉评审、run-gate 门禁与阶段 D 缺陷回流。
+description: 流水线阶段 C2/D 自动启用（遵循 AGENTS.md 与 ai-workflow-spec.md §1.2）。指导阶段 C2 实现 1B 全视口游戏应用、Playwright 六场景族截图、原生多模态视觉评审、run-gate 门禁与阶段 D 缺陷回流。
 ---
 
 # 阶段 C2 / 阶段 D：1B 全视口应用、Playwright 与视觉验收（项目 Skill）
 
-> **最高授权铁律**：
-> 1. 遵循全局规则、`AGENTS.md` 与 [ai-workflow-spec.md](../../../docs/standards/ai-workflow-spec.md) §1.2，本 Skill **默认禁用，仅在用户当前会话显式点名授权时启用**。
+> **治理与安全铁律**：
+> 1. 遵循 `AGENTS.md` 与 [ai-workflow-spec.md](../../../docs/standards/ai-workflow-spec.md) §1.2，本 Skill 在流水线阶段 C2/D **由工作流自动启用**；可按审批门 #1 选定的渲染栈按需读取白名单全局 Skill（`pixijs-rendering` / `phaser-core` / `threejs-*` + `game-feel` / `game-ui-ux` / `camera-systems` / `performance-optimization` / `audio-design` / `shader-programming`，若环境已安装），但须严格服从 `mountApp()` 与 1A/1B 规范。
 > 2. 需启动 `/browser` 实机复核时，**必须另获用户显式授权**后方可启用 [browser-playtest](../browser-playtest/SKILL.md)。
 > 3. 严禁未过 Gate #2 写入 `app/`、严禁篡改 `.pipeline-state.json` 或伪造 `visual-review.json` 截图哈希。
 
