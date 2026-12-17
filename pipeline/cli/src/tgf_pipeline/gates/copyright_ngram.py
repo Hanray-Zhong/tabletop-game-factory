@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-import pymupdf
+import pypdfium2 as pdfium
 
 CJK_SHINGLE_LEN = 18
 LATIN_SHINGLE_LEN = 10
@@ -141,8 +141,22 @@ def extract_latin_runs_with_lines(text: str) -> list[list[tuple[str, int]]]:
 def _extract_file_text(file_path: Path) -> str:
     suffix = file_path.suffix.lower()
     if suffix == ".pdf":
-        with pymupdf.open(file_path) as doc:
-            return "\n".join(page.get_text("text") for page in doc)
+        doc = pdfium.PdfDocument(str(file_path))
+        try:
+            chunks: list[str] = []
+            for idx in range(len(doc)):
+                page = doc[idx]
+                try:
+                    textpage = page.get_textpage()
+                    try:
+                        chunks.append(textpage.get_text_range().replace("\r\n", "\n"))
+                    finally:
+                        textpage.close()
+                finally:
+                    page.close()
+            return "\n".join(chunks)
+        finally:
+            doc.close()
     return file_path.read_text(encoding="utf-8", errors="replace")
 
 

@@ -6,11 +6,18 @@ build-backend = "hatchling.build"
 name = "tgf-pipeline"
 version = "0.1.0"
 description = "Deterministic CLI for Tabletop Game Factory five-stage automation pipeline"
+license = "MIT"
 requires-python = ">=3.13,<3.14"
 dependencies = [
+  "pillow>=11,<13",
   "pydantic>=2.10,<3",
-  "pymupdf>=1.25,<2",
+  "pypdfium2>=4.30,<6",
 ]
+
+[project.urls]
+Homepage = "https://github.com/Hanray-Zhong/tabletop-game-factory"
+Repository = "https://github.com/Hanray-Zhong/tabletop-game-factory"
+Issues = "https://github.com/Hanray-Zhong/tabletop-game-factory/issues"
 
 [project.scripts]
 tgf-pipeline = "tgf_pipeline.main:cli_main"

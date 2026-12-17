@@ -7,8 +7,8 @@ import json
 import subprocess
 from pathlib import Path
 
-import pymupdf
 import pytest
+from pdf_fixture import write_synthetic_pdf
 from pydantic import ValidationError
 
 from tgf_pipeline.gates.copyright import CopyrightReport, run_copyright_check
@@ -136,18 +136,7 @@ def _write_prototype_src(paths: GamePaths, content: str = "export const proto = 
 
 
 def _create_pdf_with_text(pdf_path: Path, lines: list[str]) -> None:
-    pdf_path.parent.mkdir(parents=True, exist_ok=True)
-    doc = pymupdf.open()
-    page = doc.new_page()
-    top = 48.0
-    for line in lines:
-        has_non_ascii = any(ord(ch) > 127 for ch in line)
-        fontname = "china-s" if has_non_ascii else "helv"
-        rect = pymupdf.Rect(40, top, 555, top + 90)
-        page.insert_textbox(rect, line, fontname=fontname, fontsize=11)
-        top += 96.0
-    doc.save(pdf_path)
-    doc.close()
+    write_synthetic_pdf(pdf_path, ["\n".join(lines)])
 
 
 def _make_visual_report(

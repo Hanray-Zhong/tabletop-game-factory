@@ -6,8 +6,8 @@ import json
 from pathlib import Path
 from typing import Any
 
-import pymupdf
 import pytest
+from pdf_fixture import write_synthetic_pdf, write_synthetic_png
 
 from tgf_pipeline.main import cli_main
 from tgf_pipeline.paths import GamePaths
@@ -21,27 +21,19 @@ def _run_json(capsys: pytest.CaptureFixture[str], argv: list[str]) -> tuple[int,
 
 
 def _create_synthetic_pdf(pdf_path: Path) -> None:
-    pdf_path.parent.mkdir(parents=True, exist_ok=True)
-    doc = pymupdf.open()
-    p1 = doc.new_page(width=400, height=500)
-    p1.insert_text(
-        (36, 60),
-        "Synthetic Rulebook Page 1\nSetup: each player starts with 10 health and 3 cards.",
+    write_synthetic_pdf(
+        pdf_path,
+        [
+            "Synthetic Rulebook Page 1\nSetup: each player starts with 10 health and 3 cards.",
+            "Synthetic Rulebook Page 2\nPlay cards to deal damage or gain shield until 0 health.",
+        ],
+        width=400,
+        height=500,
     )
-    p2 = doc.new_page(width=400, height=500)
-    p2.insert_text(
-        (36, 60),
-        "Synthetic Rulebook Page 2\nPlay cards to deal damage or gain shield until 0 health.",
-    )
-    doc.save(pdf_path)
-    doc.close()
 
 
 def _create_synthetic_png(png_path: Path, width: int = 320, height: int = 200) -> None:
-    png_path.parent.mkdir(parents=True, exist_ok=True)
-    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, width, height), False)
-    pix.clear_with(24)
-    pix.save(png_path)
+    write_synthetic_png(png_path, width, height)
 
 
 def _build_draft(game_id: str, *, leak_term: bool = False) -> dict[str, Any]:

@@ -8,8 +8,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-import pymupdf
 import pytest
+from pdf_fixture import write_synthetic_pdf, write_synthetic_png
 
 from tgf_pipeline.paths import GamePaths, resolve_repo_root
 from tgf_pipeline.phase_a import (
@@ -37,22 +37,11 @@ def _make_fake_repo(tmp_path: Path, game_id: str = "synth-game") -> tuple[Path, 
 
 
 def _create_synthetic_pdf(pdf_path: Path, page_texts: list[str]) -> None:
-    pdf_path.parent.mkdir(parents=True, exist_ok=True)
-    doc = pymupdf.open()
-    try:
-        for text in page_texts:
-            page = doc.new_page(width=595, height=842)
-            page.insert_text((72, 72), text, fontsize=12)
-        doc.save(str(pdf_path))
-    finally:
-        doc.close()
+    write_synthetic_pdf(pdf_path, page_texts)
 
 
 def _create_synthetic_png(png_path: Path, width: int, height: int) -> None:
-    png_path.parent.mkdir(parents=True, exist_ok=True)
-    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, width, height), False)
-    pix.clear_with(180)
-    pix.save(str(png_path))
+    write_synthetic_png(png_path, width, height, color=(180, 180, 180))
 
 
 def _make_valid_draft_dict(

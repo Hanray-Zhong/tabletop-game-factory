@@ -8,7 +8,8 @@ import re
 from pathlib import Path
 from typing import Any
 
-import pymupdf
+import pypdfium2 as pdfium
+from PIL import Image
 
 from tgf_pipeline.paths import GamePaths
 from tgf_pipeline.state.store import atomic_write_text
@@ -46,14 +47,9 @@ def _list_supported_files(subdir: Path, allowed_exts: frozenset[str]) -> list[Pa
 
 
 def _read_image_dimensions(image_path: Path) -> tuple[int, int]:
-    """Read exact pixel width and height using PyMuPDF Pixmap with document fallback."""
-    try:
-        pixmap = pymupdf.Pixmap(str(image_path))
-        width, height = int(pixmap.width), int(pixmap.height)
-    except Exception:
-        with pymupdf.open(str(image_path)) as doc:
-            rect = doc[0].rect
-            width, height = max(1, round(rect.width)), max(1, round(rect.height))
+    """Read exact pixel width and height using Pillow."""
+    with Image.open(image_path) as img:
+        width, height = int(img.width), int(img.height)
     if width <= 0 or height <= 0:
         raise ValueError(f"Invalid image dimensions ({width}x{height}) for {image_path}")
     return width, height
@@ -83,31 +79,52 @@ def _prepare_rulebook(
         if suffix == ".pdf":
             stem_prefix = _unique_stem_prefix(file_path.stem, used_stems)
             rendered_paths: list[str] = []
-            with pymupdf.open(str(file_path)) as doc:
+            scale = dpi / 72.0
+            doc = pdfium.PdfDocument(str(file_path))
+            try:
                 page_count = len(doc)
                 for idx in range(page_count):
-                    page = doc.load_page(idx)
-                    page_num = idx + 1
-                    pixmap = page.get_pixmap(dpi=dpi)
-                    out_path = pages_dir / f"{stem_prefix}-p{page_num:03d}.png"
-                    pixmap.save(str(out_path))
-                    rel_png = _rel_posix(out_path, paths.repo_root)
-                    rendered_paths.append(rel_png)
+                    page = doc[idx]
+                    try:
+                        page_num = idx + 1
+                        bitmap = page.render(scale=scale)
+                        try:
+                            pil_img = bitmap.to_pil()
+                            try:
+                                out_path = pages_dir / f"{stem_prefix}-p{page_num:03d}.png"
+                                pil_img.save(out_path, format="PNG")
+                                width, height = int(pil_img.width), int(pil_img.height)
+                            finally:
+                                pil_img.close()
+                        finally:
+                            bitmap.close()
+                        rel_png = _rel_posix(out_path, paths.repo_root)
+                        rendered_paths.append(rel_png)
 
-                    text = page.get_text("text").strip()
-                    pages_text.append(
-                        {
-                            "globalPage": len(pages_text) + 1,
-                            "sourceFile": rel_source,
-                            "sourceKind": "pdf",
-                            "pageNumber": page_num,
-                            "imagePath": rel_png,
-                            "width": int(pixmap.width),
-                            "height": int(pixmap.height),
-                            "text": text,
-                            "charCount": len(text),
-                        }
-                    )
+                        textpage = page.get_textpage()
+                        try:
+                            text = (
+                                textpage.get_text_range().replace("\r\n", "\n").strip()
+                            )
+                        finally:
+                            textpage.close()
+                        pages_text.append(
+                            {
+                                "globalPage": len(pages_text) + 1,
+                                "sourceFile": rel_source,
+                                "sourceKind": "pdf",
+                                "pageNumber": page_num,
+                                "imagePath": rel_png,
+                                "width": width,
+                                "height": height,
+                                "text": text,
+                                "charCount": len(text),
+                            }
+                        )
+                    finally:
+                        page.close()
+            finally:
+                doc.close()
             manifest_entries.append(
                 {
                     "path": rel_source,
