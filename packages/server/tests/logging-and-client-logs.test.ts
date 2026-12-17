@@ -483,17 +483,34 @@ describe('POST /api/client-logs security, validation, redaction & rate limit', (
     expect(overReqRes.status).toBe(429);
     expect(await overReqRes.json()).toMatchObject({ code: 'RATE_LIMITED' });
 
-    // Advancing past windowMs resets budget
+    // Advancing past windowMs resets budget and preserves client-recorded HostDiagnosticLogEntry requestId safely
     nowMs += 61_000;
     const afterWindowRes = await fetch(`${baseUrl}/api/client-logs`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         clientSessionId: 'cs_guest_1',
-        entries: [{ level: 'info', event: 'after.window', message: 'ok' }],
+        entries: [
+          {
+            ts: '2026-12-17T09:01:01.000Z',
+            level: 'error',
+            source: 'client',
+            event: 'api.failed',
+            message: 'HostDiagnosticLogEntry carrying prior requestId',
+            clientSessionId: 'cs_guest_1',
+            requestId: 'req_prev_api_fail',
+            gameId: 'reference-duel',
+            roomCode: 'RM42XY',
+            playerId: 'p1',
+            errorCode: 'HTTP_500',
+          },
+        ],
       }),
     });
     expect(afterWindowRes.status).toBe(202);
+    const afterReqId = afterWindowRes.headers.get('x-request-id');
+    expect(afterReqId).toMatch(/^req_[0-9a-f]{12}$/);
+    expect(await afterWindowRes.json()).toEqual({ accepted: 1, requestId: afterReqId });
 
     // Verify client-2026-12-17.jsonl contents and redaction
     const clientJsonl = await fs.readFile(path.join(logsDir, 'client-2026-12-17.jsonl'), 'utf8');
@@ -519,6 +536,15 @@ describe('POST /api/client-logs security, validation, redaction & rate limit', (
     expect(typeof lines[0]?.receivedAt).toBe('string');
     expect(lines[1]?.source).toBe('client');
     expect(lines[3]?.source).toBe('playtest');
+    expect(lines[4]).toMatchObject({
+      requestId: afterReqId,
+      clientSessionId: 'cs_guest_1',
+      gameId: 'reference-duel',
+      roomCode: 'RM42XY',
+      playerId: 'p1',
+      errorCode: 'HTTP_500',
+      meta: { clientRequestId: 'req_prev_api_fail' },
+    });
   });
 });
 
@@ -748,7 +774,15 @@ describe('Full-stack HTTP/Auth/S2/WS instrumentation & zero-leakage (Review Focu
     const entries = serverLogRaw
       .trim()
       .split('\n')
-      .map((line) => JSON.parse(line) as { event: string; requestId?: string; roomCode?: string });
+      .map(
+        (line) =>
+          JSON.parse(line) as {
+            event: string;
+            requestId?: string;
+            roomCode?: string;
+            gameId?: string;
+          },
+      );
     const events = new Set(entries.map((entry) => entry.event));
 
     for (const expectedEvent of [
@@ -768,12 +802,16 @@ describe('Full-stack HTTP/Auth/S2/WS instrumentation & zero-leakage (Review Focu
       'room.select_game',
       'room.join',
       'room.start',
+      'room.action',
       'room.action_rejected',
       'room.reconnect',
       'room.game_over',
     ]) {
       expect(events.has(expectedEvent), `Missing server log event "${expectedEvent}"`).toBe(true);
     }
+
+    const rejectedEntry = entries.find((entry) => entry.event === 'room.action_rejected');
+    expect(rejectedEntry?.gameId).toBe('reference-duel');
 
     const regEntry = entries.find((entry) => entry.event === 'auth.register');
     expect(regEntry?.requestId).toBe(regReqId);
@@ -860,5 +898,32 @@ describe('GET /health playtestScenariosEnabled flag', () => {
     activeServers.push(customCli);
     expect(customCli.logger.getLogsDir()).toBe(path.resolve(customLogDir));
     await expect(fs.access(path.join(customLogDir, 'server-2020-01-01.jsonl'))).rejects.toThrow();
+
+    // Custom options.env without LOG_DIR/LOG_RETENTION_DAYS does not leak global process.env
+    const isolatedDataDir = await makeTempDir('factory-cli-isolated-');
+    const isolatedLogsDir = path.join(isolatedDataDir, 'logs');
+    await fs.mkdir(isolatedLogsDir, { recursive: true });
+    const fiveDaysAgo = new Date(Date.now() - 5 * 86_400_000).toISOString().slice(0, 10);
+    const recentLogFile = path.join(isolatedLogsDir, `server-${fiveDaysAgo}.jsonl`);
+    await fs.writeFile(recentLogFile, '{"keep":true}\n', 'utf8');
+
+    const prevLogDir = process.env.LOG_DIR;
+    const prevRetention = process.env.LOG_RETENTION_DAYS;
+    process.env.LOG_DIR = await makeTempDir('factory-global-leak-');
+    process.env.LOG_RETENTION_DAYS = '1';
+    try {
+      const isolatedCli = await startCliServer({
+        env: { PORT: '0', HOST: '127.0.0.1', STATIC_DIR: '', DATA_DIR: isolatedDataDir },
+        registerSignalHandlers: false,
+      });
+      activeServers.push(isolatedCli);
+      expect(isolatedCli.logger.getLogsDir()).toBe(isolatedLogsDir);
+      await expect(fs.access(recentLogFile)).resolves.toBeUndefined();
+    } finally {
+      if (prevLogDir === undefined) delete process.env.LOG_DIR;
+      else process.env.LOG_DIR = prevLogDir;
+      if (prevRetention === undefined) delete process.env.LOG_RETENTION_DAYS;
+      else process.env.LOG_RETENTION_DAYS = prevRetention;
+    }
   });
 });

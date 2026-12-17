@@ -291,9 +291,11 @@ export function createWsMessageHandler(deps: WsMessageHandlerDeps) {
           return;
         }
         if (res.kind === 'rejected') {
+          const roomGameId = roomManager.getRoomState(session.roomCode)?.gameId ?? undefined;
           logRoomEvent(logger, {
             event: 'room.action_rejected',
             roomCode: session.roomCode,
+            gameId: roomGameId,
             playerId: session.playerId,
             errorCode: res.rejected.clauseId,
             message: res.rejected.reason,

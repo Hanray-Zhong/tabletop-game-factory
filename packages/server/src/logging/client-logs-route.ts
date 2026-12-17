@@ -33,6 +33,7 @@ const ClientLogEntrySchema = z
     message: z.string().max(2048),
     ts: z.string().max(64).optional(),
     clientSessionId: z.string().trim().min(1).max(128).optional(),
+    requestId: z.string().trim().min(1).max(128).optional(),
     gameId: z.string().trim().min(1).max(64).optional(),
     roomCode: z.string().trim().min(1).max(16).optional(),
     playerId: z.string().trim().min(1).max(64).optional(),
@@ -218,6 +219,10 @@ export async function handleClientLogsRoutes(
       typeof entry.ts === 'string' && Number.isFinite(Date.parse(entry.ts))
         ? entry.ts
         : receivedAt;
+    const meta =
+      entry.requestId && entry.requestId !== ctx.requestId
+        ? { ...(entry.meta ?? {}), clientRequestId: entry.requestId }
+        : entry.meta;
 
     ctx.logger?.logClient({
       ts: normalizedTs,
@@ -233,7 +238,7 @@ export async function handleClientLogsRoutes(
       playerId: entry.playerId,
       errorCode: entry.errorCode,
       stack: entry.stack,
-      meta: entry.meta,
+      meta,
     });
   }
 
