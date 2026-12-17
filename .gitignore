@@ -10,3 +10,7 @@ test-results/
 playwright-report/
 .superpowers/
 .pnpm-store/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
