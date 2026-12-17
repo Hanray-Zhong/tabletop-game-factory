@@ -41,6 +41,7 @@ const SECRET_EXACT = new Set([
   'secrets',
   'apikey',
   'privatekey',
+  'credential',
   'credentials',
 ]);
 
@@ -52,9 +53,22 @@ const SECRET_SEGMENTS = new Set([
   'cookie',
   'cookies',
   'authorization',
-  'token',
   'secret',
   'secrets',
+  'credential',
+  'credentials',
+]);
+
+const TOKEN_SECRET_QUALIFIERS = new Set([
+  'hash',
+  'secret',
+  'value',
+  'key',
+  'raw',
+  'digest',
+  'cookie',
+  'auth',
+  'bearer',
 ]);
 
 const HIDDEN_INFO_EXACT = new Set([
@@ -78,16 +92,33 @@ const HIDDEN_TERMINAL_SEGMENTS = new Set(['hand', 'hands', 'deck', 'decks']);
 const DATA_OR_BLOB_URI_RE =
   /\b(?:data:(?:image|application)\/[a-z0-9.+_-]+(?:;[a-z0-9=.+_-]+)*,[^\s"'`)]*|data:[a-z0-9.+_-]+\/[a-z0-9.+_-]+;base64,[^\s"'`)]*|blob:https?:[^\s"'`<>)]+|blob:null\/[^\s"'`<>)]+)/gi;
 
+const URL_CREDENTIALS_RE = /\b([a-z][a-z0-9+.-]*:\/\/)([^/\s:@"'`<>]+):([^/\s@"'`<>]*)@/gi;
+
 const INLINE_BEARER_RE = /\bBearer\s+[^\s"',;]+/gi;
 
-const INLINE_KV_SECRET_RE =
-  /\b(tgf_session|seatToken|sessionToken|accessToken|refreshToken|apiKey|password|secret|token)\s*=\s*[^\s;,&"']+/gi;
+const INLINE_KV_SECRET_KEYS =
+  'passwordHash|password_hash|password|passwd|passphrase|salt|set-cookie|setCookie|cookie|tgf_session|tgfSession|authorization|seatToken|seat_token|sessionToken|session_token|accessToken|access_token|refreshToken|refresh_token|authToken|auth_token|csrfToken|csrf_token|idToken|id_token|clientSecret|client_secret|apiKey|api_key|privateKey|private_key|secret|token';
 
-const INLINE_JSON_SECRET_RE =
-  /("(?:password|passwordHash|salt|cookie|set-cookie|authorization|token|seatToken|sessionToken|tgf_session|secret|apiKey)"\s*:\s*)"[^"]*"/gi;
+const INLINE_KV_SECRET_RE = new RegExp(
+  `\\b(${INLINE_KV_SECRET_KEYS})\\s*=\\s*(?!Bearer\\s+\\[REDACTED\\])("(?:\\\\.|[^"\\\\])*"|'(?:\\\\.|[^'\\\\])*'|[^\\s;,&"']+)`,
+  'gi',
+);
 
-const WIN_HOME_TRAILING_RE = /[A-Za-z]:\\Users\\[^\\\s"'`<>:)]+\\/g;
-const WIN_HOME_BARE_RE = /[A-Za-z]:\\Users\\[^\\\s"'`<>:)]+/g;
+const INLINE_JSON_SECRET_KEYS =
+  'passwordHash|password_hash|password|passwd|passphrase|salt|set-cookie|setCookie|cookies|cookie|proxy-authorization|authorization|tgf_session|tgfSession|sessionToken|session_token|seatToken|seat_token|accessToken|access_token|refreshToken|refresh_token|authToken|auth_token|csrfToken|csrf_token|idToken|id_token|x-auth-token|x-api-key|apiKey|api_key|privateKey|private_key|clientSecret|client_secret|secrets|secret|credentials|credential|token';
+
+const INLINE_JSON_SECRET_RE = new RegExp(
+  `("(?:${INLINE_JSON_SECRET_KEYS})"\\s*:\\s*)"(?:\\\\.|[^"\\\\])*"`,
+  'gi',
+);
+
+const INLINE_ESCAPED_JSON_SECRET_RE = new RegExp(
+  `(\\\\"(?:${INLINE_JSON_SECRET_KEYS})\\\\"\\s*:\\s*)\\\\"(?:\\\\\\\\|[^"\\\\])*\\\\"`,
+  'gi',
+);
+
+const WIN_HOME_TRAILING_RE = /[A-Za-z]:\\{1,2}Users\\{1,2}[^\\\s"'`<>:)]+\\{1,2}/g;
+const WIN_HOME_BARE_RE = /[A-Za-z]:\\{1,2}Users\\{1,2}[^\\\s"'`<>:)]+/g;
 const WIN_FWD_HOME_TRAILING_RE = /[A-Za-z]:\/Users\/[^/\s"'`<>:)]+\//g;
 const WIN_FWD_HOME_BARE_RE = /[A-Za-z]:\/Users\/[^/\s"'`<>:)]+/g;
 const POSIX_HOME_TRAILING_RE = /(?:\/(?:Users|home))\/[^/\s"'`<>:)]+\//g;
@@ -128,6 +159,13 @@ function classifyKey(key: string, redactHiddenInfo: boolean): 'secret' | 'hidden
   if (SECRET_EXACT.has(compact) || segments.some((seg) => SECRET_SEGMENTS.has(seg))) {
     return 'secret';
   }
+  const lastSegment = segments[segments.length - 1];
+  if (
+    lastSegment === 'token' ||
+    (segments.includes('token') && segments.some((seg) => TOKEN_SECRET_QUALIFIERS.has(seg)))
+  ) {
+    return 'secret';
+  }
   for (let i = 0; i < segments.length - 1; i += 1) {
     const pair = `${segments[i]}${segments[i + 1]}`;
     if (pair === 'apikey' || pair === 'privatekey' || pair === 'tgfsession') {
@@ -139,7 +177,6 @@ function classifyKey(key: string, redactHiddenInfo: boolean): 'secret' | 'hidden
     if (HIDDEN_INFO_EXACT.has(compact)) {
       return 'hidden';
     }
-    const lastSegment = segments[segments.length - 1];
     if (lastSegment && HIDDEN_TERMINAL_SEGMENTS.has(lastSegment)) {
       return 'hidden';
     }
@@ -154,12 +191,22 @@ function classifyKey(key: string, redactHiddenInfo: boolean): 'secret' | 'hidden
   return 'safe';
 }
 
+function truncateString(text: string, maxStringLength: number): string {
+  if (text.length <= maxStringLength) return text;
+  if (maxStringLength <= TRUNCATED_SUFFIX.length) {
+    return text.slice(0, maxStringLength);
+  }
+  return `${text.slice(0, maxStringLength - TRUNCATED_SUFFIX.length)}${TRUNCATED_SUFFIX}`;
+}
+
 function scrubString(raw: string, maxStringLength: number): string {
-  let scrubbed = raw
+  const scrubbed = raw
     .replace(DATA_OR_BLOB_URI_RE, REDACTED_DATA_URI_VALUE)
+    .replace(URL_CREDENTIALS_RE, `$1${REDACTED_VALUE}:${REDACTED_VALUE}@`)
     .replace(INLINE_BEARER_RE, `Bearer ${REDACTED_VALUE}`)
     .replace(INLINE_KV_SECRET_RE, `$1=${REDACTED_VALUE}`)
     .replace(INLINE_JSON_SECRET_RE, `$1"${REDACTED_VALUE}"`)
+    .replace(INLINE_ESCAPED_JSON_SECRET_RE, `$1\\"${REDACTED_VALUE}\\"`)
     .replace(WIN_HOME_TRAILING_RE, '<HOME>/')
     .replace(WIN_HOME_BARE_RE, '<HOME>')
     .replace(WIN_FWD_HOME_TRAILING_RE, '<HOME>/')
@@ -167,14 +214,66 @@ function scrubString(raw: string, maxStringLength: number): string {
     .replace(POSIX_HOME_TRAILING_RE, '<HOME>/')
     .replace(POSIX_HOME_BARE_RE, '<HOME>');
 
-  if (scrubbed.length > maxStringLength) {
-    if (maxStringLength <= TRUNCATED_SUFFIX.length) {
-      scrubbed = scrubbed.slice(0, maxStringLength);
+  return truncateString(scrubbed, maxStringLength);
+}
+
+function scrubUrlObject(value: URL, opts: NormalizedRedactOptions): string {
+  const cloned = new URL(value.toString());
+  const hasCredentials = cloned.username.length > 0 || cloned.password.length > 0;
+  cloned.username = '';
+  cloned.password = '';
+
+  if (!cloned.host) {
+    return scrubString(cloned.toString(), opts.maxStringLength);
+  }
+
+  const queryParts: string[] = [];
+  for (const [k, v] of cloned.searchParams.entries()) {
+    const kind = classifyKey(k, opts.redactHiddenInfo);
+    const safeKey = encodeURIComponent(k);
+    if (kind === 'secret') {
+      queryParts.push(`${safeKey}=${REDACTED_VALUE}`);
+    } else if (kind === 'hidden') {
+      queryParts.push(`${safeKey}=${REDACTED_HIDDEN_INFO_VALUE}`);
     } else {
-      scrubbed = `${scrubbed.slice(0, maxStringLength - TRUNCATED_SUFFIX.length)}${TRUNCATED_SUFFIX}`;
+      queryParts.push(`${safeKey}=${encodeURIComponent(scrubString(v, opts.maxStringLength))}`);
     }
   }
-  return scrubbed;
+
+  let decodedPath = cloned.pathname;
+  try {
+    decodedPath = decodeURIComponent(cloned.pathname);
+  } catch {
+    decodedPath = cloned.pathname;
+  }
+  const rawPath = scrubString(decodedPath, opts.maxStringLength);
+  const safePath = rawPath.startsWith('/') || rawPath.length === 0 ? rawPath : `/${rawPath}`;
+  const authPrefix = hasCredentials ? `${REDACTED_VALUE}:${REDACTED_VALUE}@` : '';
+  const querySuffix = queryParts.length > 0 ? `?${queryParts.join('&')}` : '';
+  const hashSuffix = cloned.hash.length > 0 ? scrubString(cloned.hash, opts.maxStringLength) : '';
+  return truncateString(
+    `${cloned.protocol}//${authPrefix}${cloned.host}${safePath}${querySuffix}${hashSuffix}`,
+    opts.maxStringLength,
+  );
+}
+
+function safeMapKeyToString(key: unknown): string {
+  if (typeof key === 'string') return key;
+  if (key === null) return 'null';
+  if (key === undefined) return 'undefined';
+  if (
+    typeof key === 'number' ||
+    typeof key === 'boolean' ||
+    typeof key === 'bigint' ||
+    typeof key === 'symbol'
+  ) {
+    return String(key);
+  }
+  try {
+    return String(key);
+  } catch {
+    return '[UnprintableKey]';
+  }
 }
 
 function defineSafeProp(target: Record<string, unknown>, key: string, value: unknown): void {
@@ -233,8 +332,18 @@ function redactError(
   if ('cause' in errRecord && errRecord.cause !== undefined) {
     assignRedactedProperty(out, 'cause', errRecord.cause, depth + 1, seen, opts);
   }
+  if (Array.isArray(errRecord.errors)) {
+    assignRedactedProperty(out, 'errors', errRecord.errors, depth + 1, seen, opts);
+  }
   for (const [key, val] of Object.entries(errRecord)) {
-    if (key === 'name' || key === 'message' || key === 'stack' || key === 'code' || key === 'cause') {
+    if (
+      key === 'name' ||
+      key === 'message' ||
+      key === 'stack' ||
+      key === 'code' ||
+      key === 'cause' ||
+      key === 'errors'
+    ) {
       continue;
     }
     assignRedactedProperty(out, key, val, depth + 1, seen, opts);
@@ -274,7 +383,7 @@ function redactNode(
     return scrubString(value.toString(), opts.maxStringLength);
   }
   if (typeof URL !== 'undefined' && value instanceof URL) {
-    return scrubString(value.toString(), opts.maxStringLength);
+    return scrubUrlObject(value, opts);
   }
   if (value instanceof ArrayBuffer || ArrayBuffer.isView(value)) {
     return REDACTED_BINARY_VALUE;
@@ -313,8 +422,7 @@ function redactNode(
       let count = 0;
       for (const [k, v] of value.entries()) {
         if (count >= opts.maxArrayLength) break;
-        const keyStr = typeof k === 'string' ? k : String(k);
-        assignRedactedProperty(out, keyStr, v, depth + 1, seen, opts);
+        assignRedactedProperty(out, safeMapKeyToString(k), v, depth + 1, seen, opts);
         count += 1;
       }
       return out;

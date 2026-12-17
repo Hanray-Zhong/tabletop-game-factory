@@ -151,7 +151,13 @@ describe('redactSensitive', () => {
       secret: 'top-secret',
       apiKey: 'ak-live-999',
       'X-Auth-Token': 'header-secret',
-      // Non-secret correlation IDs that must remain intact
+      seat_token: 'snake-seat-token',
+      accessToken: 'access-tok-1',
+      tokenHash: 'tok-hash-1',
+      tokenValue: 'tok-val-1',
+      userCredential: 'cred-single',
+      userCredentials: { user: 'a', pass: 'b' },
+      // Non-secret correlation IDs & tabletop token terms that must remain intact
       clientSessionId: 'cs_123456',
       requestId: 'req_abcdef',
       roomCode: 'RM42XY',
@@ -159,6 +165,11 @@ describe('redactSensitive', () => {
       playerId: 'p1',
       scenarioId: 'pre-endgame-lethal',
       errorCode: 'ROOM_FULL',
+      TOKEN_HP: 10,
+      TOKEN_RES: 4,
+      TOKEN_SHD: 2,
+      tokenCount: 5,
+      tokenSlot: 'SLOT_TOKEN_A',
     };
 
     const snapshotBefore = JSON.stringify(input);
@@ -180,6 +191,12 @@ describe('redactSensitive', () => {
     expect(output.secret).toBe('[REDACTED]');
     expect(output.apiKey).toBe('[REDACTED]');
     expect(output['X-Auth-Token']).toBe('[REDACTED]');
+    expect(output.seat_token).toBe('[REDACTED]');
+    expect(output.accessToken).toBe('[REDACTED]');
+    expect(output.tokenHash).toBe('[REDACTED]');
+    expect(output.tokenValue).toBe('[REDACTED]');
+    expect(output.userCredential).toBe('[REDACTED]');
+    expect(output.userCredentials).toBe('[REDACTED]');
 
     expect(output.clientSessionId).toBe('cs_123456');
     expect(output.requestId).toBe('req_abcdef');
@@ -188,6 +205,11 @@ describe('redactSensitive', () => {
     expect(output.playerId).toBe('p1');
     expect(output.scenarioId).toBe('pre-endgame-lethal');
     expect(output.errorCode).toBe('ROOM_FULL');
+    expect(output.TOKEN_HP).toBe(10);
+    expect(output.TOKEN_RES).toBe(4);
+    expect(output.TOKEN_SHD).toBe(2);
+    expect(output.tokenCount).toBe(5);
+    expect(output.tokenSlot).toBe('SLOT_TOKEN_A');
   });
 
   it('redacts hidden gameplay keys while keeping safe public count keys', () => {
@@ -345,6 +367,74 @@ describe('redactSensitive', () => {
     expect(redacted.tagSet).toEqual(['ok', '<HOME>/private']);
     expect(errWithCause.seatToken).toBe('err-secret-token');
   });
+
+  it('prevents inline KV/JSON/escaped-path/URL-auth bypasses and handles AggregateError and null-proto Map keys', () => {
+    const urlWithAuth = new URL(
+      'https://alice:hunter2@example.com/Users/alice/game?seatToken=st1&salt=s1&roomCode=RM1',
+    );
+    const nullProtoKey = Object.create(null) as object;
+    const mixedMap = new Map<unknown, unknown>([
+      [nullProtoKey, 'safe-val'],
+      ['seatToken', 'map-secret'],
+    ]);
+    const aggErr = new AggregateError(
+      [new Error('Inner /Users/alice/x with Bearer tok1')],
+      'Batch fail at C:\\\\Users\\\\carol\\\\app.ts',
+    );
+
+    const payload = {
+      quotedKv:
+        'password="my secret pass" client_secret=\'top secret\' password_hash=ph1 api_key=ak_live',
+      queryStr: 'GET /cb?access_token=at1&authToken=at2&refresh_token=rt3&seat_token=st4&TOKEN_HP=7',
+      rawJson: '{"password":"hunter2","clientSecret":"cs99","TOKEN_HP":8}',
+      escapedJson: '{\\"password\\":\\"hunter2\\",\\"seatToken\\":\\"st999\\",\\"TOKEN_HP\\":9}',
+      escapedWinPath: '{"file":"C:\\\\Users\\\\carol\\\\Documents\\\\save.json"}',
+      basicAuthUrlStr: 'connect to https://bob:s3cr3t@api.example.com/v1?room=RM1',
+      urlWithAuth,
+      mixedMap,
+      aggErr,
+    };
+
+    const output = redactSensitive(payload) as unknown as {
+      quotedKv: string;
+      queryStr: string;
+      rawJson: string;
+      escapedJson: string;
+      escapedWinPath: string;
+      basicAuthUrlStr: string;
+      urlWithAuth: string;
+      mixedMap: Record<string, unknown>;
+      aggErr: { message: string; errors: Array<{ message: string }> };
+    };
+
+    expect(output.quotedKv).toBe(
+      'password=[REDACTED] client_secret=[REDACTED] password_hash=[REDACTED] api_key=[REDACTED]',
+    );
+    expect(output.queryStr).toBe(
+      'GET /cb?access_token=[REDACTED]&authToken=[REDACTED]&refresh_token=[REDACTED]&seat_token=[REDACTED]&TOKEN_HP=7',
+    );
+    expect(output.rawJson).toBe('{"password":"[REDACTED]","clientSecret":"[REDACTED]","TOKEN_HP":8}');
+    expect(output.escapedJson).toBe(
+      '{\\"password\\":\\"[REDACTED]\\",\\"seatToken\\":\\"[REDACTED]\\",\\"TOKEN_HP\\":9}',
+    );
+    expect(output.escapedWinPath).toBe('{"file":"<HOME>/Documents\\\\save.json"}');
+    expect(output.escapedWinPath).not.toContain('carol');
+    expect(output.basicAuthUrlStr).toBe(
+      'connect to https://[REDACTED]:[REDACTED]@api.example.com/v1?room=RM1',
+    );
+
+    expect(output.urlWithAuth).toBe(
+      'https://[REDACTED]:[REDACTED]@example.com/<HOME>/game?seatToken=[REDACTED]&salt=[REDACTED]&roomCode=RM1',
+    );
+    expect(urlWithAuth.username).toBe('alice');
+    expect(urlWithAuth.password).toBe('hunter2');
+
+    expect(output.mixedMap.seatToken).toBe('[REDACTED]');
+    expect(output.mixedMap['[UnprintableKey]']).toBe('safe-val');
+    expect(output.aggErr.message).toBe('Batch fail at <HOME>/app.ts');
+    expect(output.aggErr.errors).toHaveLength(1);
+    expect(output.aggErr.errors[0]?.message).toBe('Inner <HOME>/x with Bearer [REDACTED]');
+  });
 });
 
 describe('exportDiagnosticsBundle', () => {
@@ -500,6 +590,70 @@ describe('exportDiagnosticsBundle', () => {
     expect(bundle.clientLogs).toHaveLength(45);
     expect(bundle.summary).toEqual({ totalClientLogs: 45, errorCount: 9, warnCount: 0 });
     expect((bundle.clientLogs[0]?.meta?.items as number[])).toHaveLength(32);
+  });
+
+  it('redacts replay.activePackMeta.packId consistently and skips null or malformed clientLogs entries', () => {
+    const config: GameConfig = { playerIds: ['p1', 'p2'] };
+    const ff = fastForwardPlaytestScenario(testDef, {
+      scenarioId: 'pack-path-check',
+      gameId: 'scenario-toy',
+      family: 'seeded-fast-forward',
+      title: '包路径脱敏校验',
+      description: '校验 replay.activePackMeta 与脏日志项安全处理',
+      clauseIds: [],
+      config,
+      seed: 'seed-pack-1',
+      setupActions: [{ actorId: 'p1', action: { type: 'PASS' } }],
+    });
+
+    const dirtyPackMeta = { packId: '/Users/alice/packs/pk-1', renderMode: 'full-card' as const };
+    const malformedLogs = [
+      null,
+      undefined,
+      'not-an-object',
+      ['array-entry'],
+      {
+        ts: '2026-12-17T10:15:00.000Z',
+        level: 'warn',
+        source: 'client',
+        event: 'valid.warn',
+        message: 'Valid entry survives',
+      },
+    ] as unknown as DiagnosticLogEntry[];
+
+    const bundle = exportDiagnosticsBundle({
+      exportedAt: '2026-12-17T10:15:00.000Z',
+      clientSessionId: 'cs_safe',
+      gameId: 'scenario-toy',
+      mode: 'solo',
+      viewport: { width: 1280, height: 720, dpr: 1 },
+      activePackMeta: dirtyPackMeta,
+      replay: {
+        gameId: 'scenario-toy',
+        config,
+        seed: 'seed-pack-1',
+        actionLog: ff.actionLog,
+        finalStateHash: ff.finalStateHash,
+        activePackMeta: dirtyPackMeta,
+      },
+      clientLogs: malformedLogs,
+    });
+
+    expect(bundle.activePackMeta).toEqual({ packId: '<HOME>/packs/pk-1', renderMode: 'full-card' });
+    expect(bundle.replay?.activePackMeta).toEqual({
+      packId: '<HOME>/packs/pk-1',
+      renderMode: 'full-card',
+    });
+    expect(bundle.replay).not.toBeNull();
+    if (bundle.replay) {
+      expect(verifyReplay(testDef, bundle.replay)).toEqual({
+        ok: true,
+        finalStateHash: ff.finalStateHash,
+      });
+    }
+    expect(JSON.stringify(bundle)).not.toContain('/Users/alice');
+    expect(bundle.clientLogs).toHaveLength(1);
+    expect(bundle.summary).toEqual({ totalClientLogs: 1, errorCount: 0, warnCount: 1 });
   });
 });
 

@@ -75,8 +75,17 @@ function sanitizeOptionalField(value: unknown, options?: RedactOptions): string 
   return redactSensitive(value, options);
 }
 
-function sanitizeLogEntry(entry: DiagnosticLogEntry, options?: RedactOptions): DiagnosticLogEntry {
-  const redacted = redactSensitive(entry, options) as unknown as Record<string, unknown>;
+function sanitizeLogEntry(
+  entry: unknown,
+  options?: RedactOptions,
+): DiagnosticLogEntry | null {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+    return null;
+  }
+  const redacted = redactSensitive(entry, options) as Record<string, unknown>;
+  if (!redacted || typeof redacted !== 'object' || Array.isArray(redacted)) {
+    return null;
+  }
   const rawLevel = redacted.level;
   const level: DiagnosticLogLevel =
     typeof rawLevel === 'string' && VALID_LEVELS.has(rawLevel as DiagnosticLogLevel)
@@ -170,11 +179,23 @@ export function exportDiagnosticsBundle<TAction extends GameAction = GameAction>
   };
 
   const activePackMeta = sanitizeBundlePackMeta(input.activePackMeta, opts);
-  const replay =
-    input.mode === 'online' || !input.replay ? null : exportReplaySnapshot(input.replay);
+  let replay: ReplaySnapshot<TAction> | null = null;
+  if (input.mode !== 'online' && input.replay) {
+    const exportedReplay = exportReplaySnapshot(input.replay);
+    replay = {
+      ...exportedReplay,
+      activePackMeta: sanitizeBundlePackMeta(exportedReplay.activePackMeta, opts),
+    };
+  }
 
   const rawLogs = Array.isArray(input.clientLogs) ? input.clientLogs : [];
-  const clientLogs = rawLogs.map((entry) => sanitizeLogEntry(entry, opts));
+  const clientLogs: DiagnosticLogEntry[] = [];
+  for (const entry of rawLogs) {
+    const sanitized = sanitizeLogEntry(entry, opts);
+    if (sanitized !== null) {
+      clientLogs.push(sanitized);
+    }
+  }
 
   let errorCount = 0;
   let warnCount = 0;
