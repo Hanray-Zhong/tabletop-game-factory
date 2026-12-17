@@ -9,8 +9,8 @@ export default defineConfig({
           include: ['tests/architecture/**/*.test.{js,mjs,ts}'],
         },
       },
-      'packages/*',
-      'games/*/*',
+      'packages/*/vitest.config.ts',
+      'games/*/*/vitest.config.ts',
     ],
   },
 });
