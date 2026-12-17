@@ -1,0 +1,257 @@
+"""Command-line interface entry point (`tgf-pipeline`)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+from pydantic import ValidationError
+
+from tgf_pipeline.hashing import compute_app_hash, compute_prototype_hash, compute_spec_hash
+from tgf_pipeline.paths import GamePaths, resolve_repo_root
+from tgf_pipeline.state import (
+    PipelineStateError,
+    approve_gate1,
+    approve_gate2,
+    approve_gate3,
+    init_state,
+    inspect_status,
+    reset_fix_loop,
+)
+
+
+def _add_common_flags(parser: argparse.ArgumentParser, *, is_root: bool) -> None:
+    default_root: Any = None if is_root else argparse.SUPPRESS
+    default_json: Any = False if is_root else argparse.SUPPRESS
+    parser.add_argument(
+        "--repo-root",
+        type=Path,
+        default=default_root,
+        help="Explicit repository root containing pnpm-workspace.yaml and AGENTS.md",
+    )
+    parser.add_argument(
+        "--json",
+        dest="as_json",
+        action="store_true",
+        default=default_json,
+        help="Emit machine-readable JSON output",
+    )
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="tgf-pipeline",
+        description="Deterministic CLI for Tabletop Game Factory five-stage pipeline.",
+    )
+    _add_common_flags(parser, is_root=True)
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    p_init = subparsers.add_parser("init", help="Initialize games/<id>/.pipeline-state.json")
+    _add_common_flags(p_init, is_root=False)
+    p_init.add_argument("--game", required=True, help="Target kebab-case gameId")
+    p_init.add_argument("--force", action="store_true", help="Overwrite existing state file")
+
+    p_status = subparsers.add_parser("status", help="Inspect live pipeline state and lock validity")
+    _add_common_flags(p_status, is_root=False)
+    p_status.add_argument("--game", required=True, help="Target kebab-case gameId")
+
+    p_hash = subparsers.add_parser("hash", help="Compute cross-language deterministic hashes")
+    _add_common_flags(p_hash, is_root=False)
+    p_hash.add_argument("--game", required=True, help="Target kebab-case gameId")
+    p_hash.add_argument(
+        "--target",
+        choices=("spec", "prototype", "app", "all"),
+        default="all",
+        help="Which artifact hash to compute",
+    )
+
+    p_g1 = subparsers.add_parser("approve-gate1", help="Validate Phase A specs and lock Gate #1")
+    _add_common_flags(p_g1, is_root=False)
+    p_g1.add_argument("--game", required=True, help="Target kebab-case gameId")
+    p_g1.add_argument("--framework", required=True, help="Approved rendering technology stack")
+
+    p_g2 = subparsers.add_parser("approve-gate2", help="Validate prototype and lock Gate #2")
+    _add_common_flags(p_g2, is_root=False)
+    p_g2.add_argument("--game", required=True, help="Target kebab-case gameId")
+
+    p_g3 = subparsers.add_parser("approve-gate3", help="Sign off final playtest and lock Gate #3")
+    _add_common_flags(p_g3, is_root=False)
+    p_g3.add_argument("--game", required=True, help="Target kebab-case gameId")
+    p_g3.add_argument("--report", default=None, help="Optional playtest report reference path")
+
+    p_reset = subparsers.add_parser(
+        "reset-fix-loop", help="Reset circuit-breaker halt after review"
+    )
+    _add_common_flags(p_reset, is_root=False)
+    p_reset.add_argument("--game", required=True, help="Target kebab-case gameId")
+    p_reset.add_argument("--reason", required=True, help="Manual justification for resetting halt")
+
+    return parser
+
+
+def _emit(payload: dict[str, Any], *, as_json: bool, plain_lines: Sequence[str]) -> None:
+    if as_json:
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+    else:
+        for line in plain_lines:
+            print(line)
+
+
+def _handle_hash(paths: GamePaths, target: str, *, as_json: bool) -> int:
+    if target == "spec":
+        digest = compute_spec_hash(paths.game_dir)
+        _emit(
+            {"gameId": paths.game_id, "target": "spec", "specHash": digest},
+            as_json=as_json,
+            plain_lines=[digest],
+        )
+        return 0
+    if target == "prototype":
+        digest = compute_prototype_hash(paths.game_dir)
+        _emit(
+            {"gameId": paths.game_id, "target": "prototype", "prototypeHash": digest},
+            as_json=as_json,
+            plain_lines=[digest],
+        )
+        return 0
+    if target == "app":
+        digest = compute_app_hash(paths.game_dir)
+        _emit(
+            {"gameId": paths.game_id, "target": "app", "appHash": digest},
+            as_json=as_json,
+            plain_lines=[digest],
+        )
+        return 0
+
+    def _try_hash(fn: Any) -> str | None:
+        try:
+            return str(fn(paths.game_dir))
+        except (FileNotFoundError, ValueError):
+            return None
+
+    spec_h = _try_hash(compute_spec_hash)
+    proto_h = _try_hash(compute_prototype_hash)
+    app_h = _try_hash(compute_app_hash)
+    payload = {
+        "gameId": paths.game_id,
+        "target": "all",
+        "specHash": spec_h,
+        "prototypeHash": proto_h,
+        "appHash": app_h,
+    }
+    _emit(
+        payload,
+        as_json=as_json,
+        plain_lines=[
+            f"specHash={spec_h or 'N/A'}",
+            f"prototypeHash={proto_h or 'N/A'}",
+            f"appHash={app_h or 'N/A'}",
+        ],
+    )
+    return 0
+
+
+def _dispatch(args: argparse.Namespace) -> int:
+    repo_root = resolve_repo_root(args.repo_root)
+    paths = GamePaths(repo_root, args.game)
+    as_json: bool = bool(args.as_json)
+
+    if args.command == "init":
+        state = init_state(paths, force=args.force)
+        _emit(
+            state.model_dump(mode="json"),
+            as_json=as_json,
+            plain_lines=[f"Initialized {paths.state_file} (phase={state.phase})"],
+        )
+        return 0
+
+    if args.command == "status":
+        report = inspect_status(paths)
+        _emit(
+            report.model_dump(mode="json"),
+            as_json=as_json,
+            plain_lines=[
+                f"game={report.gameId} stateExists={report.stateExists} phase={report.phase}",
+                f"gate1={report.gate1Approved} (specHashValid={report.specHashValid}) "
+                f"gate2={report.gate2Approved} (prototypeHashValid={report.prototypeHashValid}) "
+                f"gate3={report.gate3Approved}",
+                f"openAmbiguities={report.openAmbiguitiesCount} halted={report.halted} "
+                f"fixRound={report.fixLoopRound}/{report.fixLoopMaxRounds}",
+                f"canEditRulesSrc={report.canEditRulesSrc} canEditAppSrc={report.canEditAppSrc}",
+            ],
+        )
+        return 0
+
+    if args.command == "hash":
+        return _handle_hash(paths, args.target, as_json=as_json)
+
+    if args.command == "approve-gate1":
+        state = approve_gate1(paths, rendering_stack=args.framework)
+        _emit(
+            state.model_dump(mode="json"),
+            as_json=as_json,
+            plain_lines=[
+                f"Approved Gate #1 for {paths.game_id}: phase={state.phase} "
+                f"stack={state.renderingStack} specHash={state.gate1.specHash}"
+            ],
+        )
+        return 0
+
+    if args.command == "approve-gate2":
+        state = approve_gate2(paths)
+        _emit(
+            state.model_dump(mode="json"),
+            as_json=as_json,
+            plain_lines=[
+                f"Approved Gate #2 for {paths.game_id}: phase={state.phase} "
+                f"prototypeHash={state.gate2.prototypeHash}"
+            ],
+        )
+        return 0
+
+    if args.command == "approve-gate3":
+        state = approve_gate3(paths, playtest_report_ref=args.report)
+        _emit(
+            state.model_dump(mode="json"),
+            as_json=as_json,
+            plain_lines=[f"Approved Gate #3 for {paths.game_id}: phase={state.phase}"],
+        )
+        return 0
+
+    if args.command == "reset-fix-loop":
+        state = reset_fix_loop(paths, reason=args.reason)
+        _emit(
+            state.model_dump(mode="json"),
+            as_json=as_json,
+            plain_lines=[f"Reset fix loop for {paths.game_id}: halted={state.fixLoop.halted}"],
+        )
+        return 0
+
+    raise ValueError(f"Unsupported command: {args.command}")
+
+
+def cli_main(argv: Sequence[str] | None = None) -> int:
+    """Parse arguments and execute the requested pipeline subcommand."""
+    parser = _build_parser()
+    try:
+        args = parser.parse_args(list(argv) if argv is not None else None)
+    except SystemExit as exc:
+        code = exc.code if isinstance(exc.code, int) else 1
+        return code
+
+    try:
+        return _dispatch(args)
+    except (ValueError, ValidationError, PipelineStateError, OSError) as exc:
+        if getattr(args, "as_json", False):
+            print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False), file=sys.stderr)
+        else:
+            print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(cli_main())
