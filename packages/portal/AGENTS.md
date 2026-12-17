@@ -15,7 +15,12 @@
 - `src/game-registry.ts` 绑定 `FrameworkAgnosticGameAdapter`（`gameId`、`title`、`rendererKind`、`slots`、`mountApp`、`mountPrototype`、`mountSlotPreview`），禁止硬编码具体卡牌逻辑、`rules/kb/**` 或静态图片导入。
 - `GameRoute.tsx` 与 `PrototypeRoute.tsx` 仅首次挂载调用 `mount*()`，资源包热更或房码变更仅调用 `handle.update(nextCtx)`（严禁重置牌局或断连），卸载调用 `handle.unmount()` 与 `resolver.dispose()`，严格 `<React.StrictMode>` 安全。
 
-## 3. 账号、构建与代理约定
+## 3. 全局诊断采集与安全剧本门控（M1.2）
+
+- `src/diagnostics/client-diagnostics.ts` + `DiagnosticsContext.tsx` 挂载于 `App.tsx` 根部，生成 `cs_<hex>` `clientSessionId` 与 `200` 条环形缓冲，代理 `window` `error` / `unhandledrejection` 与 `console.error` / `console.warn`（含严格重入守卫），对 `level === 'error'` 执行 `5s` 去重与脱敏批量 `POST /api/client-logs`（遇 `429`/`5xx`/网络失败静默退避），并在卸载时完整恢复原方法与监听器。
+- `src/diagnostics/playtest-gate.ts` 与 `GameRoute.tsx` 向任意框架适配器透传 `diagnostics`；仅在 `mode === 'solo'`、命中 `game.playtestScenarios` 白名单，且满足回环主机（`127.0.0.1` / `localhost` / `::1` / `[::1]`）或 `/health` 返回 `playtestScenariosEnabled === true` 时转发 `playtestScenarioId`，联机模式与未授权远程主机一律忽略 `?scenario=`。
+
+## 4. 账号、构建与代理约定
 
 - `AuthContext.tsx` / `AuthBar.tsx` 对接 `/api/auth/*` 与 `/api/profile`，登录后自动加载当前账号的 `localPacksDir` 与各游戏激活包。
 - `vite.config.ts` 开发期将 `/api`、`/ws`（`ws: true`）与 `/health` 代理至 `http://127.0.0.1:3001`。

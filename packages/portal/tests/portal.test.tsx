@@ -984,4 +984,261 @@ describe('@factory/portal 平台外壳、货架、统一大厅与 1B 全视口�
     unmount();
     expect(unmountCount).toBe(1);
   });
+
+  it('provides ctx.diagnostics and gated playtestScenarioId to zero-React games and registers reference-duel scenarios', async () => {
+    const storage = createMemoryPackStorage();
+    const dummySlots = validateSlotsManifest({
+      gameId: 'scenario-probe',
+      schemaVersion: 1,
+      defaultStrings: { TOKEN_X: '剧本探针' },
+      slots: [
+        {
+          slotId: 'TOKEN_X',
+          assetType: 'token',
+          aspectRatio: 1,
+          allowedRenderModes: ['artwork-only'],
+          placeholder: { label: '探针', colorGroup: 'sky', symbol: 'SP' },
+        },
+      ],
+    });
+
+    const createProbeGame = (tracker: {
+      mountCount: number;
+      updateCount: number;
+      initialCtx: GameHostContext | null;
+      latestCtx: GameHostContext | null;
+    }): FrameworkAgnosticGameAdapter => ({
+      gameId: 'scenario-probe',
+      title: '剧本门控探针',
+      subtitle: '零 React 剧本门控测试',
+      playerRange: '2 人',
+      rendererKind: 'canvas-2d',
+      slots: dummySlots,
+      playtestScenarios: [
+        {
+          scenarioId: 'pre-endgame-lethal',
+          family: 'seeded-fast-forward',
+          title: '残血斩杀终局前一步',
+          description: '探针剧本',
+        },
+      ],
+      mountApp(container: HTMLElement, initialCtx: GameHostContext) {
+        tracker.mountCount += 1;
+        tracker.initialCtx = initialCtx;
+        tracker.latestCtx = initialCtx;
+
+        const el = document.createElement('div');
+        el.setAttribute('data-testid', 'probe-game-root');
+        const renderText = (ctx: GameHostContext): void => {
+          el.setAttribute('data-session-id', ctx.diagnostics?.clientSessionId ?? '');
+          el.setAttribute('data-scenario-id', ctx.playtestScenarioId ?? '');
+        };
+        renderText(initialCtx);
+        container.appendChild(el);
+        return {
+          update(nextCtx: GameHostContext) {
+            tracker.updateCount += 1;
+            tracker.latestCtx = nextCtx;
+            renderText(nextCtx);
+          },
+          unmount() {
+            el.remove();
+          },
+        };
+      },
+      mountPrototype(container: HTMLElement) {
+        const el = document.createElement('div');
+        container.appendChild(el);
+        return { update() {}, unmount: () => el.remove() };
+      },
+      mountSlotPreview(container: HTMLElement, ctx) {
+        return mountReferenceDuelSlotPreview(container, ctx);
+      },
+    });
+
+    // 1. Loopback solo + whitelisted ?scenario= mounts synchronously with scenarioId and diagnostics
+    const loopbackTracker = {
+      mountCount: 0,
+      updateCount: 0,
+      initialCtx: null as GameHostContext | null,
+      latestCtx: null as GameHostContext | null,
+    };
+    const loopbackProbe = createProbeGame(loopbackTracker);
+
+    render(
+      <App
+        games={[loopbackProbe]}
+        storage={storage}
+        fetchImpl={createGuestFetchMock()}
+        hostname="127.0.0.1"
+        initialEntries={['/games/scenario-probe?scenario=pre-endgame-lethal']}
+      />,
+    );
+
+    const probeNode = screen.getByTestId('probe-game-root');
+    expect(probeNode.getAttribute('data-session-id')).toMatch(/^cs_/);
+    expect(probeNode.getAttribute('data-scenario-id')).toBe('pre-endgame-lethal');
+    expect(loopbackTracker.mountCount).toBe(1);
+    expect(loopbackTracker.initialCtx?.diagnostics?.clientSessionId).toMatch(/^cs_/);
+    expect(loopbackTracker.initialCtx?.playtestScenarioId).toBe('pre-endgame-lethal');
+    cleanup();
+
+    // 2. Online mode ignores ?scenario= even on loopback and tags active gameId/roomCode on diagnostics context
+    const onlineTracker = {
+      mountCount: 0,
+      updateCount: 0,
+      initialCtx: null as GameHostContext | null,
+      latestCtx: null as GameHostContext | null,
+    };
+    const onlineProbe = createProbeGame(onlineTracker);
+    render(
+      <App
+        games={[onlineProbe]}
+        storage={storage}
+        fetchImpl={createGuestFetchMock()}
+        hostname="127.0.0.1"
+        initialEntries={['/games/scenario-probe?mode=online&room=AB12CD&scenario=pre-endgame-lethal']}
+      />,
+    );
+    expect(screen.getByTestId('probe-game-root').getAttribute('data-scenario-id')).toBe('');
+    expect(onlineTracker.initialCtx?.playtestScenarioId).toBeUndefined();
+    expect(onlineTracker.initialCtx?.diagnostics?.clientSessionId).toMatch(/^cs_/);
+    onlineTracker.initialCtx?.diagnostics?.record({
+      level: 'info',
+      source: 'game',
+      event: 'probe.online',
+      message: 'online check',
+    });
+    const onlineLogs = onlineTracker.initialCtx?.diagnostics?.getRecentLogs() ?? [];
+    expect(onlineLogs[onlineLogs.length - 1]).toMatchObject({
+      gameId: 'scenario-probe',
+      roomCode: 'AB12CD',
+    });
+    cleanup();
+
+    // 2b. Non-whitelisted ?scenario= is ignored even in loopback solo mode
+    const bogusTracker = {
+      mountCount: 0,
+      updateCount: 0,
+      initialCtx: null as GameHostContext | null,
+      latestCtx: null as GameHostContext | null,
+    };
+    render(
+      <App
+        games={[createProbeGame(bogusTracker)]}
+        storage={storage}
+        fetchImpl={createGuestFetchMock()}
+        hostname="127.0.0.1"
+        initialEntries={['/games/scenario-probe?scenario=not-in-whitelist']}
+      />,
+    );
+    expect(screen.getByTestId('probe-game-root').getAttribute('data-scenario-id')).toBe('');
+    expect(bogusTracker.initialCtx?.playtestScenarioId).toBeUndefined();
+    cleanup();
+
+    // 3. Non-loopback remote hostname with /health playtestScenariosEnabled: false ignores ?scenario=
+    const remoteDisabledFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith('/api/auth/me')) {
+        return new Response(JSON.stringify({ user: null }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.endsWith('/health')) {
+        return new Response(JSON.stringify({ ok: true, playtestScenariosEnabled: false }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ code: 'NOT_FOUND' }), { status: 404 });
+    }) as unknown as typeof fetch;
+
+    const remoteDisabledTracker = {
+      mountCount: 0,
+      updateCount: 0,
+      initialCtx: null as GameHostContext | null,
+      latestCtx: null as GameHostContext | null,
+    };
+    render(
+      <App
+        games={[createProbeGame(remoteDisabledTracker)]}
+        storage={storage}
+        fetchImpl={remoteDisabledFetch}
+        hostname="play.example.com"
+        initialEntries={['/games/scenario-probe?scenario=pre-endgame-lethal']}
+      />,
+    );
+    await waitFor(() => {
+      expect(remoteDisabledFetch).toHaveBeenCalledWith(
+        '/health',
+        expect.objectContaining({ method: 'GET' }),
+      );
+    });
+    expect(screen.getByTestId('probe-game-root').getAttribute('data-scenario-id')).toBe('');
+    expect(remoteDisabledTracker.latestCtx?.playtestScenarioId).toBeUndefined();
+    cleanup();
+
+    // 4. Non-loopback remote hostname with /health playtestScenariosEnabled: true forwards scenario via update() without remount
+    const remoteEnabledFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith('/api/auth/me')) {
+        return new Response(JSON.stringify({ user: null }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.endsWith('/health')) {
+        return new Response(JSON.stringify({ ok: true, playtestScenariosEnabled: true }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ code: 'NOT_FOUND' }), { status: 404 });
+    }) as unknown as typeof fetch;
+
+    const remoteEnabledTracker = {
+      mountCount: 0,
+      updateCount: 0,
+      initialCtx: null as GameHostContext | null,
+      latestCtx: null as GameHostContext | null,
+    };
+    render(
+      <App
+        games={[createProbeGame(remoteEnabledTracker)]}
+        storage={storage}
+        fetchImpl={remoteEnabledFetch}
+        hostname="play.example.com"
+        initialEntries={['/games/scenario-probe?scenario=pre-endgame-lethal']}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId('probe-game-root').getAttribute('data-scenario-id')).toBe(
+        'pre-endgame-lethal',
+      );
+    });
+    expect(remoteEnabledTracker.mountCount).toBe(1);
+    cleanup();
+
+    // 5. PORTAL_GAMES registers reference-duel playtestScenarios and GameRoute loads scenario badge on loopback
+    const refDuelGame = getPortalGame('reference-duel');
+    expect(refDuelGame?.playtestScenarios?.map((s) => s.scenarioId)).toEqual([
+      'natural-full-game',
+      'all-cards-and-zones',
+      'deck-reshuffle-boundary',
+      'pre-endgame-lethal',
+    ]);
+
+    render(
+      <App
+        storage={storage}
+        fetchImpl={createGuestFetchMock()}
+        hostname="127.0.0.1"
+        initialEntries={['/games/reference-duel?scenario=pre-endgame-lethal']}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId('game-scenario-badge')).toHaveTextContent('残血斩杀终局前一步');
+    });
+  });
 });

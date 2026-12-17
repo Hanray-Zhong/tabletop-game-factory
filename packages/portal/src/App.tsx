@@ -13,6 +13,8 @@ import { AssetManagerRoute } from './AssetManagerRoute.js';
 import { AuthBar, AuthModal } from './AuthBar.js';
 import { AuthProvider } from './AuthContext.js';
 import { GameRoute } from './GameRoute.js';
+import { DiagnosticsProvider } from './diagnostics/DiagnosticsContext.js';
+import type { ClientDiagnosticsCollector } from './diagnostics/client-diagnostics.js';
 import { portalI18n } from './locales/zh-CN.js';
 import { PrototypeRoute } from './PrototypeRoute.js';
 import { RoomLobbyPage } from './RoomLobbyPage.js';
@@ -25,6 +27,9 @@ export interface AppProps {
   serverWsUrl?: string;
   fetchImpl?: typeof fetch;
   initialEntries?: string[];
+  diagnosticsCollector?: ClientDiagnosticsCollector;
+  hostname?: string;
+  playtestScenariosEnabled?: boolean;
 }
 
 interface PortalShellProps {
@@ -174,6 +179,9 @@ export const App: React.FC<AppProps> = ({
   serverWsUrl,
   fetchImpl,
   initialEntries,
+  diagnosticsCollector,
+  hostname,
+  playtestScenariosEnabled,
 }) => {
   const inRouter = useInRouterContext();
   const resolvedStorage = useMemo(
@@ -187,15 +195,22 @@ export const App: React.FC<AppProps> = ({
   }, []);
 
   const content = (
-    <AuthProvider fetchImpl={fetchImpl} onSessionChanged={bumpPackRefresh}>
-      <PortalShell
-        games={games}
-        storage={resolvedStorage}
-        serverWsUrl={serverWsUrl}
-        packRefreshKey={packRefreshKey}
-        onPackChanged={bumpPackRefresh}
-      />
-    </AuthProvider>
+    <DiagnosticsProvider
+      collector={diagnosticsCollector}
+      fetchImpl={fetchImpl}
+      hostname={hostname}
+      playtestScenariosEnabled={playtestScenariosEnabled}
+    >
+      <AuthProvider fetchImpl={fetchImpl} onSessionChanged={bumpPackRefresh}>
+        <PortalShell
+          games={games}
+          storage={resolvedStorage}
+          serverWsUrl={serverWsUrl}
+          packRefreshKey={packRefreshKey}
+          onPackChanged={bumpPackRefresh}
+        />
+      </AuthProvider>
+    </DiagnosticsProvider>
   );
 
   if (inRouter) {

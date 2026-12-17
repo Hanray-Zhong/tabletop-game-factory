@@ -3,6 +3,7 @@ import {
   createAssetResolver,
   createStringResolver,
   type AssetResolver,
+  type ClientDiagnosticsHandle,
   type GameHostContext,
   type GameSlotsManifest,
   type MountedHandle,
@@ -12,6 +13,8 @@ import {
 import { AssetManagerPage } from '@factory/asset-manager';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useAuth } from './AuthContext.js';
+import { useDiagnostics } from './diagnostics/DiagnosticsContext.js';
+import { useGatedPlaytestScenarioId } from './diagnostics/playtest-gate.js';
 import {
   PORTAL_GAMES,
   getPortalGame,
@@ -28,6 +31,10 @@ export interface GameRouteProps {
   serverWsUrl?: string;
   onPackChanged: (gameId: string, packId: string | null) => void;
   resolveGame?: (gameId: string | undefined) => PortalGameEntry | null;
+  diagnostics?: ClientDiagnosticsHandle;
+  fetchImpl?: typeof fetch;
+  hostname?: string;
+  playtestScenariosEnabled?: boolean;
 }
 
 interface DispatchedHostSnapshot {
@@ -39,6 +46,8 @@ interface DispatchedHostSnapshot {
   roomCode?: string;
   nickname?: string;
   wsUrl: string;
+  diagnostics?: ClientDiagnosticsHandle;
+  playtestScenarioId?: string;
 }
 
 export const GameRoute: React.FC<GameRouteProps> = ({
@@ -48,11 +57,16 @@ export const GameRoute: React.FC<GameRouteProps> = ({
   serverWsUrl,
   onPackChanged,
   resolveGame,
+  diagnostics: propDiagnostics,
+  fetchImpl: propFetchImpl,
+  hostname: propHostname,
+  playtestScenariosEnabled: propPlaytestEnabled,
 }) => {
   const { gameId } = useParams<{ gameId: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const { user, openAuthModal, updateProfile } = useAuth();
+  const diagnosticsCtx = useDiagnostics();
 
   const game = resolveGame ? resolveGame(gameId) : getPortalGame(gameId, games);
 
@@ -60,6 +74,15 @@ export const GameRoute: React.FC<GameRouteProps> = ({
   const roomCode = searchParams.get('room') || undefined;
   const nickname = searchParams.get('nickname') || user?.nickname || user?.username || undefined;
   const wsUrl = useMemo(() => buildPortalWsUrl(serverWsUrl), [serverWsUrl]);
+  const diagnostics = propDiagnostics ?? diagnosticsCtx.diagnostics ?? undefined;
+  const playtestScenarioId = useGatedPlaytestScenarioId({
+    mode,
+    rawScenario: searchParams.get('scenario') ?? undefined,
+    playtestScenarios: game?.playtestScenarios,
+    hostname: propHostname ?? diagnosticsCtx.hostname,
+    explicitServerFlag: propPlaytestEnabled ?? diagnosticsCtx.playtestScenariosEnabled,
+    fetchImpl: propFetchImpl ?? diagnosticsCtx.fetchImpl,
+  });
 
   const [localRefreshNonce, setLocalRefreshNonce] = useState(0);
   const [packState, setPackState] = useState<{ gameId: string; pack: TgpPackData | null }>({
@@ -99,6 +122,18 @@ export const GameRoute: React.FC<GameRouteProps> = ({
 
   const targetGameId = game?.gameId ?? '';
   const targetSchemaVersion = game?.slots.schemaVersion ?? 0;
+  const collector = diagnosticsCtx.collector;
+
+  useEffect(() => {
+    if (!collector) return undefined;
+    collector.setContext({
+      gameId: targetGameId || undefined,
+      roomCode: mode === 'online' ? roomCode : undefined,
+    });
+    return () => {
+      collector.setContext({ gameId: undefined, roomCode: undefined });
+    };
+  }, [collector, targetGameId, mode, roomCode]);
 
   useEffect(() => {
     if (!targetGameId) {
@@ -155,6 +190,8 @@ export const GameRoute: React.FC<GameRouteProps> = ({
     nickname,
     wsUrl,
     matchedPack,
+    diagnostics,
+    playtestScenarioId,
   });
   latestInputsRef.current = {
     game,
@@ -163,6 +200,8 @@ export const GameRoute: React.FC<GameRouteProps> = ({
     nickname,
     wsUrl,
     matchedPack,
+    diagnostics,
+    playtestScenarioId,
   };
 
   const mountAppFn = game?.mountApp ?? null;
@@ -194,6 +233,8 @@ export const GameRoute: React.FC<GameRouteProps> = ({
       assetResolver: resolver,
       stringResolver: strings,
       activePackMeta: resolver.getActivePackMeta(),
+      diagnostics: current.diagnostics,
+      playtestScenarioId: current.playtestScenarioId,
       onExitToShelf,
       onOpenAssetManager,
       onRoomCodeChange,
@@ -208,6 +249,8 @@ export const GameRoute: React.FC<GameRouteProps> = ({
       roomCode: current.roomCode,
       nickname: current.nickname,
       wsUrl: current.wsUrl,
+      diagnostics: current.diagnostics,
+      playtestScenarioId: current.playtestScenarioId,
     };
 
     return () => {
@@ -236,7 +279,9 @@ export const GameRoute: React.FC<GameRouteProps> = ({
       last.mode === mode &&
       last.roomCode === roomCode &&
       last.nickname === nickname &&
-      last.wsUrl === wsUrl
+      last.wsUrl === wsUrl &&
+      last.diagnostics === diagnostics &&
+      last.playtestScenarioId === playtestScenarioId
     ) {
       return;
     }
@@ -261,6 +306,8 @@ export const GameRoute: React.FC<GameRouteProps> = ({
       assetResolver: activeResolver,
       stringResolver: nextStrings,
       activePackMeta: activeResolver.getActivePackMeta(),
+      diagnostics,
+      playtestScenarioId,
       onExitToShelf,
       onOpenAssetManager,
       onRoomCodeChange,
@@ -274,6 +321,8 @@ export const GameRoute: React.FC<GameRouteProps> = ({
       roomCode,
       nickname,
       wsUrl,
+      diagnostics,
+      playtestScenarioId,
     };
     oldResolverToDispose?.dispose();
   }, [
@@ -284,6 +333,8 @@ export const GameRoute: React.FC<GameRouteProps> = ({
     roomCode,
     nickname,
     wsUrl,
+    diagnostics,
+    playtestScenarioId,
     onExitToShelf,
     onOpenAssetManager,
     onRoomCodeChange,

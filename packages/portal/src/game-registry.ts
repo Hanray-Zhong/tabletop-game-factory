@@ -1,4 +1,4 @@
-import type { FrameworkAgnosticGameAdapter } from '@factory/asset-kit';
+import type { FrameworkAgnosticGameAdapter, PlaytestScenarioRef } from '@factory/asset-kit';
 import type { AssetManagerGameEntry } from '@factory/asset-manager';
 import { mountReferenceDuelApp } from '@game/reference-duel-app';
 import {
@@ -7,6 +7,7 @@ import {
 } from '@game/reference-duel-assets';
 import { mountReferenceDuelPrototype } from '@game/reference-duel-prototype';
 import {
+  REFERENCE_DUEL_PLAYTEST_SCENARIOS,
   REFERENCE_DUEL_PUBLIC_SUMMARY,
   referenceDuelDefinition,
   type PublicSummaryDocument,
@@ -18,6 +19,14 @@ export interface PortalGameEntry extends FrameworkAgnosticGameAdapter {
   publicSummary?: PublicSummaryDocument;
 }
 
+const REFERENCE_DUEL_SCENARIO_REFS: readonly PlaytestScenarioRef[] =
+  REFERENCE_DUEL_PLAYTEST_SCENARIOS.map((scenario) => ({
+    scenarioId: scenario.scenarioId,
+    family: scenario.family,
+    title: scenario.title,
+    description: scenario.description,
+  }));
+
 export const PORTAL_GAMES: readonly PortalGameEntry[] = [
   {
     gameId: REFERENCE_DUEL_SLOTS.gameId,
@@ -26,6 +35,7 @@ export const PORTAL_GAMES: readonly PortalGameEntry[] = [
     playerRange: '2 人',
     rendererKind: 'canvas-2d',
     slots: REFERENCE_DUEL_SLOTS,
+    playtestScenarios: REFERENCE_DUEL_SCENARIO_REFS,
     minPlayers: referenceDuelDefinition.minPlayers,
     maxPlayers: referenceDuelDefinition.maxPlayers,
     publicSummary: REFERENCE_DUEL_PUBLIC_SUMMARY,
