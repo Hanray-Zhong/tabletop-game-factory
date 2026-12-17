@@ -10,6 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **M2.1 自动化流水线底座（Antigravity 原生驱动，已完成）**：
+  - 新增 `pipeline/cli/`（Python 3.13 + `uv`，依赖 `pydantic`、`pypdfium2`、`pillow`、`pytest`、`ruff`，零外部 API Key 依赖）与 `pipeline/AGENTS.md`：实现 `.pipeline-state.json` 状态机与三道审批锁、跨语言一致 SHA-256 哈希、5 轮上限 / 连续 2 轮同错硬熔断器、阶段 A `prepare-inputs`（PDF 拆页渲染与多源清单）/`ingest-spec`（失败自动回滚）/SQLite FTS5 中文检索/`approval/phase-a-review.md` 自动渲染、四重 1A 版权与 n-gram 查重门禁、阶段 C2 视觉评审校验、统一 `run-gate` 及阶段 D `ingest-bug-replay` 诊断回流。
+  - 新增 `.agents/hooks/pipeline-gate-guard.mjs`（防篡改、大小写与符号链接绕过、双审批锁与熔断阻断）并为 `games/reference-duel/` 签发基线 `.pipeline-state.json`；扩展 `write-guard.mjs` 纳入 `pipeline/cli/src/**` 500 行检查。
+  - 新增 5 个默认禁用、按需显式授权领域 Skills（`rulebook-to-spec`、`tabletop-rules-verifier`、`tabletop-interactive-prototype`、`asset-contract-and-mock`、`tabletop-ui-smoke-test`）、2 份 `pipeline/antigravity/workflows/` 并发编排模板与 `scripts/verify-m2.mjs`（`pnpm verify:m2` 七阶段离线门禁）。
+- **开源公仓治理与 CI 基础设施**：
+  - 新增根 [README.md](README.md)、[LICENSE](LICENSE)（MIT）、[SECURITY.md](SECURITY.md)、[CONTRIBUTING.md](CONTRIBUTING.md)、[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) 与 `.github/workflows/ci.yml`（Ubuntu + Node 24 + Python 3.13 + Playwright 全量 `pnpm verify:m2`）。
 - **平台规范与工程模板**：落盘四大正式规范（`docs/standards/ai-workflow-spec.md`、`docs/standards/game-presentation-spec.md`、`docs/standards/browser-playtest-spec.md`、`docs/standards/git-and-issue-workflow.md`），新增 `.github/ISSUE_TEMPLATE/{bug_report,new_game,feature_request}.yml`、`.github/pull_request_template.md` 与可显式授权项目 Skill `.agents/skills/browser-playtest/SKILL.md`。
 - **M1.2 `/browser` 实机验证与 AI 全链路日志诊断底座（已完成）**：
   - 新增 `docs/standards/browser-playtest-spec.md`（6 步 SOP、6 大必测场景族、5 维度 × P0–P3 判定红线、标准报告模板）与可显式授权项目 Skill `.agents/skills/browser-playtest/SKILL.md`。

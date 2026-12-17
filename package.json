@@ -2,6 +2,15 @@
   "name": "tabletop-game-factory",
   "private": true,
   "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Hanray-Zhong/tabletop-game-factory.git"
+  },
+  "homepage": "https://github.com/Hanray-Zhong/tabletop-game-factory#readme",
+  "bugs": {
+    "url": "https://github.com/Hanray-Zhong/tabletop-game-factory/issues"
+  },
   "packageManager": "pnpm@11.21.0",
   "scripts": {
     "typecheck": "pnpm -r --if-present typecheck",

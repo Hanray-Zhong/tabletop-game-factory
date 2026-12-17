@@ -1,5 +1,8 @@
 # Tabletop Game Factory
 
+[![CI](https://github.com/Hanray-Zhong/tabletop-game-factory/actions/workflows/ci.yml/badge.svg)](https://github.com/Hanray-Zhong/tabletop-game-factory/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 **Tabletop Game Factory** 是一个面向 Web 电子桌游的自动化生产平台与单源聚合站（Monorepo），采用 **Antigravity 原生多模态驱动 + 确定性 Python/Node 工程门禁**，支持从多源桌游规则与配件资料出发，经三道人工审批门自动化构建 **2D/3D 框架无关、单人/在线联机同构、零版权资源风险** 的电子桌游应用。
 
 > 标准用户界面与默认中性文案统一采用**简体中文（`zh-CN`）** i18n。本仓库源码、JSON 契约、规范文档与构建产物严格遵循 **1A 去主题化与版权隔离原则**，不含任何商业桌游或平台名称、官方图片/模型/PDF 或原书原句。
@@ -161,3 +164,13 @@ node scripts/collect-ai-logs.mjs --bundle <path>     # 关联聚合脱敏前后�
 - `/browser` 复杂桌游实机验收与日志核查规范：[docs/standards/browser-playtest-spec.md](docs/standards/browser-playtest-spec.md)
 - 全量 Worktree 开发、Issue/PR 与发布规范：[docs/standards/git-and-issue-workflow.md](docs/standards/git-and-issue-workflow.md)
 - 变更日志：[CHANGELOG.md](CHANGELOG.md)
+- 贡献指南：[CONTRIBUTING.md](CONTRIBUTING.md)
+- 安全策略：[SECURITY.md](SECURITY.md)
+- 行为准则：[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
+
+---
+
+## 版权、1A 合规免责声明与开源协议
+
+- **中立引擎与零版权声明**：本仓库仅提供通用电子桌游规则引擎、框架无关舞台宿主、本地资源管理工具链及自动化构建流水线；**本仓库不包含、不托管、也不分发任何第三方商业桌游的规则书原文、插画、3D 模型、图标、卡牌名称或商标**。任何使用者在本地通过 S2 本机目录与 `.tgp` 资源包导入的第三方视觉或文本素材，均仅留存于使用者本机磁盘并由使用者自行确保拥有合法授权。
+- **开源协议**：本项目采用 [MIT License](LICENSE) 开源；全仓 Node.js 与 Python 直接依赖（含 PDF 渲染库 `pypdfium2` 与 `Pillow`）均为宽松开源协议（MIT / Apache-2.0 / BSD / PSF）。

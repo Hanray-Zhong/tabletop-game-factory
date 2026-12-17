@@ -826,6 +826,9 @@ describe('Antigravity native harness hooks', () => {
     });
     const markdownFiles = [
       'README.md',
+      'CONTRIBUTING.md',
+      'SECURITY.md',
+      'CODE_OF_CONDUCT.md',
       ...fs
         .readdirSync('docs/standards')
         .filter((name) => name.endsWith('.md'))
@@ -910,6 +913,9 @@ describe('Antigravity native harness hooks', () => {
 
     const checkedCommercialFiles = [
       'README.md',
+      'CONTRIBUTING.md',
+      'SECURITY.md',
+      'CODE_OF_CONDUCT.md',
       'AGENTS.md',
       ...subDomainAgents,
       'CHANGELOG.md',
@@ -934,6 +940,9 @@ describe('Antigravity native harness hooks', () => {
 
     const checkedNoPersonalPathFiles = [
       'README.md',
+      'CONTRIBUTING.md',
+      'SECURITY.md',
+      'CODE_OF_CONDUCT.md',
       'AGENTS.md',
       ...subDomainAgents,
       'CHANGELOG.md',
@@ -950,5 +959,8 @@ describe('Antigravity native harness hooks', () => {
         /(?:file:\/\/\/Users\/|\/Users\/(?!alice\b|dev\b|demo\b|example\b|user\b)[A-Za-z0-9._-]+)/,
       );
     }
+
+    expect(fs.existsSync('LICENSE'), 'LICENSE must exist').toBe(true);
+    expect(fs.readFileSync('LICENSE', 'utf8')).toContain('MIT License');
   });
 });
