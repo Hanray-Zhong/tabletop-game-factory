@@ -825,6 +825,7 @@ describe('Antigravity native harness hooks', () => {
       return [path.posix.join(base, 'SKILL.md'), ...refFiles];
     });
     const markdownFiles = [
+      'README.md',
       ...fs
         .readdirSync('docs/standards')
         .filter((name) => name.endsWith('.md'))
@@ -908,6 +909,7 @@ describe('Antigravity native harness hooks', () => {
     expect(standardsDocs).toContain('docs/standards/browser-playtest-spec.md');
 
     const checkedCommercialFiles = [
+      'README.md',
       'AGENTS.md',
       ...subDomainAgents,
       'CHANGELOG.md',
@@ -931,6 +933,7 @@ describe('Antigravity native harness hooks', () => {
     }
 
     const checkedNoPersonalPathFiles = [
+      'README.md',
       'AGENTS.md',
       ...subDomainAgents,
       'CHANGELOG.md',
