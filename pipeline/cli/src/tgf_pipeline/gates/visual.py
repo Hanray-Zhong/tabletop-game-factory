@@ -226,7 +226,6 @@ def _verify_screenshots_integrity(
     task_data: dict[str, Any] | None = None
     task_dir: Path | None = None
     task_by_path: dict[str, str] = {}
-    task_by_label: dict[str, str] = {}
 
     if task_file.is_file():
         try:
@@ -245,21 +244,18 @@ def _verify_screenshots_integrity(
                 for item in loaded.get("screenshots", []):
                     if isinstance(item, dict):
                         p_val = str(item.get("path") or "")
-                        l_val = str(item.get("label") or "")
                         s_val = str(item.get("sha256") or "")
                         if p_val and s_val:
                             task_by_path[p_val] = s_val
-                        if l_val and s_val:
-                            task_by_label[l_val] = s_val
         except (OSError, ValueError) as exc:
             errors.append(f"Failed to read visual-review-task.json: {exc}")
 
     for shot in report.screenshots:
-        expected_from_task = task_by_path.get(shot.path) or task_by_label.get(shot.label)
+        expected_from_task = task_by_path.get(shot.path)
         if task_data is not None:
             if expected_from_task is None:
                 errors.append(
-                    f"Screenshot {shot.label!r} ({shot.path}) is not listed in "
+                    f"Screenshot path {shot.path!r} (label={shot.label!r}) is not listed in "
                     "visual-review-task.json"
                 )
             elif expected_from_task != shot.sha256:
@@ -270,8 +266,7 @@ def _verify_screenshots_integrity(
 
         resolved_file = _resolve_screenshot_file(shot.path, paths.repo_root, task_dir)
         if resolved_file is None:
-            if task_data is None:
-                errors.append(f"Screenshot file not found on disk: {shot.path}")
+            errors.append(f"Screenshot file not found on disk: {shot.path}")
         else:
             disk_hash = _sha256_file(resolved_file)
             if disk_hash != shot.sha256:

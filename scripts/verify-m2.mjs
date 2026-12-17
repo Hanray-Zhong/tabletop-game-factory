@@ -6,7 +6,10 @@ import { fileURLToPath } from 'node:url';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PIPELINE_CLI_DIR = path.join(REPO_ROOT, 'pipeline', 'cli');
-const GRACEFUL_CLEANUP_TIMEOUT_MS = 4_000;
+const PIPELINE_WORKFLOWS_DIR = path.join(REPO_ROOT, 'pipeline', 'antigravity', 'workflows');
+const VENV_CLI_BIN = path.join(PIPELINE_CLI_DIR, '.venv', 'bin', 'tgf-pipeline');
+// Strictly larger than verify-m1.mjs (4_000ms) so nested verify:m1 can finish cleaning up child groups.
+const GRACEFUL_CLEANUP_TIMEOUT_MS = 10_000;
 
 function resolveUvBinary() {
   const pathDirs = (process.env.PATH ?? '').split(path.delimiter).filter(Boolean);
@@ -24,30 +27,64 @@ function resolveUvBinary() {
 
 const UV_BIN = resolveUvBinary();
 
+function ensurePythonEnv() {
+  const startedAt = Date.now();
+  console.log('\n[verify:m2] >>> Running stage "python-env"');
+  if (fs.existsSync(VENV_CLI_BIN)) {
+    const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(2);
+    console.log(`[verify:m2] <<< Stage "python-env" passed (${elapsedSec}s) [reused existing .venv]`);
+    return;
+  }
+
+  const res = spawnSync(
+    UV_BIN,
+    ['--no-python-downloads', 'sync', '--offline', '--frozen', '--project', PIPELINE_CLI_DIR],
+    {
+      cwd: REPO_ROOT,
+      encoding: 'utf8',
+      timeout: 60_000,
+    },
+  );
+  if (res.error || res.status !== 0) {
+    const detail = res.error?.message ?? (res.stderr || res.stdout || `exit ${String(res.status)}`);
+    throw new Error(
+      `Offline Python .venv bootstrap failed (${detail.trim()}). ` +
+        'Run `uv --no-python-downloads sync --project pipeline/cli` once with network access to populate the local uv cache.',
+    );
+  }
+  const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(2);
+  console.log(`[verify:m2] <<< Stage "python-env" passed (${elapsedSec}s) [bootstrapped .venv offline]`);
+}
+
 function verifyReferenceDuelCliStatusAndCopyright() {
   const startedAt = Date.now();
   console.log('\n[verify:m2] >>> Running stage "reference-duel-cli-gate"');
 
   const runCliJson = (subArgs) => {
-    const args = [
-      'run',
-      '--offline',
-      '--project',
-      PIPELINE_CLI_DIR,
-      'tgf-pipeline',
-      '--repo-root',
-      REPO_ROOT,
-      ...subArgs,
-      '--json',
-    ];
-    const res = spawnSync(UV_BIN, args, {
+    const useVenvBin = fs.existsSync(VENV_CLI_BIN);
+    const cmd = useVenvBin ? VENV_CLI_BIN : UV_BIN;
+    const args = useVenvBin
+      ? ['--repo-root', REPO_ROOT, ...subArgs, '--json']
+      : [
+          'run',
+          '--offline',
+          '--no-sync',
+          '--project',
+          PIPELINE_CLI_DIR,
+          'tgf-pipeline',
+          '--repo-root',
+          REPO_ROOT,
+          ...subArgs,
+          '--json',
+        ];
+    const res = spawnSync(cmd, args, {
       cwd: REPO_ROOT,
       encoding: 'utf8',
+      timeout: 30_000,
     });
-    if (res.status !== 0) {
-      throw new Error(
-        `tgf-pipeline ${subArgs.join(' ')} failed (exit ${String(res.status)}): ${res.stderr || res.stdout}`,
-      );
+    if (res.error || res.status !== 0) {
+      const detail = res.error?.message ?? (res.stderr || res.stdout || `exit ${String(res.status)}`);
+      throw new Error(`tgf-pipeline ${subArgs.join(' ')} failed: ${detail.trim()}`);
     }
     return JSON.parse(res.stdout);
   };
@@ -70,9 +107,15 @@ function verifyReferenceDuelCliStatusAndCopyright() {
       );
     }
   }
-  if (status.halted !== false || status.openAmbiguitiesCount !== 0) {
+  if (
+    status.halted !== false ||
+    status.openAmbiguitiesCount !== 0 ||
+    !Array.isArray(status.specErrors) ||
+    status.specErrors.length > 0
+  ) {
     throw new Error(
-      `reference-duel pipeline status unexpected: halted=${String(status.halted)}, openAmbiguities=${String(status.openAmbiguitiesCount)}`,
+      `reference-duel pipeline status unexpected: halted=${String(status.halted)}, ` +
+        `openAmbiguities=${String(status.openAmbiguitiesCount)}, specErrors=${JSON.stringify(status.specErrors)}`,
     );
   }
 
@@ -90,17 +133,33 @@ function verifyReferenceDuelCliStatusAndCopyright() {
 }
 
 const SKIP_M1 = process.argv.includes('--skip-m1');
+const AST_SYNTAX_SCRIPT =
+  'import ast, pathlib, sys; [ast.parse(pathlib.Path(p).read_text(encoding="utf-8"), filename=p) for p in sys.argv[1:]]';
 
 const STAGES = [
   {
+    name: 'python-env',
+    runInProcess: ensurePythonEnv,
+  },
+  {
     name: 'python-lint',
     command: UV_BIN,
-    args: ['run', '--offline', '--project', PIPELINE_CLI_DIR, 'ruff', 'check', PIPELINE_CLI_DIR],
+    args: [
+      'run',
+      '--offline',
+      '--no-sync',
+      '--project',
+      PIPELINE_CLI_DIR,
+      'ruff',
+      'check',
+      PIPELINE_CLI_DIR,
+      PIPELINE_WORKFLOWS_DIR,
+    ],
   },
   {
     name: 'python-tests',
     command: UV_BIN,
-    args: ['run', '--offline', '--directory', PIPELINE_CLI_DIR, 'pytest', '-v'],
+    args: ['run', '--offline', '--no-sync', '--directory', PIPELINE_CLI_DIR, 'pytest', '-v'],
   },
   {
     name: 'workflow-syntax',
@@ -108,14 +167,15 @@ const STAGES = [
     args: [
       'run',
       '--offline',
+      '--no-sync',
       '--project',
       PIPELINE_CLI_DIR,
       'python',
       '-B',
-      '-m',
-      'py_compile',
-      path.join(REPO_ROOT, 'pipeline/antigravity/workflows/phase_a_parallel_extract.py'),
-      path.join(REPO_ROOT, 'pipeline/antigravity/workflows/phase_b_c_parallel_build.py'),
+      '-c',
+      AST_SYNTAX_SCRIPT,
+      path.join(PIPELINE_WORKFLOWS_DIR, 'phase_a_parallel_extract.py'),
+      path.join(PIPELINE_WORKFLOWS_DIR, 'phase_b_c_parallel_build.py'),
     ],
   },
   {

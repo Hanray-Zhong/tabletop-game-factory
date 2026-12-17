@@ -478,23 +478,58 @@ describe('Antigravity native harness hooks', () => {
       );
       expect(computePrototypeHash(gameRoot)).toBe(baselineProtoHash);
 
-      const uvBin = resolveExecutableOnPath('uv');
+      // Case-insensitive and symlink bypass attempts MUST be blocked
+      const rulesDir = path.join(gameRoot, 'rules/src');
+      fs.mkdirSync(rulesDir, { recursive: true });
+      const protoSymlink = path.join(gameRoot, 'prototype/link-to-rules-src');
+      fs.symlinkSync(rulesDir, protoSymlink);
+      const externalSymlink = path.join(tmpRepo, 'shortcut-to-rules');
+      fs.symlinkSync(rulesDir, externalSymlink);
+      // Write an unapproved state (resetting gate1) to verify bypass attempts are caught
+      const savedStateText = fs.readFileSync(path.join(gameRoot, '.pipeline-state.json'), 'utf8');
+      fs.writeFileSync(
+        path.join(gameRoot, '.pipeline-state.json'),
+        JSON.stringify({ schemaVersion: 1, gameId, phase: 'A', gate1: { approved: false }, gate2: { approved: false }, fixLoop: { halted: false } }),
+      );
+      for (const bypassPath of [
+        `games/${gameId}/RULES/src/engine.ts`,
+        `Games/${gameId}/rules/src/engine.ts`,
+        `games/${gameId}/App/src/index.ts`,
+        `games/${gameId}/.Pipeline-State.json`,
+        `games/${gameId}/prototype/link-to-rules-src/engine.ts`,
+        path.join(externalSymlink, 'engine.ts'),
+      ]) {
+        const bypassOut = evaluatePipelineGatePayload({
+          hookEventName: 'PreToolUse',
+          cwd: tmpRepo,
+          toolCall: { name: 'write_file', args: { Path: bypassPath, Content: 'x' } },
+        });
+        expect(bypassOut.decision, `expected deny for bypass path ${bypassPath}`).toBe('deny');
+      }
+      fs.writeFileSync(path.join(gameRoot, '.pipeline-state.json'), savedStateText);
+      fs.unlinkSync(protoSymlink);
+      fs.unlinkSync(externalSymlink);
+
+      const venvCliBin = path.resolve(process.cwd(), 'pipeline/cli/.venv/bin/tgf-pipeline');
+      const useVenvBin = fs.existsSync(venvCliBin);
       const synthPyRes = spawnSync(
-        uvBin,
-        [
-          'run',
-          '--offline',
-          '--project',
-          'pipeline/cli',
-          'tgf-pipeline',
-          '--repo-root',
-          tmpRepo,
-          'hash',
-          '--game',
-          gameId,
-          '--json',
-        ],
-        { cwd: process.cwd(), encoding: 'utf8' },
+        useVenvBin ? venvCliBin : resolveExecutableOnPath('uv'),
+        useVenvBin
+          ? ['--repo-root', tmpRepo, 'hash', '--game', gameId, '--json']
+          : [
+              'run',
+              '--offline',
+              '--project',
+              'pipeline/cli',
+              'tgf-pipeline',
+              '--repo-root',
+              tmpRepo,
+              'hash',
+              '--game',
+              gameId,
+              '--json',
+            ],
+        { cwd: process.cwd(), encoding: 'utf8', timeout: 25_000 },
       );
       expect(
         synthPyRes.status,
@@ -507,14 +542,17 @@ describe('Antigravity native harness hooks', () => {
     } finally {
       fs.rmSync(tmpRepo, { recursive: true, force: true });
     }
-  }, 15_000);
+  }, 30_000);
 
   it('matches Python tgf-pipeline SHA-256 hashes bit-for-bit on games/reference-duel and validates its approved state', () => {
-    const uvBin = resolveExecutableOnPath('uv');
+    const venvCliBin = path.resolve(process.cwd(), 'pipeline/cli/.venv/bin/tgf-pipeline');
+    const useVenvBin = fs.existsSync(venvCliBin);
     const pyRes = spawnSync(
-      uvBin,
-      ['run', '--offline', '--project', 'pipeline/cli', 'tgf-pipeline', 'hash', '--game', 'reference-duel', '--json'],
-      { cwd: process.cwd(), encoding: 'utf8' },
+      useVenvBin ? venvCliBin : resolveExecutableOnPath('uv'),
+      useVenvBin
+        ? ['hash', '--game', 'reference-duel', '--json']
+        : ['run', '--offline', '--project', 'pipeline/cli', 'tgf-pipeline', 'hash', '--game', 'reference-duel', '--json'],
+      { cwd: process.cwd(), encoding: 'utf8', timeout: 25_000 },
     );
     expect(pyRes.status, `tgf-pipeline hash failed: ${pyRes.stderr || pyRes.error?.message}`).toBe(0);
     const pyHashes = JSON.parse(pyRes.stdout);
@@ -562,7 +600,7 @@ describe('Antigravity native harness hooks', () => {
         },
       }).decision,
     ).toBe('deny');
-  }, 15_000);
+  }, 30_000);
 
   it('denies staging inputs/, data/, .worktrees/, *.local.*, or *.sqlite via git add and allows safe commands', () => {
     for (const cmd of [

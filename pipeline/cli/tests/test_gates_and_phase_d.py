@@ -437,6 +437,25 @@ def test_prepare_and_validate_visual_review_lifecycle(tmp_path: Path) -> None:
     assert forged["passed"] is False
     assert any("not listed" in err or "mismatch" in err for err in forged["errors"])
 
+    # Bogus path with valid label & sha256 MUST still be rejected
+    bogus_path_shots = [
+        {
+            "label": real_shots[0]["label"],
+            "path": "nonexistent/bogus.png",
+            "sha256": real_shots[0]["sha256"],
+        }
+    ]
+    report_path.write_text(
+        json.dumps(
+            _make_visual_report(paths, screenshots=bogus_path_shots), indent=2, ensure_ascii=False
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    bogus_res = validate_visual_review(paths)
+    assert bogus_res["passed"] is False
+    assert any("not listed" in err or "not found" in err for err in bogus_res["errors"])
+
     # External screenshots_dir records real path (never ".")
     ext_dir = tmp_path / "external-shots"
     ext_dir.mkdir()

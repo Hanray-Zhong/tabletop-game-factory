@@ -109,34 +109,60 @@ export const computePrototypeHash = (gameDir) =>
 export const computeAppHash = (gameDir) =>
   hashFileManifest(gameDir, collectSourceRelPaths(gameDir, 'app/src'));
 
+function resolveThroughSymlinks(targetPath) {
+  const abs = path.resolve(targetPath);
+  const trailing = [];
+  let cursor = abs;
+  while (!fs.existsSync(cursor)) {
+    const parent = path.dirname(cursor);
+    if (parent === cursor) return abs;
+    trailing.unshift(path.basename(cursor));
+    cursor = parent;
+  }
+  let realBase = cursor;
+  try {
+    realBase = fs.realpathSync(cursor);
+  } catch {
+    realBase = cursor;
+  }
+  return trailing.length > 0 ? path.join(realBase, ...trailing) : realBase;
+}
+
 function extractGameTarget(rawPath, cwd) {
-  const resolvedCwd = path.resolve(cwd || process.cwd());
-  const resolvedTarget = path.resolve(resolvedCwd, rawPath.replace(/\\/g, '/'));
+  const rawCwd = path.resolve(cwd || process.cwd());
+  const resolvedCwd = resolveThroughSymlinks(rawCwd);
+  const resolvedTarget = resolveThroughSymlinks(path.resolve(rawCwd, rawPath.replace(/\\/g, '/')));
 
   if (isPathInside(resolvedTarget, resolvedCwd)) {
     const relParts = path.relative(resolvedCwd, resolvedTarget).split(path.sep).filter(Boolean);
-    if (relParts[0] === 'games' && relParts.length >= 3) {
-      return { gameId: relParts[1], gameRoot: path.join(resolvedCwd, 'games', relParts[1]), subpath: relParts.slice(2).join('/') };
+    const lowerParts = relParts.map((part) => part.toLowerCase());
+    if (lowerParts[0] === 'games' && relParts.length >= 3) {
+      return {
+        gameId: relParts[1],
+        gameRoot: path.join(resolvedCwd, relParts[0], relParts[1]),
+        subpath: relParts.slice(2).join('/'),
+      };
     }
-    if (relParts[0] === '.worktrees' && relParts[2] === 'games' && relParts.length >= 5) {
+    if (lowerParts[0] === '.worktrees' && lowerParts[2] === 'games' && relParts.length >= 5) {
       return {
         gameId: relParts[3],
-        gameRoot: path.join(resolvedCwd, '.worktrees', relParts[1], 'games', relParts[3]),
+        gameRoot: path.join(resolvedCwd, relParts[0], relParts[1], relParts[2], relParts[3]),
         subpath: relParts.slice(4).join('/'),
       };
     }
   }
 
   const normalized = resolvedTarget.split(path.sep).join('/');
+  const lowerNormalized = normalized.toLowerCase();
   const candidates = [];
-  for (let pos = 0; pos < normalized.length; ) {
-    const idx = normalized.indexOf('/games/', pos);
+  for (let pos = 0; pos < lowerNormalized.length; ) {
+    const idx = lowerNormalized.indexOf('/games/', pos);
     if (idx === -1) break;
     const parts = normalized.slice(idx + '/games/'.length).split('/').filter(Boolean);
     if (parts.length >= 2) {
       candidates.push({
         gameId: parts[0],
-        gameRoot: path.resolve(`${normalized.slice(0, idx)}/games/${parts[0]}`),
+        gameRoot: path.resolve(`${normalized.slice(0, idx)}${normalized.slice(idx, idx + '/games/'.length)}${parts[0]}`),
         subpath: parts.slice(1).join('/'),
       });
     }
@@ -145,7 +171,10 @@ function extractGameTarget(rawPath, cwd) {
   if (candidates.length <= 1) return candidates[0] ?? null;
   const byMarker = candidates.filter((c) => GAME_MARKERS.some((m) => fs.existsSync(path.join(c.gameRoot, m))));
   if (byMarker.length > 0) return byMarker.at(-1) ?? null;
-  const byPrefix = candidates.filter((c) => GUARDED_PREFIXES.some((p) => c.subpath === p || c.subpath.startsWith(p)));
+  const byPrefix = candidates.filter((c) => {
+    const lowerSub = c.subpath.toLowerCase();
+    return GUARDED_PREFIXES.some((p) => lowerSub === p || lowerSub.startsWith(p));
+  });
   return (byPrefix.length > 0 ? byPrefix : candidates).at(-1) ?? null;
 }
 
@@ -188,8 +217,8 @@ function checkGate1(gameId, gameRoot, stateInfo) {
     return `Invalid ${STATE_FILE} for game "${gameId}": ${stateInfo.error ?? 'corrupt state'}.`;
   }
   const { state } = stateInfo;
-  if (typeof state.gameId === 'string' && state.gameId && state.gameId !== gameId) {
-    return `${STATE_FILE} gameId "${state.gameId}" does not match target game "${gameId}".`;
+  if (typeof state.gameId !== 'string' || state.gameId !== gameId) {
+    return `${STATE_FILE} gameId "${String(state.gameId ?? '')}" does not match target game "${gameId}".`;
   }
   return verifyHashLock({
     label: 'Gate #1',
@@ -228,7 +257,8 @@ export function evaluatePipelineGatePayload(payload) {
   if (!target) return { decision: 'allow' };
 
   const { gameId, gameRoot, subpath } = target;
-  if (subpath === STATE_FILE) {
+  const lowerSubpath = subpath.toLowerCase();
+  if (lowerSubpath === STATE_FILE) {
     return {
       decision: 'deny',
       reason: `Direct write/edit to games/${gameId}/${STATE_FILE} is forbidden. Mutate pipeline state exclusively via \`uv run --project pipeline/cli tgf-pipeline\`.`,
@@ -244,11 +274,11 @@ export function evaluatePipelineGatePayload(payload) {
     };
   }
 
-  if (subpath === 'rules/src' || subpath.startsWith('rules/src/')) {
+  if (lowerSubpath === 'rules/src' || lowerSubpath.startsWith('rules/src/')) {
     const reason = checkGate1(gameId, gameRoot, stateInfo);
     return reason ? { decision: 'deny', reason } : { decision: 'allow' };
   }
-  if (subpath === 'app' || subpath.startsWith('app/')) {
+  if (lowerSubpath === 'app' || lowerSubpath.startsWith('app/')) {
     const reason = checkGate2(gameId, gameRoot, stateInfo);
     return reason ? { decision: 'deny', reason } : { decision: 'allow' };
   }

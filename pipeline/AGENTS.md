@@ -4,7 +4,7 @@
 
 ## 1. Python 环境与工具链铁律
 
-- 统一使用 `uv` 管理 `pipeline/cli/.venv`（依赖锁定在 `pipeline/cli/uv.lock`），要求 Python `3.13`（复用本机 pyenv `3.13.14`，禁止向系统 Python 安装依赖）。
+- 统一使用 `uv` 管理 `pipeline/cli/.venv`（依赖锁定在 `pipeline/cli/uv.lock`），要求 Python `3.13`（复用本机 pyenv `3.13.14`，禁止向系统 Python 安装依赖）；首次冷检出或合并至 `main` 后执行一次 `uv --no-python-downloads sync --offline --frozen --project pipeline/cli`（冷缓存时去掉 `--offline`）即可初始化 `.venv`。
 - 运行命令示例：`uv run --project pipeline/cli tgf-pipeline <subcommand>`、`uv run --project pipeline/cli pytest`、`uv run --project pipeline/cli ruff check`。
 - `.venv/`、`__pycache__/`、`.pytest_cache/` 与临时运行产物严禁提交；所有 PDF 拆页 PNG、草稿 JSON、视觉评审与熔断报告统一写入已 `.gitignore` 的 `data/pipeline/<game-id>/`。
 

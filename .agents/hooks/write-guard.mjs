@@ -1,10 +1,10 @@
 import fs from 'node:fs';
 
 const BINARY_ASSET_RE = /\.(png|jpe?g|webp|gif|pdf|glb|gltf|hdr|exr)$/i;
-const PROTECTED_TREE_RE = /(?:^|\/)(games|packages)\//;
-const SOURCE_DIR_RE = /(?:^|\/)(games|packages)\/.*\/src\//;
+const PROTECTED_TREE_RE = /(?:^|\/)(games|packages)\//i;
+const SOURCE_DIR_RE = /(?:^|\/)(games|packages)\/.*\/src\//i;
 const HANDWRITTEN_SOURCE_RE =
-  /(?:^|\/)(?:packages\/[^/]+\/src\/|games\/[^/]+\/[^/]+\/src\/|pipeline\/cli\/src\/|scripts\/|\.agents\/hooks\/)/;
+  /(?:^|\/)(?:packages\/[^/]+\/src\/|games\/[^/]+\/[^/]+\/src\/|pipeline\/cli\/src\/|scripts\/|\.agents\/hooks\/)/i;
 const EXEMPT_FILE_RE = /(?:^|\/)tests\/|\.(?:test|spec)\.[^/]+$|\.(?:md|json|ya?ml)$/i;
 const LOCKFILE_RE = /(?:^|\/)pnpm-lock\.yaml$/i;
 
