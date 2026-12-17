@@ -18,5 +18,5 @@
 
 ## 3. Antigravity 编排与高权限边界
 
-- 常规与中大型桌游由工作流自动按阶段调用 5 个本仓流水线 Skill、白名单全局 Skill（13 个 Web/桌游 + 6 个工程纪律，见 `docs/standards/ai-workflow-spec.md` §1.2）及 `pipeline/antigravity/workflows/` 并发模板（页数 ≥ 16 或实体 ≥ 30 时分片并行），并在独立 Worktree 内自动执行验证与分阶段本地提交。
+- 常规与中大型桌游由工作流自动按阶段调用 5 个本仓流水线 Skill、白名单全局 Skill（13 个 Web/桌游 + 6 个工程纪律 + 内置 `run-workflow`，见 `docs/standards/ai-workflow-spec.md` §1.2）、`tgf-pipeline scaffold-game` 脚手架及 `pipeline/antigravity/workflows/` 并发模板（页数 ≥ 16、含卡表图集或实体 ≥ 30 时分片并行），并在独立 Worktree 内自动执行验证与分阶段本地提交。
 - 严禁 CLI 或 Agent 静默自启 `/browser`（含 `browser-playtest`）、`/swarm` 或阶段 A 联网查询；`/swarm` 仅在 `approval/phase-a-review.md` 给出人工参考建议，须用户显式触发。

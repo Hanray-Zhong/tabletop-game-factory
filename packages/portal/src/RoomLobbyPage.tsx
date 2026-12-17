@@ -1,7 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { useAuth } from './AuthContext.js';
-import { PORTAL_GAMES, getPortalGame, type PortalGameEntry } from './game-registry.js';
+import {
+  PORTAL_GAMES,
+  getPortalGame,
+  isPlayableAppGame,
+  type PortalGameEntry,
+} from './game-registry.js';
 import { portalI18n } from './locales/zh-CN.js';
 import { RoomWaitingPanel } from './RoomWaitingPanel.js';
 import { useRoomLobby } from './use-room-lobby.js';
@@ -15,11 +20,19 @@ export const RoomLobbyPage: React.FC<RoomLobbyPageProps> = ({
   games = PORTAL_GAMES,
   serverWsUrl,
 }) => {
+  const playableGames = useMemo(() => games.filter((g) => isPlayableAppGame(g)), [games]);
   const { user } = useAuth();
   const { roomCode: paramRoomCode } = useParams<{ roomCode?: string }>();
   const [searchParams] = useSearchParams();
 
-  const initialPreselectedGame = getPortalGame(searchParams.get('game') ?? '', games)?.gameId ?? '';
+  const requestedGameParam = searchParams.get('game') ?? '';
+  const requestedRegisteredGame = getPortalGame(requestedGameParam, games);
+  const requestedPrototypeOnlyGame =
+    requestedRegisteredGame && !isPlayableAppGame(requestedRegisteredGame)
+      ? requestedRegisteredGame
+      : null;
+  const initialPreselectedGame =
+    getPortalGame(requestedGameParam, playableGames)?.gameId ?? '';
   const initialJoinCode = (paramRoomCode ?? '').trim().toUpperCase();
 
   const [nickname, setNickname] = useState<string>(
@@ -36,10 +49,8 @@ export const RoomLobbyPage: React.FC<RoomLobbyPageProps> = ({
   }, [nicknameEdited, user]);
 
   useEffect(() => {
-    if (initialPreselectedGame) {
-      setCreateGameId(initialPreselectedGame);
-    }
-  }, [initialPreselectedGame]);
+    setCreateGameId(initialPreselectedGame);
+  }, [requestedGameParam, initialPreselectedGame]);
 
   useEffect(() => {
     if (initialJoinCode) {
@@ -48,7 +59,7 @@ export const RoomLobbyPage: React.FC<RoomLobbyPageProps> = ({
   }, [initialJoinCode]);
 
   const lobby = useRoomLobby({
-    games,
+    games: playableGames,
     serverWsUrl,
     initialRoomCodeParam: initialJoinCode,
     nickname,
@@ -93,6 +104,16 @@ export const RoomLobbyPage: React.FC<RoomLobbyPageProps> = ({
         </div>
       </section>
 
+      {requestedPrototypeOnlyGame ? (
+        <div
+          role="status"
+          data-testid="room-prototype-only-notice"
+          className="rounded-xl border border-amber-500/50 bg-amber-950/60 px-4 py-3 text-xs font-semibold text-amber-100"
+        >
+          {portalI18n.t('roomsPrototypeOnlyNotice', { title: requestedPrototypeOnlyGame.title })}
+        </div>
+      ) : null}
+
       {lobby.errorMsg ? (
         <div
           role="alert"
@@ -134,7 +155,7 @@ export const RoomLobbyPage: React.FC<RoomLobbyPageProps> = ({
                 className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none focus:border-sky-500"
               >
                 <option value="">{portalI18n.t('roomsCreateGameUnset')}</option>
-                {games.map((game) => (
+                {playableGames.map((game) => (
                   <option key={game.gameId} value={game.gameId}>
                     {game.title}（{game.playerRange}）
                   </option>
@@ -196,7 +217,7 @@ export const RoomLobbyPage: React.FC<RoomLobbyPageProps> = ({
         </div>
       ) : (
         <RoomWaitingPanel
-          games={games}
+          games={playableGames}
           roomState={lobby.roomState}
           selectedGameId={lobby.selectedGameId}
           isHost={lobby.isHost}

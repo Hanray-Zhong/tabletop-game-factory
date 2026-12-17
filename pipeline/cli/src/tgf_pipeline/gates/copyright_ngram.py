@@ -295,4 +295,39 @@ def collect_ngram_target_files(
                     continue
                 candidates.add(full.resolve())
 
+    for spec_file in match_game_e2e_specs(game_dir.parent.parent, game_dir.name):
+        candidates.add(spec_file.resolve())
+
     return sorted(candidates)
+
+
+def match_game_e2e_specs(repo_root: Path, game_id: str) -> list[Path]:
+    """Match `<game_id>.spec.ts` or `<game_id>-*.spec.ts`, excluding longer sibling gameIds."""
+    e2e_dir = repo_root / "tests" / "e2e"
+    if not e2e_dir.is_dir():
+        return []
+    games_dir = repo_root / "games"
+    longer_siblings: list[str] = []
+    if games_dir.is_dir():
+        for entry in games_dir.iterdir():
+            if (
+                entry.is_dir()
+                and not entry.is_symlink()
+                and entry.name != game_id
+                and entry.name.startswith(f"{game_id}-")
+            ):
+                longer_siblings.append(entry.name)
+
+    matched: list[Path] = []
+    for spec_file in sorted(e2e_dir.glob("*.spec.ts")):
+        if not spec_file.is_file() or spec_file.is_symlink():
+            continue
+        name = spec_file.name
+        if name != f"{game_id}.spec.ts" and not name.startswith(f"{game_id}-"):
+            continue
+        if any(
+            name == f"{sib}.spec.ts" or name.startswith(f"{sib}-") for sib in longer_siblings
+        ):
+            continue
+        matched.append(spec_file)
+    return matched

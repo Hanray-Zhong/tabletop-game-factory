@@ -43,18 +43,29 @@ export const AssetManagerRoute: React.FC<AssetManagerRouteProps> = ({
         </div>
         {resolvedGame ? (
           <div className="flex items-center gap-2">
-            <Link
-              to={`/games/${resolvedGame.gameId}`}
-              className="rounded bg-sky-600 px-3 py-1 font-semibold text-white hover:bg-sky-500"
-            >
-              {portalI18n.t('amPlaySoloBtn', { title: resolvedGame.title })}
-            </Link>
-            <Link
-              to={`/rooms?game=${encodeURIComponent(resolvedGame.gameId)}`}
-              className="rounded border border-emerald-500/50 bg-emerald-950/70 px-3 py-1 font-semibold text-emerald-200 hover:bg-emerald-900"
-            >
-              {portalI18n.t('amCreateRoomBtn')}
-            </Link>
+            {resolvedGame.mountApp ? (
+              <>
+                <Link
+                  to={`/games/${resolvedGame.gameId}`}
+                  className="rounded bg-sky-600 px-3 py-1 font-semibold text-white hover:bg-sky-500"
+                >
+                  {portalI18n.t('amPlaySoloBtn', { title: resolvedGame.title })}
+                </Link>
+                <Link
+                  to={`/rooms?game=${encodeURIComponent(resolvedGame.gameId)}`}
+                  className="rounded border border-emerald-500/50 bg-emerald-950/70 px-3 py-1 font-semibold text-emerald-200 hover:bg-emerald-900"
+                >
+                  {portalI18n.t('amCreateRoomBtn')}
+                </Link>
+              </>
+            ) : (
+              <Link
+                to={`/prototype/${resolvedGame.gameId}`}
+                className="rounded bg-sky-600 px-3 py-1 font-semibold text-white hover:bg-sky-500"
+              >
+                {portalI18n.t('gameOpenPrototypeBtn')}
+              </Link>
+            )}
           </div>
         ) : null}
       </div>

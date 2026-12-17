@@ -20,11 +20,13 @@ description: 流水线阶段 B 自动启用（遵循 AGENTS.md 与 ai-workflow-s
 
 ## 执行步骤
 
-### Step 1：核验审批锁 #1 与状态机
+### Step 1：核验审批锁 #1 与生成规则层脚手架
 - [ ] 执行状态检查并确认 `canEditRulesSrc === true`（`gate1Approved: true`、`specHashValid: true`、`halted: false`）：
   ```bash
   uv run --project pipeline/cli tgf-pipeline status --game <game-id>
+  uv run --project pipeline/cli tgf-pipeline scaffold-game --game <game-id> --layer rules
   ```
+- [ ] 新增子包后运行一次 `pnpm install --offline` 建立 Workspace 链接。
 - [ ] 若 `canEditRulesSrc` 为 `false`，立即停止并说明缺失前提（禁止尝试直接写 `rules/src/` 触发 Hook 拦截）。
 
 ### Step 2：通过 FTS5 知识库按需检索条款

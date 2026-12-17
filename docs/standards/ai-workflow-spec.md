@@ -24,8 +24,8 @@
      - Web 2D/3D 渲染栈（阶段 C2 按审批门 #1 选型择一加载）：`pixijs-rendering`、`phaser-core`、`threejs-scene-setup`、`threejs-gltf-loading`、`threejs-materials-lighting`；
      - 桌游核心机制与表现体验（阶段 B/C2 按需）：`card-game`、`game-feel`、`game-ui-ux`、`camera-systems`、`performance-optimization`；
      - 专项增强（仅当该款桌游涉及对应需求时加载）：`audio-design`、`shader-programming`、`ai-behavior-trees-utility-ai`（及 `game-ai`）；
-   - **核心工程与排障纪律白名单全局 Skill（6 项，可选优雅降级）**：若当前运行环境已安装，工作流可在 TDD 实现、门禁排障、独立审阅与并行拆派时按需自动读取，优先级同样**严格低于**本仓状态机与审批门约束：
-     - `test-driven-development`、`systematic-debugging`、`verification-before-completion`、`requesting-code-review`、`receiving-code-review`、`dispatching-parallel-agents`；
+   - **核心工程、排障与并发编排白名单全局 Skill（7 项，可选优雅降级）**：若当前运行环境已安装，工作流可在 TDD 实现、门禁排障、独立审阅、并行拆派与动态 `run_workflow` 脚本编写时按需自动读取，优先级同样**严格低于**本仓状态机与审批门约束：
+     - `test-driven-development`、`systematic-debugging`、`verification-before-completion`、`requesting-code-review`、`receiving-code-review`、`dispatching-parallel-agents`、`run-workflow`；
    - **Worktree 开发态自治动作**：任务启动后，Agent 可在独立 `.worktrees/<slug>` 内自动执行依赖安装、构建、测试、Playwright、门禁校验、`run_workflow` 分片并行及分阶段本地 `git commit`（严禁触碰 `main` 或静默推送）。
 2. **严格默认禁用（仅在用户当前任务显式授权时启用）**：
    - `/browser`（内置浏览器子代理）与项目 Skill [browser-playtest](../../.agents/skills/browser-playtest/SKILL.md)；

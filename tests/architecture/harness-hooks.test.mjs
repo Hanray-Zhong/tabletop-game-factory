@@ -816,6 +816,7 @@ describe('Antigravity native harness hooks', () => {
       'requesting-code-review',
       'receiving-code-review',
       'dispatching-parallel-agents',
+      'run-workflow',
       '/browser',
       '/swarm',
     ]) {

@@ -125,7 +125,7 @@ export const GameRoute: React.FC<GameRouteProps> = ({
   const targetGameId = game?.gameId ?? '';
   const targetSchemaVersion = game?.slots.schemaVersion ?? 0;
   const skipRemotePackFetch =
-    usesRemoteLocalDirStorage && (authLoading || !user || !user.localPacksDir);
+    !game?.mountApp || (usesRemoteLocalDirStorage && (authLoading || !user || !user.localPacksDir));
   const remoteScopeKey = usesRemoteLocalDirStorage
     ? `${user?.id ?? ''}:${user?.localPacksDir ?? ''}`
     : '';
@@ -390,6 +390,42 @@ export const GameRoute: React.FC<GameRouteProps> = ({
           >
             {portalI18n.t('backToShelfBtn')}
           </Link>
+        </div>
+      </div>
+    );
+  }
+
+  if (!game.mountApp) {
+    return (
+      <div
+        data-testid="game-app-not-ready"
+        className="flex h-screen w-screen items-center justify-center overflow-hidden bg-slate-950 p-6 text-slate-200"
+      >
+        <div className="w-full max-w-md rounded-2xl border border-amber-500/40 bg-slate-900 p-6">
+          <h2 className="text-lg font-bold text-white">{portalI18n.t('gameAppNotReadyTitle')}</h2>
+          <p className="mt-2 text-sm leading-relaxed text-slate-300">
+            {portalI18n.t('gameAppNotReadyDesc', { title: game.title })}
+          </p>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <Link
+              to={`/prototype/${game.gameId}`}
+              className="rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-500"
+            >
+              {portalI18n.t('gameOpenPrototypeBtn')}
+            </Link>
+            <Link
+              to={`/asset-manager/${game.gameId}`}
+              className="rounded-lg border border-amber-500/40 bg-amber-950/40 px-3.5 py-2 text-xs font-semibold text-amber-200 hover:bg-amber-900/50"
+            >
+              {portalI18n.t('shelfManageAssetsBtn')}
+            </Link>
+            <Link
+              to="/"
+              className="rounded-lg border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700"
+            >
+              {portalI18n.t('backToShelfBtn')}
+            </Link>
+          </div>
         </div>
       </div>
     );

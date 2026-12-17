@@ -36,8 +36,8 @@ description: 流水线阶段 A 自动启用（遵循 AGENTS.md 与 ai-workflow-s
 - [ ] 使用 `read_file` 查看 `data/pipeline/<uuid>/prepared/manifest.json`、`components-summary.json` 与 `pages-text.json`，记录 `totalPages`、`totalSpriteSheetCells`、`orchestrationHint` 与 `chunkPlan`。
 
 ### Step 2：多模态页图/卡面阅读与可选联网补录
-- [ ] **页数 `< 16`（`orchestrationHint === "sequential"`）**：在当前会话直接用 `read_file` 逐页读取 `data/pipeline/<uuid>/prepared/pages/*.png`、切出的卡面样本与 `referenceImages`，提取全部规则机制、边界条件、配件列表、版图热区与歧义点。
-- [ ] **页数 `>= 16`（`orchestrationHint === "run_workflow_parallel"`）**：通过 `run_workflow` 工具执行 [phase_a_parallel_extract.py](../../../pipeline/antigravity/workflows/phase_a_parallel_extract.py)，按 `manifest["chunkPlan"]` 分章派发 `flash` 级子代理并行读图提取，再由高推理档汇总去主题合并。
+- [ ] **轻中体量（`orchestrationHint === "sequential"`，即页数 `< 16` 且无卡表图集）**：在当前会话直接用 `read_file` 逐页读取 `data/pipeline/<uuid>/prepared/pages/*.png` 与 `referenceImages`，提取全部规则机制、边界条件、配件列表、版图热区与歧义点。
+- [ ] **中大型/含卡表图集（`orchestrationHint === "run_workflow_parallel"`，即页数 `>= 16` 或存在 `spriteSheets`）**：通过 `run_workflow` 工具执行 [phase_a_parallel_extract.py](../../../pipeline/antigravity/workflows/phase_a_parallel_extract.py)（务必传入与 Worktree 一致的 `Cwd` 与 `repo_root`），按 `manifest["chunkPlan"]` 与 `manifest["spriteSheets"]` 分片派发 `flash` 级子代理并行读图提取，再由高推理档汇总去主题合并。
 - [ ] **可选联网检索补录（默认关闭）**：仅当用户在当前会话**显式授权联网搜索**时，才可针对官方 FAQ/勘误、规则边界或缺失配件表执行最小检索；严禁下载官方图片/模型或照搬原句；将每条联网结论按 `webResearchNotes` 写入草案（`neutralSummary` 严禁含 URL 与商业专有名词；`query`/`url` 由 CLI 隔离落盘至 `data/pipeline/<uuid>/web-research.local.json`）。
 
 ### Step 3：生成 `data/pipeline/<game-id>/phase-a-draft.json`

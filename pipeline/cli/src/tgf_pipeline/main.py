@@ -99,11 +99,11 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p_status = subparsers.add_parser("status", help="Inspect live pipeline state and lock validity")
     _add_common_flags(p_status, is_root=False)
-    p_status.add_argument("--game", required=True, help="Target kebab-case gameId")
+    p_status.add_argument("--game", required=True, help="Target gameId (UUID or kebab-case)")
 
     p_hash = subparsers.add_parser("hash", help="Compute cross-language deterministic hashes")
     _add_common_flags(p_hash, is_root=False)
-    p_hash.add_argument("--game", required=True, help="Target kebab-case gameId")
+    p_hash.add_argument("--game", required=True, help="Target gameId (UUID or kebab-case)")
     p_hash.add_argument(
         "--target",
         choices=("spec", "prototype", "app", "all"),
@@ -113,23 +113,23 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p_g1 = subparsers.add_parser("approve-gate1", help="Validate Phase A specs and lock Gate #1")
     _add_common_flags(p_g1, is_root=False)
-    p_g1.add_argument("--game", required=True, help="Target kebab-case gameId")
+    p_g1.add_argument("--game", required=True, help="Target gameId (UUID or kebab-case)")
     p_g1.add_argument("--framework", required=True, help="Approved rendering technology stack")
 
     p_g2 = subparsers.add_parser("approve-gate2", help="Validate prototype and lock Gate #2")
     _add_common_flags(p_g2, is_root=False)
-    p_g2.add_argument("--game", required=True, help="Target kebab-case gameId")
+    p_g2.add_argument("--game", required=True, help="Target gameId (UUID or kebab-case)")
 
     p_g3 = subparsers.add_parser("approve-gate3", help="Sign off final playtest and lock Gate #3")
     _add_common_flags(p_g3, is_root=False)
-    p_g3.add_argument("--game", required=True, help="Target kebab-case gameId")
+    p_g3.add_argument("--game", required=True, help="Target gameId (UUID or kebab-case)")
     p_g3.add_argument("--report", default=None, help="Optional playtest report reference path")
 
     p_reset = subparsers.add_parser(
         "reset-fix-loop", help="Reset circuit-breaker halt after review"
     )
     _add_common_flags(p_reset, is_root=False)
-    p_reset.add_argument("--game", required=True, help="Target kebab-case gameId")
+    p_reset.add_argument("--game", required=True, help="Target gameId (UUID or kebab-case)")
     p_reset.add_argument("--reason", required=True, help="Manual justification for resetting halt")
 
     register_workflow_subparsers(

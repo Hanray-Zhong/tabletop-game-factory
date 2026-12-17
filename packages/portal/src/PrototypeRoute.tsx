@@ -1,33 +1,58 @@
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import {
   createStringResolver,
+  type ClientDiagnosticsHandle,
   type MountedHandle,
   type PrototypeHostContext,
   type StringResolver,
 } from '@factory/asset-kit';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useDiagnostics } from './diagnostics/DiagnosticsContext.js';
+import { useGatedPlaytestScenarioId } from './diagnostics/playtest-gate.js';
 import { PORTAL_GAMES, getPortalGame, type PortalGameEntry } from './game-registry.js';
 import { portalI18n } from './locales/zh-CN.js';
 
 export interface PrototypeRouteProps {
   games?: readonly PortalGameEntry[];
   resolveGame?: (gameId: string | undefined) => PortalGameEntry | null;
+  diagnostics?: ClientDiagnosticsHandle;
+  fetchImpl?: typeof fetch;
+  hostname?: string;
+  playtestScenariosEnabled?: boolean;
 }
 
 interface DispatchedPrototypeSnapshot {
   gameId: string;
   mountPrototype: PortalGameEntry['mountPrototype'];
   stringResolver?: StringResolver;
+  diagnostics?: ClientDiagnosticsHandle;
+  playtestScenarioId?: string;
   onExitToShelf?: () => void;
 }
 
 export const PrototypeRoute: React.FC<PrototypeRouteProps> = ({
   games = PORTAL_GAMES,
   resolveGame,
+  diagnostics: propDiagnostics,
+  fetchImpl: propFetchImpl,
+  hostname: propHostname,
+  playtestScenariosEnabled: propPlaytestEnabled,
 }) => {
   const { gameId } = useParams<{ gameId: string }>();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const diagnosticsCtx = useDiagnostics();
   const game = resolveGame ? resolveGame(gameId) : getPortalGame(gameId, games);
+
+  const diagnostics = propDiagnostics ?? diagnosticsCtx.diagnostics ?? undefined;
+  const playtestScenarioId = useGatedPlaytestScenarioId({
+    mode: 'solo',
+    rawScenario: searchParams.get('scenario') ?? undefined,
+    playtestScenarios: game?.playtestScenarios,
+    hostname: propHostname ?? diagnosticsCtx.hostname,
+    explicitServerFlag: propPlaytestEnabled ?? diagnosticsCtx.playtestScenariosEnabled,
+    fetchImpl: propFetchImpl ?? diagnosticsCtx.fetchImpl,
+  });
 
   const navigateRef = useRef(navigate);
   navigateRef.current = navigate;
@@ -49,12 +74,23 @@ export const PrototypeRoute: React.FC<PrototypeRouteProps> = ({
     ? {
         gameId: game.gameId,
         stringResolver,
+        diagnostics,
+        playtestScenarioId,
         onExitToShelf: handleExitToShelf,
       }
     : null;
 
   const targetGameId = game?.gameId ?? '';
   const mountPrototypeFn = game?.mountPrototype ?? null;
+
+  useEffect(() => {
+    const collector = diagnosticsCtx.collector;
+    if (!collector || !targetGameId) return undefined;
+    collector.setContext({ gameId: targetGameId, roomCode: undefined });
+    return () => {
+      collector.setContext({ gameId: undefined, roomCode: undefined });
+    };
+  }, [diagnosticsCtx.collector, targetGameId]);
 
   useEffect(() => {
     const container = hostContainerRef.current;
@@ -70,6 +106,8 @@ export const PrototypeRoute: React.FC<PrototypeRouteProps> = ({
       gameId: initialCtx.gameId,
       mountPrototype: mountPrototypeFn,
       stringResolver: initialCtx.stringResolver,
+      diagnostics: initialCtx.diagnostics,
+      playtestScenarioId: initialCtx.playtestScenarioId,
       onExitToShelf: initialCtx.onExitToShelf,
     };
 
@@ -92,6 +130,8 @@ export const PrototypeRoute: React.FC<PrototypeRouteProps> = ({
       last.gameId === game.gameId &&
       last.mountPrototype === mountPrototypeFn &&
       last.stringResolver === stringResolver &&
+      last.diagnostics === diagnostics &&
+      last.playtestScenarioId === playtestScenarioId &&
       last.onExitToShelf === handleExitToShelf
     ) {
       return;
@@ -99,15 +139,19 @@ export const PrototypeRoute: React.FC<PrototypeRouteProps> = ({
     handle.update({
       gameId: game.gameId,
       stringResolver,
+      diagnostics,
+      playtestScenarioId,
       onExitToShelf: handleExitToShelf,
     });
     lastDispatchedRef.current = {
       gameId: game.gameId,
       mountPrototype: mountPrototypeFn,
       stringResolver,
+      diagnostics,
+      playtestScenarioId,
       onExitToShelf: handleExitToShelf,
     };
-  }, [game, mountPrototypeFn, stringResolver, handleExitToShelf]);
+  }, [game, mountPrototypeFn, stringResolver, diagnostics, playtestScenarioId, handleExitToShelf]);
 
   if (!game) {
     return (
@@ -140,12 +184,14 @@ export const PrototypeRoute: React.FC<PrototypeRouteProps> = ({
           </span>
         </div>
         <div className="flex items-center gap-2">
-          <Link
-            to={`/games/${game.gameId}`}
-            className="rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-slate-200 hover:bg-slate-700"
-          >
-            {portalI18n.t('protoOpenGameBtn')}
-          </Link>
+          {game.mountApp ? (
+            <Link
+              to={`/games/${game.gameId}`}
+              className="rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-slate-200 hover:bg-slate-700"
+            >
+              {portalI18n.t('protoOpenGameBtn')}
+            </Link>
+          ) : null}
           <Link
             to={`/asset-manager/${game.gameId}`}
             className="rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-slate-200 hover:bg-slate-700"

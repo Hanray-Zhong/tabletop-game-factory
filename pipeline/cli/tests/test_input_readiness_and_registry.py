@@ -439,6 +439,7 @@ def test_prepare_inputs_real_world_layout_slices_sheets_and_ignores_l2(tmp_path:
     assert manifest["totalPages"] == 2
     assert manifest["totalSpriteSheetCells"] == 22
     assert len(manifest["spriteSheets"]) == 2
+    assert manifest["orchestrationHint"] == "run_workflow_parallel"
     assert len(manifest["referenceImages"]) == 1  # only board.png; sheets & thumb excluded
     assert manifest["referenceImages"][0]["fileName"] == "board.png"
     assert len(manifest["models3d"]) == 1
@@ -454,6 +455,7 @@ def test_prepare_inputs_real_world_layout_slices_sheets_and_ignores_l2(tmp_path:
     manifest_no_slice = prepare_inputs(paths, dpi=72, slice_sheets=False)
     assert manifest_no_slice["totalSpriteSheetCells"] == 0
     assert manifest_no_slice["spriteSheets"] == []
+    assert manifest_no_slice["orchestrationHint"] == "sequential"
     assert not sheets_dir.exists()
 
     # Single landscape card sheet with explicit sheet_grid + corrupt image tolerance

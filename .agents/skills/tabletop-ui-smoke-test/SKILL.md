@@ -20,11 +20,15 @@ description: 流水线阶段 C2/D 自动启用（遵循 AGENTS.md 与 ai-workflo
 
 ## 执行步骤
 
-### Step 1：核验审批锁 #2
-- [ ] 运行状态命令确认 `canEditAppSrc === true`（Gate #1 + Gate #2 有效且 `halted === false`）：
+### Step 1：核验审批锁 #2、生成 C2 脚手架与双端注册
+- [ ] 运行状态命令确认 `canEditAppSrc === true`（Gate #1 + Gate #2 有效且 `halted === false`），并生成 `assets/`（如尚未生成）与 `app/` 标准子包配置：
   ```bash
   uv run --project pipeline/cli tgf-pipeline status --game <game-id>
+  uv run --project pipeline/cli tgf-pipeline scaffold-game --game <game-id> --layer assets
+  uv run --project pipeline/cli tgf-pipeline scaffold-game --game <game-id> --layer app
   ```
+- [ ] 在 `packages/portal/package.json` 补齐 `@game/<game-id>-app` 依赖、在 `packages/server/package.json` 添加 `@game/<game-id>-rules` 依赖并运行 `pnpm install --offline`；
+- [ ] 在 `packages/server/src/registry.ts`（`createDefaultGameRegistry()`）注册规则引擎 `GameDefinition`（避免联机建房报 `UNKNOWN_GAME`），并在 `packages/portal/src/game-registry.ts` 补全 `mountApp` 与 `mountSlotPreview`。
 
 ### Step 2：实现 1B 全视口正式应用（`games/<game-id>/app/src/`）
 - [ ] 采用阶段 A 批准的 `renderingStack`（框架自由）导出 `mount<Game>App(container, ctx): MountedHandle`，单文件 `≤ 500` 物理行，严禁导入 `node:fs`、`rules/kb/**` 或静态图片/模型。
@@ -36,7 +40,7 @@ description: 流水线阶段 C2/D 自动启用（遵循 AGENTS.md 与 ai-workflo
 - [ ] 若交互模块 `>= 5`，用 `run_workflow` 执行 [phase_b_c_parallel_build.py](../../../pipeline/antigravity/workflows/phase_b_c_parallel_build.py) 分片并行。
 
 ### Step 3：Playwright 全链路与 4 张必采截图
-- [ ] 编写 `tests/e2e/<game-id>.spec.ts` 覆盖 6 大场景族，并输出 4 张截图至 `data/pipeline/<game-id>/screenshots/`：
+- [ ] 编写 `tests/e2e/<game-id>.spec.ts`（与 C1 的 `<game-id>-prototype.spec.ts` 独立隔离）覆盖 6 大场景族，并输出 4 张截图至 `data/pipeline/<game-id>/screenshots/`：
   `placeholder-1280x720.png`、`artwork-only.png`、`full-card.png`、`viewport-1440x900.png`。
 
 ### Step 4：原生多模态视觉评审闭环

@@ -17,10 +17,62 @@ export interface AssetManagerGameEntry {
   gameId: string;
   title: string;
   slots: GameSlotsManifest;
-  mountSlotPreview: (
+  mountSlotPreview?: (
     container: HTMLElement,
     ctx: SlotPreviewContext,
   ) => MountedHandle<SlotPreviewContext>;
+}
+
+function mountFallbackSlotPreview(
+  container: HTMLElement,
+  initialCtx: SlotPreviewContext,
+): MountedHandle<SlotPreviewContext> {
+  const render = (ctx: SlotPreviewContext): void => {
+    container.replaceChildren();
+    const box = document.createElement('div');
+    box.style.border = '1px dashed #475569';
+    box.style.borderRadius = '8px';
+    box.style.padding = '10px';
+    box.style.backgroundColor = '#0f172a';
+    box.style.color = '#e2e8f0';
+    box.style.fontSize = '12px';
+
+    const labelText =
+      ctx.strings.getRaw(ctx.slotId) ?? ctx.strings.formatRaw(ctx.resolved.slot.placeholder.label);
+    if (ctx.resolved.mode === 'pack' && !isNon2dAssetType(ctx.resolved.slot.assetType)) {
+      const img = document.createElement('img');
+      img.src = ctx.resolved.objectUrl;
+      img.alt = labelText;
+      img.style.width = '100%';
+      img.style.height = 'auto';
+      img.style.borderRadius = '4px';
+      box.appendChild(img);
+    } else {
+      const title = document.createElement('div');
+      title.style.fontWeight = '700';
+      title.textContent = labelText;
+      const meta = document.createElement('div');
+      meta.style.marginTop = '4px';
+      meta.style.color = '#94a3b8';
+      meta.textContent =
+        ctx.resolved.mode === 'pack'
+          ? assetManagerI18n.t('previewFallbackRawMeta', {
+              slotId: ctx.slotId,
+              mimeType: ctx.resolved.mimeType,
+              bytes: String(ctx.resolved.bytes.byteLength),
+            })
+          : `${ctx.slotId} · ${ctx.resolved.slot.assetType}`;
+      box.append(title, meta);
+    }
+    container.appendChild(box);
+  };
+  render(initialCtx);
+  return {
+    update: render,
+    unmount: () => {
+      container.replaceChildren();
+    },
+  };
 }
 
 export interface PreviewCompareProps {
@@ -83,7 +135,8 @@ const SlotPreviewPane: React.FC<SlotPreviewPaneProps> = ({
     resolverRef.current = resolver;
     resolverInputsRef.current = { slots: inputs.slots, pack: inputs.pack };
 
-    const handle = mountSlotPreview(childHost, {
+    const mountFn = mountSlotPreview ?? mountFallbackSlotPreview;
+    const handle = mountFn(childHost, {
       gameId: inputs.gameId,
       slotId: inputs.slotId,
       resolved: resolver.resolve(inputs.slotId),

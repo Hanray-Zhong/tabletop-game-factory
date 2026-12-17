@@ -58,6 +58,10 @@ export function toAssetManagerGames(
   }));
 }
 
+export function isPlayableAppGame(game: PortalGameEntry | null | undefined): boolean {
+  return Boolean(game?.mountApp);
+}
+
 export function getPortalGame(
   gameId: string | undefined,
   games: readonly PortalGameEntry[] = PORTAL_GAMES,

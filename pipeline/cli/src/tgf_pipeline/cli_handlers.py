@@ -24,6 +24,7 @@ from tgf_pipeline.phase_a import (
     resolve_ambiguity,
 )
 from tgf_pipeline.phase_d import ingest_bug_replay
+from tgf_pipeline.scaffold import SCAFFOLD_LAYERS, scaffold_game_layer
 
 AddCommonFlagsFn = Callable[[argparse.ArgumentParser, bool], None]
 EmitFn = Callable[[dict[str, Any], bool, Sequence[str]], None]
@@ -36,6 +37,7 @@ WORKFLOW_COMMANDS = frozenset(
         "build-fts",
         "query-kb",
         "resolve-ambiguity",
+        "scaffold-game",
         "check-copyright",
         "prepare-visual-review",
         "validate-visual-review",
@@ -99,18 +101,18 @@ def register_workflow_subparsers(
         help="Validate Phase A draft JSON, write KB/slots, build FTS5, check 1A copyright",
     )
     add_common_flags(p_ingest, False)
-    p_ingest.add_argument("--game", required=True, help="Target kebab-case gameId")
+    p_ingest.add_argument("--game", required=True, help="Target gameId (UUID or kebab-case)")
     p_ingest.add_argument("--draft", type=Path, required=True, help="Path to phase-a-draft.json")
 
     p_fts = subparsers.add_parser(
         "build-fts", help="Build or rebuild local SQLite FTS5 index (index.local.sqlite)"
     )
     add_common_flags(p_fts, False)
-    p_fts.add_argument("--game", required=True, help="Target kebab-case gameId")
+    p_fts.add_argument("--game", required=True, help="Target gameId (UUID or kebab-case)")
 
     p_query = subparsers.add_parser("query-kb", help="Query local SQLite FTS5 knowledge base")
     add_common_flags(p_query, False)
-    p_query.add_argument("--game", required=True, help="Target kebab-case gameId")
+    p_query.add_argument("--game", required=True, help="Target gameId (UUID or kebab-case)")
     p_query.add_argument("--q", required=True, help="Search query string")
     p_query.add_argument("--limit", type=int, default=10, help="Max results (default 10)")
 
@@ -118,7 +120,7 @@ def register_workflow_subparsers(
         "resolve-ambiguity", help="Resolve an open ambiguity in ambiguities.json"
     )
     add_common_flags(p_amb, False)
-    p_amb.add_argument("--game", required=True, help="Target kebab-case gameId")
+    p_amb.add_argument("--game", required=True, help="Target gameId (UUID or kebab-case)")
     p_amb.add_argument(
         "--id", dest="ambiguity_id", required=True, help="Ambiguity ID (e.g. AMB-01)"
     )
@@ -126,11 +128,31 @@ def register_workflow_subparsers(
         "--resolution", required=True, help="De-themed Simplified Chinese resolution template"
     )
 
+    p_scaf = subparsers.add_parser(
+        "scaffold-game",
+        help="Generate canonical package.json/tsconfig/vitest configs for a game layer",
+    )
+    add_common_flags(p_scaf, False)
+    p_scaf.add_argument("--game", required=True, help="Target gameId (UUID or kebab-case)")
+    p_scaf.add_argument(
+        "--layer",
+        choices=SCAFFOLD_LAYERS,
+        required=True,
+        help="Target layer (rules, assets, prototype, or app)",
+    )
+    p_scaf.add_argument(
+        "--force",
+        action="store_true",
+        help="Overwrite existing package config files",
+    )
+
     p_copy = subparsers.add_parser(
         "check-copyright", help="Run 4-layer 1A copyright, isolation, term-leak and n-gram checks"
     )
     add_common_flags(p_copy, False)
-    p_copy.add_argument("--game", default=None, help="Optional single kebab-case gameId")
+    p_copy.add_argument(
+        "--game", default=None, help="Optional target gameId (UUID or kebab-case)"
+    )
     p_copy.add_argument(
         "--inputs-dir", type=Path, default=None, help="Optional explicit inputs directory override"
     )
@@ -139,7 +161,7 @@ def register_workflow_subparsers(
         "prepare-visual-review", help="Build C2 visual review task manifest from screenshots"
     )
     add_common_flags(p_vprep, False)
-    p_vprep.add_argument("--game", required=True, help="Target kebab-case gameId")
+    p_vprep.add_argument("--game", required=True, help="Target gameId (UUID or kebab-case)")
     p_vprep.add_argument(
         "--screenshots-dir", type=Path, required=True, help="Directory containing screenshots"
     )
@@ -149,7 +171,7 @@ def register_workflow_subparsers(
         help="Validate visual-review.json against live appHash, V1-V8 veto rules and P0/P1=0",
     )
     add_common_flags(p_vval, False)
-    p_vval.add_argument("--game", required=True, help="Target kebab-case gameId")
+    p_vval.add_argument("--game", required=True, help="Target gameId (UUID or kebab-case)")
     p_vval.add_argument("--report", type=Path, default=None, help="Optional report JSON path")
     p_vval.add_argument(
         "--require-tag",
@@ -163,7 +185,7 @@ def register_workflow_subparsers(
         "run-gate", help="Run stage quality gate (B/C1/C2/D) with deterministic circuit breaker"
     )
     add_common_flags(p_gate, False)
-    p_gate.add_argument("--game", required=True, help="Target kebab-case gameId")
+    p_gate.add_argument("--game", required=True, help="Target gameId (UUID or kebab-case)")
     p_gate.add_argument(
         "--stage", choices=("B", "C1", "C2", "D"), required=True, help="Target stage"
     )
@@ -178,7 +200,7 @@ def register_workflow_subparsers(
         help="Validate Phase D DiagnosticsBundle or bug-replay.json and emit regression scaffold",
     )
     add_common_flags(p_repro, False)
-    p_repro.add_argument("--game", required=True, help="Target kebab-case gameId")
+    p_repro.add_argument("--game", required=True, help="Target gameId (UUID or kebab-case)")
     p_repro.add_argument("--bundle", type=Path, required=True, help="Path to replay/bundle JSON")
     p_repro.add_argument("--logs-dir", type=Path, default=None, help="Optional data/logs directory")
     p_repro.add_argument("--out-dir", type=Path, default=None, help="Optional output directory")
@@ -309,6 +331,18 @@ def dispatch_workflow_command(
             [
                 f"Resolved {args.ambiguity_id} for {paths.game_id}: "
                 f"openAmbiguities={result['openAmbiguities']}"
+            ],
+        )
+        return 0
+
+    if args.command == "scaffold-game":
+        result = scaffold_game_layer(paths, layer=args.layer, force=args.force)
+        emit(
+            result,
+            as_json,
+            [
+                f"Scaffolded {result['packageName']} ({result['targetDir']}): "
+                f"created={len(result['createdFiles'])} skipped={len(result['skippedFiles'])}"
             ],
         )
         return 0

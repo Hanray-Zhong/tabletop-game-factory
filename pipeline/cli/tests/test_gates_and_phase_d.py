@@ -519,16 +519,79 @@ def test_build_stage_commands_and_prerequisites(tmp_path: Path) -> None:
     _write_app_src(paths)
     init_state(paths)
 
-    # Check command construction including optional Playwright spec
+    # Check command construction including shared registries & separated C1 vs C2/D Playwright specs
+    (repo_root / "packages" / "portal" / "src").mkdir(parents=True, exist_ok=True)
+    (repo_root / "packages" / "portal" / "package.json").write_text("{}", encoding="utf-8")
+    (repo_root / "packages" / "portal" / "src" / "game-registry.ts").write_text(
+        "export const PORTAL_GAMES = [];\n", encoding="utf-8"
+    )
+    (repo_root / "packages" / "server" / "src").mkdir(parents=True, exist_ok=True)
+    (repo_root / "packages" / "server" / "package.json").write_text("{}", encoding="utf-8")
+    (repo_root / "packages" / "server" / "src" / "registry.ts").write_text(
+        "export const REGISTRY = [];\n", encoding="utf-8"
+    )
+    (paths.app_dir / "package.json").write_text("{}", encoding="utf-8")
+
     b_specs = build_stage_commands(paths, "B")
     assert all(isinstance(s, GateCheckSpec) for s in b_specs)
     assert any("check-clause-coverage.mjs" in " ".join(s.command) for s in b_specs)
 
+    proto_e2e = repo_root / "tests" / "e2e" / f"{paths.game_id}-prototype-smoke.spec.ts"
+    proto_e2e.parent.mkdir(parents=True, exist_ok=True)
+    proto_e2e.write_text("// synthetic c1 e2e\n", encoding="utf-8")
     e2e_spec = repo_root / "tests" / "e2e" / f"{paths.game_id}-smoke.spec.ts"
-    e2e_spec.parent.mkdir(parents=True, exist_ok=True)
     e2e_spec.write_text("// synthetic e2e\n", encoding="utf-8")
+
+    c1_specs = build_stage_commands(paths, "C1")
+    c1_names = [s.name for s in c1_specs]
+    assert "portal-typecheck" in c1_names
+    assert "portal-registry-eslint" in c1_names
+    assert "server-typecheck" not in c1_names
+    assert "server-build" in c1_names
+    assert "portal-build" in c1_names
+    assert "c1-playwright" in c1_names
+    assert c1_names.index("portal-build") < c1_names.index("c1-playwright")
+    c1_pw_cmd = next(s.command for s in c1_specs if s.name == "c1-playwright")
+    assert f"tests/e2e/{paths.game_id}-prototype-smoke.spec.ts" in c1_pw_cmd
+    assert f"tests/e2e/{paths.game_id}-smoke.spec.ts" not in c1_pw_cmd
+
     c2_specs = build_stage_commands(paths, "C2")
-    assert any("playwright" in " ".join(s.command) for s in c2_specs)
+    c2_names = [s.name for s in c2_specs]
+    assert "portal-typecheck" in c2_names
+    assert "portal-registry-eslint" in c2_names
+    assert "server-typecheck" in c2_names
+    assert "server-registry-eslint" in c2_names
+    assert "server-build" in c2_names
+    assert "portal-build" in c2_names
+    assert "c2-playwright" in c2_names
+    assert c2_names.index("server-build") < c2_names.index("c2-playwright")
+    assert c2_names.index("portal-build") < c2_names.index("c2-playwright")
+    c2_pw_cmd = next(s.command for s in c2_specs if s.name == "c2-playwright")
+    assert f"tests/e2e/{paths.game_id}-smoke.spec.ts" in c2_pw_cmd
+    assert f"tests/e2e/{paths.game_id}-prototype-smoke.spec.ts" not in c2_pw_cmd
+
+    d_specs = build_stage_commands(paths, "D")
+    d_names = [s.name for s in d_specs]
+    for expected in (
+        "rules-build",
+        "rules-typecheck",
+        "clause-coverage",
+        "app-build",
+        "app-typecheck",
+        "game-eslint",
+        "game-vitest",
+        "portal-typecheck",
+        "portal-registry-eslint",
+        "server-typecheck",
+        "server-registry-eslint",
+        "server-build",
+        "portal-build",
+        "d-playwright",
+    ):
+        assert expected in d_names
+    d_pw_cmd = next(s.command for s in d_specs if s.name == "d-playwright")
+    assert f"tests/e2e/{paths.game_id}-smoke.spec.ts" in d_pw_cmd
+    assert f"tests/e2e/{paths.game_id}-prototype-smoke.spec.ts" not in d_pw_cmd
 
     # Gate #1 not approved -> stage B refused
     with pytest.raises(GateApprovalError, match="Gate #1"):
@@ -547,7 +610,7 @@ def test_build_stage_commands_and_prerequisites(tmp_path: Path) -> None:
     with pytest.raises(GateApprovalError, match="Gate #2"):
         run_stage_gate(paths, "C2", executor=lambda _cmd, _cwd: (0, "ok"), skip_visual=True)
 
-    # Approve Gate #2 -> stage C2 fails without visual-review.json, passes with valid report
+    # Approve Gate #2 -> stage C2 fails without visual-review.json and with incomplete tags
     approve_gate2(paths)
     c2_no_visual = run_stage_gate(
         paths, "C2", executor=lambda _cmd, _cwd: (0, "ok"), skip_visual=False
@@ -557,7 +620,31 @@ def test_build_stage_commands_and_prerequisites(tmp_path: Path) -> None:
 
     shots_dir = paths.work_dir / "shots"
     shots_dir.mkdir(parents=True, exist_ok=True)
-    (shots_dir / "placeholder-1280x720.png").write_bytes(b"c2-shot-bytes")
+    (shots_dir / "placeholder-1280x720.png").write_bytes(b"c2-shot-bytes-1")
+    partial_task = prepare_visual_review(paths, shots_dir)
+    partial_shots = [
+        {"label": s["label"], "path": s["path"], "sha256": s["sha256"]}
+        for s in partial_task["screenshots"]
+    ]
+    (paths.work_dir / "visual-review.json").write_text(
+        json.dumps(
+            _make_visual_report(paths, screenshots=partial_shots),
+            indent=2,
+            ensure_ascii=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    res_c2_partial = run_stage_gate(
+        paths, "C2", executor=lambda _cmd, _cwd: (0, "ok"), skip_visual=False
+    )
+    assert res_c2_partial["passed"] is False
+    vis_chk = next(c for c in res_c2_partial["checks"] if c["name"] == "visual-review")
+    assert "artwork-only" in vis_chk["output"]
+
+    # Provide all 4 mandatory screenshot tags -> passes C2 gate
+    for fname in ("artwork-only.png", "full-card.png", "viewport-1440x900.png"):
+        (shots_dir / fname).write_bytes(f"shot-{fname}".encode())
     c2_task = prepare_visual_review(paths, shots_dir)
     c2_shots = [
         {"label": s["label"], "path": s["path"], "sha256": s["sha256"]}
@@ -586,6 +673,73 @@ def test_build_stage_commands_and_prerequisites(tmp_path: Path) -> None:
         paths, "C2", executor=lambda _cmd, _cwd: (0, "ok"), skip_visual=True
     )
     assert res_c2_skip["passed"] is True
+
+
+def test_stage_gate_skips_playwright_when_upstream_build_fails(tmp_path: Path) -> None:
+    repo_root, paths = _make_fake_repo(tmp_path)
+    _write_valid_specs(paths)
+    _write_prototype_src(paths)
+    _write_app_src(paths)
+    init_state(paths)
+    approve_gate1(paths, rendering_stack="canvas-2d")
+    approve_gate2(paths)
+
+    e2e_spec = repo_root / "tests" / "e2e" / f"{paths.game_id}-smoke.spec.ts"
+    e2e_spec.parent.mkdir(parents=True, exist_ok=True)
+    e2e_spec.write_text("// synthetic c2 e2e\n", encoding="utf-8")
+
+    invoked_cmds: list[list[str]] = []
+
+    def fail_app_build(cmd: list[str], _cwd: Path) -> tuple[int, str]:
+        invoked_cmds.append(cmd)
+        if f"@game/{paths.game_id}-app..." in cmd and "build" in cmd:
+            return 1, "TS2307: Cannot find module '@game/missing'"
+        return 0, "ok"
+
+    res_with_e2e = run_stage_gate(paths, "C2", executor=fail_app_build, skip_visual=True)
+    assert res_with_e2e["passed"] is False
+    assert not any("playwright" in cmd for cmd in invoked_cmds)
+    pw_chk = next(c for c in res_with_e2e["checks"] if c["name"] == "c2-playwright")
+    assert pw_chk["passed"] is False
+    assert pw_chk["skipped"] is True
+
+    # Removing the e2e spec yields identical failureHash, confirming skipped notice is excluded
+    e2e_spec.unlink()
+    res_without_e2e = run_stage_gate(paths, "C2", executor=fail_app_build, skip_visual=True)
+    assert res_without_e2e["passed"] is False
+    assert res_without_e2e["failureHash"] == res_with_e2e["failureHash"]
+    assert res_without_e2e["halted"] is True
+
+    # Typecheck failure (e.g., portal-typecheck while vite portal-build passes) ALSO skips E2E
+    reset_fix_loop(paths, reason="test typecheck short-circuit")
+    (repo_root / "packages" / "portal").mkdir(parents=True, exist_ok=True)
+    (repo_root / "packages" / "portal" / "package.json").write_text("{}", encoding="utf-8")
+    e2e_spec.write_text("// synthetic c2 e2e\n", encoding="utf-8")
+    invoked_tc: list[list[str]] = []
+
+    def fail_portal_typecheck(cmd: list[str], _cwd: Path) -> tuple[int, str]:
+        invoked_tc.append(cmd)
+        if "@factory/portal" in cmd and "typecheck" in cmd:
+            return 1, "TS2322: Type mismatch in game-registry.ts"
+        return 0, "ok"
+
+    res_tc = run_stage_gate(paths, "C2", executor=fail_portal_typecheck, skip_visual=True)
+    assert res_tc["passed"] is False
+    assert not any("playwright" in cmd for cmd in invoked_tc)
+    pw_tc = next(c for c in res_tc["checks"] if c["name"] == "c2-playwright")
+    assert pw_tc["skipped"] is True
+
+    # Prefix-boundary E2E matching: `duel` ignores `duelist.spec.ts` and sibling `duel-2.spec.ts`
+    (repo_root / "games" / "duel").mkdir(parents=True, exist_ok=True)
+    (repo_root / "games" / "duel-2").mkdir(parents=True, exist_ok=True)
+    (repo_root / "tests" / "e2e" / "duel.spec.ts").write_text("// duel\n", encoding="utf-8")
+    (repo_root / "tests" / "e2e" / "duelist.spec.ts").write_text("// duelist\n", encoding="utf-8")
+    (repo_root / "tests" / "e2e" / "duel-2.spec.ts").write_text("// duel-2\n", encoding="utf-8")
+    duel_specs = build_stage_commands(GamePaths(repo_root, "duel"), "C2")
+    duel_pw = next(s.command for s in duel_specs if s.name == "c2-playwright")
+    assert "tests/e2e/duel.spec.ts" in duel_pw
+    assert "tests/e2e/duelist.spec.ts" not in duel_pw
+    assert "tests/e2e/duel-2.spec.ts" not in duel_pw
 
 
 def test_stage_gate_circuit_breaker_two_same_and_five_distinct_and_halt_block(

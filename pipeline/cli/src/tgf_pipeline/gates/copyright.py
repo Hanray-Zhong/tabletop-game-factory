@@ -22,7 +22,9 @@ from tgf_pipeline.gates.copyright_ngram import (
     collect_ngram_target_files,
     find_ngram_matches,
     has_cjk,
+    match_game_e2e_specs,
 )
+from tgf_pipeline.gates.copyright_registry import extract_scoped_registry_lines
 from tgf_pipeline.paths import GAME_ID_RE, GamePaths, validate_game_id
 from tgf_pipeline.registry import resolve_input_dir
 from tgf_pipeline.schemas.kb import DeThemeMapLocal
@@ -54,6 +56,46 @@ def _compile_latin_term_regex(term: str) -> re.Pattern[str]:
     if _ASCII_WORD_CHAR_RE.fullmatch(term[0]) and _ASCII_WORD_CHAR_RE.fullmatch(term[-1]):
         return re.compile(rf"\b{escaped}\b", re.IGNORECASE | re.ASCII)
     return re.compile(rf"(?<![A-Za-z0-9_]){escaped}(?![A-Za-z0-9_])", re.IGNORECASE)
+
+
+def _scan_lines_for_detheme_leaks(
+    rel: str,
+    numbered_lines: list[tuple[int, str]],
+    cjk_terms: list[tuple[str, str]],
+    latin_terms: list[tuple[re.Pattern[str], str, int]],
+    findings: list[CopyrightFinding],
+) -> None:
+    for line_no, line in numbered_lines:
+        for term, neutral_key in cjk_terms:
+            if term in line:
+                findings.append(
+                    CopyrightFinding(
+                        check="de-theme-leak",
+                        severity="error",
+                        path=rel,
+                        line=line_no,
+                        neutralKey=neutral_key,
+                        message=(
+                            f"Detected leaked CJK term for neutral key {neutral_key!r} "
+                            f"(len={len(term)})"
+                        ),
+                    )
+                )
+        for pattern, neutral_key, term_len in latin_terms:
+            if pattern.search(line):
+                findings.append(
+                    CopyrightFinding(
+                        check="de-theme-leak",
+                        severity="error",
+                        path=rel,
+                        line=line_no,
+                        neutralKey=neutral_key,
+                        message=(
+                            f"Detected leaked Latin term for neutral key {neutral_key!r} "
+                            f"(len={term_len})"
+                        ),
+                    )
+                )
 
 
 def _check_detheme_leaks(
@@ -115,7 +157,10 @@ def _check_detheme_leaks(
     if not cjk_terms and not latin_terms:
         return
 
-    for file_path in walk_files(game_dir):
+    scan_targets = list(walk_files(game_dir))
+    scan_targets.extend(match_game_e2e_specs(repo_root, game_id))
+
+    for file_path in scan_targets:
         fname = file_path.name
         if (
             fname == ".pipeline-state.json"
@@ -126,37 +171,19 @@ def _check_detheme_leaks(
             continue
         rel = rel_posix(repo_root, file_path)
         text = file_path.read_text(encoding="utf-8", errors="replace")
-        for line_no, line in enumerate(text.splitlines(), start=1):
-            for term, neutral_key in cjk_terms:
-                if term in line:
-                    findings.append(
-                        CopyrightFinding(
-                            check="de-theme-leak",
-                            severity="error",
-                            path=rel,
-                            line=line_no,
-                            neutralKey=neutral_key,
-                            message=(
-                                f"Detected leaked CJK term for neutral key {neutral_key!r} "
-                                f"(len={len(term)})"
-                            ),
-                        )
-                    )
-            for pattern, neutral_key, term_len in latin_terms:
-                if pattern.search(line):
-                    findings.append(
-                        CopyrightFinding(
-                            check="de-theme-leak",
-                            severity="error",
-                            path=rel,
-                            line=line_no,
-                            neutralKey=neutral_key,
-                            message=(
-                                f"Detected leaked Latin term for neutral key {neutral_key!r} "
-                                f"(len={term_len})"
-                            ),
-                        )
-                    )
+        numbered = list(enumerate(text.splitlines(), start=1))
+        _scan_lines_for_detheme_leaks(rel, numbered, cjk_terms, latin_terms, findings)
+
+    for shared_registry in (
+        repo_root / "packages" / "portal" / "src" / "game-registry.ts",
+        repo_root / "packages" / "server" / "src" / "registry.ts",
+    ):
+        if shared_registry.is_file() and not shared_registry.is_symlink():
+            rel = rel_posix(repo_root, shared_registry)
+            text = shared_registry.read_text(encoding="utf-8", errors="replace")
+            scoped = extract_scoped_registry_lines(text, game_id)
+            if scoped:
+                _scan_lines_for_detheme_leaks(rel, scoped, cjk_terms, latin_terms, findings)
 
 
 def _check_ngram_similarity(
@@ -191,6 +218,33 @@ def _check_ngram_similarity(
                     ),
                 )
             )
+
+    for shared_registry in (
+        repo_root / "packages" / "portal" / "src" / "game-registry.ts",
+        repo_root / "packages" / "server" / "src" / "registry.ts",
+    ):
+        if shared_registry.is_file() and not shared_registry.is_symlink():
+            raw_text = shared_registry.read_text(encoding="utf-8", errors="replace")
+            scoped = extract_scoped_registry_lines(raw_text, game_id)
+            if not scoped:
+                continue
+            scoped_map = dict(scoped)
+            total_lines = max(len(raw_text.splitlines()), max(scoped_map))
+            masked_text = "\n".join(scoped_map.get(ln, "//") for ln in range(1, total_lines + 1))
+            rel = rel_posix(repo_root, shared_registry)
+            for match in find_ngram_matches(masked_text, index):
+                findings.append(
+                    CopyrightFinding(
+                        check="ngram-similarity",
+                        severity="error",
+                        path=rel,
+                        line=match.line,
+                        message=(
+                            f"Matched {match.kind} {match.window_len}-unit shingle from private "
+                            f"inputs/{game_id} source text"
+                        ),
+                    )
+                )
 
 
 def run_copyright_check(

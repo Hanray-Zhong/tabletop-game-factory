@@ -63,6 +63,8 @@ export interface PrototypeHostContext {
   gameId: string;
   initialSeed?: string;
   stringResolver?: StringResolver;
+  diagnostics?: ClientDiagnosticsHandle;
+  playtestScenarioId?: string;
   onExitToShelf?: () => void;
 }
 
@@ -81,13 +83,13 @@ export interface FrameworkAgnosticGameAdapter {
   rendererKind: GameRendererKind;
   slots: GameSlotsManifest;
   playtestScenarios?: readonly PlaytestScenarioRef[];
-  mountApp(container: HTMLElement, ctx: GameHostContext): MountedHandle<GameHostContext>;
-  mountPrototype(
+  mountApp?: (container: HTMLElement, ctx: GameHostContext) => MountedHandle<GameHostContext>;
+  mountPrototype: (
     container: HTMLElement,
     ctx: PrototypeHostContext,
-  ): MountedHandle<PrototypeHostContext>;
-  mountSlotPreview(
+  ) => MountedHandle<PrototypeHostContext>;
+  mountSlotPreview?: (
     container: HTMLElement,
     ctx: SlotPreviewContext,
-  ): MountedHandle<SlotPreviewContext>;
+  ) => MountedHandle<SlotPreviewContext>;
 }

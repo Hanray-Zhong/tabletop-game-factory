@@ -121,6 +121,7 @@ export const assetManagerI18n = createI18n('zh-CN', {
   previewPackedTitle: '当前资源包（{mode}）',
   previewModePlaceholderFallback: '占位回退',
   previewModeRawAsset: '原字节资源',
+  previewFallbackRawMeta: '{slotId} · {mimeType}（{bytes} 字节）',
 
   defaultPackName: '{title} 自定义资源包',
   defaultPackNameFallback: '自定义资源包',

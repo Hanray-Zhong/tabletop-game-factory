@@ -64,6 +64,7 @@ export const portalI18n = createI18n('zh-CN', {
   shelfCreateRoomBtn: '建房游玩',
   shelfPrototypeBtn: '灰盒原型',
   shelfManageAssetsBtn: '管理资源',
+  shelfPrototypeOnlyBadge: '原型开发中（C1）',
   shelfEmptyHint: '当前尚未注册任何桌游适配器。',
 
   roomsEyebrow: '统一联机与单人房间调度',
@@ -89,6 +90,8 @@ export const portalI18n = createI18n('zh-CN', {
   roomsErrEmptyNickname: '请先输入有效昵称。',
   roomsErrEmptyRoomCode: '请输入 6 位房间码。',
   roomsErrWsUnavailable: '房间服务尚未连接，请稍候重试。',
+  roomsPrototypeOnlyNotice:
+    '「{title}」目前处于阶段 C1 灰盒原型阶段，暂不支持在房间大厅开局；请先前往灰盒原型审查规则。',
 
   roomHeaderTitle: '等待室',
   roomCodeLabel: '房间码',
@@ -128,6 +131,10 @@ export const portalI18n = createI18n('zh-CN', {
 
   gameNotFoundTitle: '未找到指定桌游',
   gameUnknownId: '未知游戏标识：{gameId}',
+  gameAppNotReadyTitle: '正式版应用尚未完成',
+  gameAppNotReadyDesc:
+    '「{title}」当前处于阶段 C1 灰盒原型阶段，待审批门 #2 放行并完成阶段 C2 后即可进入正式全视口游戏。',
+  gameOpenPrototypeBtn: '前往 C1 灰盒原型',
   gameModalTitle: '局内资源热更新 — {title}',
   gameModalFullPageBtn: '前往独立资源中心',
   gameModalCloseBtn: '关闭并返回对局',

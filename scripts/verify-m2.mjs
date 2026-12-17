@@ -134,7 +134,7 @@ function verifyReferenceDuelCliStatusAndCopyright() {
 
 const SKIP_M1 = process.argv.includes('--skip-m1');
 const AST_SYNTAX_SCRIPT =
-  'import ast, pathlib, sys; [ast.parse(pathlib.Path(p).read_text(encoding="utf-8"), filename=p) for p in sys.argv[1:]]';
+  'import ast, pathlib, sys; [compile(pathlib.Path(p).read_text(encoding="utf-8"), p, "exec", flags=ast.PyCF_ONLY_AST | ast.PyCF_ALLOW_TOP_LEVEL_AWAIT) for p in sys.argv[1:]]';
 
 const STAGES = [
   {

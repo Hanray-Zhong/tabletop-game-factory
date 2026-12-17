@@ -19,11 +19,14 @@ description: 流水线阶段 C1 自动启用（遵循 AGENTS.md 与 ai-workflow-
 
 ## 执行步骤
 
-### Step 1：前置状态核查
-- [ ] 运行状态命令，确认 Gate #1 有效、阶段已过 B（或规则已就绪）且 `halted === false`：
+### Step 1：前置状态核查、原型脚手架与 Portal 接入
+- [ ] 运行状态命令确认 Gate #1 有效且 `halted === false`，生成 `prototype/` 与 `assets/`（自动含最小可编译 `src/index.ts` 与 `tests/slots.test.ts`，用于安全导出 `@game/<game-id>-assets/slots.json` 并避免 `TS6059`/`TS18003`）子包骨架：
   ```bash
   uv run --project pipeline/cli tgf-pipeline status --game <game-id>
+  uv run --project pipeline/cli tgf-pipeline scaffold-game --game <game-id> --layer prototype
+  uv run --project pipeline/cli tgf-pipeline scaffold-game --game <game-id> --layer assets
   ```
+- [ ] 在 `packages/portal/package.json` 添加 `@game/<game-id>-{rules,assets,prototype}` 依赖并运行 `pnpm install --offline`；在 `packages/portal/src/game-registry.ts` 注册 C1 仅原型条目（通过 `validateSlotsManifest` 读取 `@game/<game-id>-assets/slots.json` 并仅提供 `mountPrototype`，**严禁**提前编写被 Gate #2 锁定的 `app/`）。
 - [ ] 核对 `games/<game-id>/rules/` 可正常构建，禁止在 `prototype/` 中导入 `node:fs`、`rules/kb/**` 或静态图片/模型文件。
 
 ### Step 2：实现灰盒交互原型（`games/<game-id>/prototype/src/`）
@@ -36,7 +39,7 @@ description: 流水线阶段 C1 自动启用（遵循 AGENTS.md 与 ai-workflow-
 
 ### Step 3：原型单测与基础可玩核查（`games/<game-id>/prototype/tests/`）
 - [ ] 编写单元测试覆盖：挂载与 `update`/`unmount`、开局到关键阶段推进、视角切换隐藏手牌隔离、`?scenario=` 快进与 Replay 导出校验。
-- [ ] 对照 [browser-playtest-spec.md](../../../docs/standards/browser-playtest-spec.md) §6 确认场景族 1–4 可完整跑通且控制台/日志零报错（若用户显式授权 `/browser`，可先行实机点玩）。
+- [ ] 编写 C1 原型 Playwright 冒烟用例时固定命名为 `tests/e2e/<game-id>-prototype.spec.ts`（`run-gate --stage C1` 会自动先建 server/portal 并运行该用例，且不会与阶段 C2/D 的 `<game-id>.spec.ts` 冲突）；对照 [browser-playtest-spec.md](../../../docs/standards/browser-playtest-spec.md) §6 确认场景族 1–4 跑通且日志零报错。
 
 ### Step 4：执行阶段 C1 门禁
 - [ ] 运行确定性门禁（`prototype-build`、`typecheck`、`eslint`、`vitest` 与 `check-copyright`）：

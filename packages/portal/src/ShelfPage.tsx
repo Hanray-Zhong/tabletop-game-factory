@@ -109,7 +109,17 @@ export const ShelfPage: React.FC<ShelfPageProps> = ({
               >
                 <div>
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h2 className="text-lg font-bold text-white">{game.title}</h2>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-lg font-bold text-white">{game.title}</h2>
+                      {!game.mountApp ? (
+                        <span
+                          data-testid={`shelf-prototype-only-${game.gameId}`}
+                          className="rounded-full border border-amber-500/40 bg-amber-950/60 px-2.5 py-0.5 text-xs font-semibold text-amber-200"
+                        >
+                          {portalI18n.t('shelfPrototypeOnlyBadge')}
+                        </span>
+                      ) : null}
+                    </div>
                     <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs font-semibold text-sky-300">
                       {game.playerRange}
                     </span>
@@ -138,24 +148,51 @@ export const ShelfPage: React.FC<ShelfPageProps> = ({
                 </div>
 
                 <div className="flex flex-wrap gap-2 pt-2">
-                  <Link
-                    to={`/games/${game.gameId}`}
-                    data-testid={`shelf-play-solo-${game.gameId}`}
-                    className="rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-sky-500"
-                  >
-                    {portalI18n.t('shelfPlaySoloBtn')}
-                  </Link>
-                  <Link
-                    to={`/rooms?game=${encodeURIComponent(game.gameId)}`}
-                    data-testid={`shelf-create-room-${game.gameId}`}
-                    className="rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500"
-                  >
-                    {portalI18n.t('shelfCreateRoomBtn')}
-                  </Link>
+                  {game.mountApp ? (
+                    <>
+                      <Link
+                        to={`/games/${game.gameId}`}
+                        data-testid={`shelf-play-solo-${game.gameId}`}
+                        className="rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-sky-500"
+                      >
+                        {portalI18n.t('shelfPlaySoloBtn')}
+                      </Link>
+                      <Link
+                        to={`/rooms?game=${encodeURIComponent(game.gameId)}`}
+                        data-testid={`shelf-create-room-${game.gameId}`}
+                        className="rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500"
+                      >
+                        {portalI18n.t('shelfCreateRoomBtn')}
+                      </Link>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        disabled
+                        data-testid={`shelf-play-solo-${game.gameId}`}
+                        className="cursor-not-allowed rounded-lg bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-500"
+                      >
+                        {portalI18n.t('shelfPlaySoloBtn')}
+                      </button>
+                      <button
+                        type="button"
+                        disabled
+                        data-testid={`shelf-create-room-${game.gameId}`}
+                        className="cursor-not-allowed rounded-lg bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-500"
+                      >
+                        {portalI18n.t('shelfCreateRoomBtn')}
+                      </button>
+                    </>
+                  )}
                   <Link
                     to={`/prototype/${game.gameId}`}
                     data-testid={`shelf-prototype-${game.gameId}`}
-                    className="rounded-lg border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-200 transition hover:bg-slate-700"
+                    className={
+                      game.mountApp
+                        ? 'rounded-lg border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-200 transition hover:bg-slate-700'
+                        : 'rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-sky-500'
+                    }
                   >
                     {portalI18n.t('shelfPrototypeBtn')}
                   </Link>

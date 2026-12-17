@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import subprocess
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
 from tgf_pipeline.gates.copyright import run_copyright_check
-from tgf_pipeline.gates.visual import validate_visual_review
+from tgf_pipeline.gates.stage_commands import GateCheckSpec, build_stage_commands
+from tgf_pipeline.gates.visual import DEFAULT_REQUIRED_VISUAL_TAGS, validate_visual_review
 from tgf_pipeline.hashing import compute_prototype_hash, compute_spec_hash, normalize_failure_output
 from tgf_pipeline.paths import GamePaths
 from tgf_pipeline.schemas.state import GateStage, PipelineState, utc_now_iso
@@ -20,16 +20,16 @@ from tgf_pipeline.state.store import (
     load_state,
 )
 
+__all__ = [
+    "CommandExecutor",
+    "DEFAULT_COMMAND_TIMEOUT_SECONDS",
+    "GateCheckSpec",
+    "build_stage_commands",
+    "run_stage_gate",
+    "subprocess_executor",
+]
+
 DEFAULT_COMMAND_TIMEOUT_SECONDS = 600
-
-
-@dataclass(frozen=True)
-class GateCheckSpec:
-    """Single external command executed as part of a stage gate."""
-
-    name: str
-    command: list[str]
-    cwd: Path
 
 
 class CommandExecutor(Protocol):
@@ -60,128 +60,6 @@ def subprocess_executor(
         return 124, f"{partial}\nCommand timed out after {timeout}s: {' '.join(cmd)}".strip()
     except OSError as exc:
         return 127, f"Failed to execute command {' '.join(cmd)}: {exc}"
-
-
-def _pnpm_filter(pkg_name: str, script: str, *, include_deps: bool = False) -> list[str]:
-    selector = f"{pkg_name}..." if include_deps else pkg_name
-    return [
-        "pnpm",
-        "--config.verify-deps-before-run=false",
-        "--filter",
-        selector,
-        script,
-    ]
-
-
-def _pnpm_exec(*args: str) -> list[str]:
-    return ["pnpm", "--config.verify-deps-before-run=false", "exec", *args]
-
-
-def build_stage_commands(paths: GamePaths, stage: GateStage) -> list[GateCheckSpec]:
-    """Build deterministic command check specifications for stages B, C1, C2, or D."""
-    gid = paths.game_id
-    root = paths.repo_root
-
-    if stage == "B":
-        rules_pkg = f"@game/{gid}-rules"
-        return [
-            GateCheckSpec(
-                "rules-build", _pnpm_filter(rules_pkg, "build", include_deps=True), root
-            ),
-            GateCheckSpec("rules-typecheck", _pnpm_filter(rules_pkg, "typecheck"), root),
-            GateCheckSpec(
-                "rules-eslint",
-                _pnpm_exec("eslint", "--max-warnings", "0", f"games/{gid}/rules"),
-                root,
-            ),
-            GateCheckSpec(
-                "clause-coverage",
-                ["node", "scripts/check-clause-coverage.mjs", gid],
-                root,
-            ),
-            GateCheckSpec(
-                "rules-vitest",
-                _pnpm_exec("vitest", "run", "--maxWorkers=1", f"games/{gid}/rules"),
-                root,
-            ),
-        ]
-
-    if stage == "C1":
-        proto_pkg = f"@game/{gid}-prototype"
-        return [
-            GateCheckSpec(
-                "prototype-build", _pnpm_filter(proto_pkg, "build", include_deps=True), root
-            ),
-            GateCheckSpec("prototype-typecheck", _pnpm_filter(proto_pkg, "typecheck"), root),
-            GateCheckSpec(
-                "prototype-eslint",
-                _pnpm_exec("eslint", "--max-warnings", "0", f"games/{gid}/prototype"),
-                root,
-            ),
-            GateCheckSpec(
-                "prototype-vitest",
-                _pnpm_exec("vitest", "run", "--maxWorkers=1", f"games/{gid}/prototype"),
-                root,
-            ),
-        ]
-
-    if stage == "C2":
-        assets_pkg = f"@game/{gid}-assets"
-        app_pkg = f"@game/{gid}-app"
-        specs = [
-            GateCheckSpec(
-                "assets-build", _pnpm_filter(assets_pkg, "build", include_deps=True), root
-            ),
-            GateCheckSpec("app-build", _pnpm_filter(app_pkg, "build", include_deps=True), root),
-            GateCheckSpec("assets-typecheck", _pnpm_filter(assets_pkg, "typecheck"), root),
-            GateCheckSpec("app-typecheck", _pnpm_filter(app_pkg, "typecheck"), root),
-            GateCheckSpec(
-                "c2-eslint",
-                _pnpm_exec(
-                    "eslint",
-                    "--max-warnings",
-                    "0",
-                    f"games/{gid}/assets",
-                    f"games/{gid}/app",
-                ),
-                root,
-            ),
-            GateCheckSpec(
-                "c2-vitest",
-                _pnpm_exec(
-                    "vitest",
-                    "run",
-                    "--maxWorkers=1",
-                    f"games/{gid}/assets",
-                    f"games/{gid}/app",
-                ),
-                root,
-            ),
-        ]
-        e2e_dir = root / "tests" / "e2e"
-        if e2e_dir.is_dir():
-            matched_specs = sorted(e2e_dir.glob(f"{gid}*.spec.ts"))
-            if matched_specs:
-                rel_specs = [spec.relative_to(root).as_posix() for spec in matched_specs]
-                specs.append(
-                    GateCheckSpec(
-                        "c2-playwright",
-                        _pnpm_exec("playwright", "test", *rel_specs),
-                        root,
-                    )
-                )
-        return specs
-
-    if stage == "D":
-        return [
-            GateCheckSpec(
-                "game-vitest",
-                _pnpm_exec("vitest", "run", "--maxWorkers=1", f"games/{gid}"),
-                root,
-            )
-        ]
-
-    raise ValueError(f"Unsupported gate stage: {stage!r}")
 
 
 def _verify_stage_prerequisites(paths: GamePaths, state: PipelineState, stage: GateStage) -> None:
@@ -349,9 +227,28 @@ def run_stage_gate(
 
     active_executor = executor or subprocess_executor
     checks: list[dict[str, Any]] = []
+    upstream_compile_failed = False
 
     for spec in build_stage_commands(paths, stage):
+        if spec.name.endswith("-playwright") and upstream_compile_failed:
+            checks.append(
+                {
+                    "name": spec.name,
+                    "kind": "command",
+                    "command": list(spec.command),
+                    "exitCode": -1,
+                    "passed": False,
+                    "skipped": True,
+                    "output": (
+                        "Skipped Playwright E2E because an upstream build/typecheck check failed."
+                    ),
+                    "summary": "SKIPPED (upstream build/typecheck failed)",
+                }
+            )
+            continue
         exit_code, output = active_executor(spec.command, spec.cwd)
+        if (spec.name.endswith("-build") or spec.name.endswith("-typecheck")) and exit_code != 0:
+            upstream_compile_failed = True
         checks.append(
             {
                 "name": spec.name,
@@ -381,7 +278,7 @@ def run_stage_gate(
     )
 
     if stage == "C2" and not skip_visual:
-        visual_result = validate_visual_review(paths)
+        visual_result = validate_visual_review(paths, required_tags=DEFAULT_REQUIRED_VISUAL_TAGS)
         visual_out = (
             "\n".join(visual_result["errors"])
             if visual_result["errors"]
@@ -408,8 +305,10 @@ def run_stage_gate(
             "checks": checks,
         }
 
+    # Exclude cascaded skipped Playwright notices from failureHash so root build error stays clean
+    hash_inputs = [chk for chk in failing if not chk.get("skipped")] or failing
     combined_output = "\n\n".join(
-        f"[{chk['name']}]\n{str(chk.get('output', '')).strip()}" for chk in failing
+        f"[{chk['name']}]\n{str(chk.get('output', '')).strip()}" for chk in hash_inputs
     )
     summary = f"Stage {stage} failed checks: {', '.join(chk['name'] for chk in failing)}"
     updated = record_gate_failure(paths, stage, combined_output, summary=summary)

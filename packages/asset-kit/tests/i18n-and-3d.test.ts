@@ -622,7 +622,9 @@ describe('zh-CN i18n & framework-agnostic host contract', () => {
     const assetResolver = createAssetResolver(slots, null);
     const stringResolver = createStringResolver(slots.defaultStrings);
 
-    const appHandle = adapter.mountApp(dummyEl, {
+    expect(adapter.mountApp).toBeDefined();
+    expect(adapter.mountSlotPreview).toBeDefined();
+    const appHandle = adapter.mountApp!(dummyEl, {
       gameId: slots.gameId,
       mode: 'solo',
       wsUrl: 'ws://127.0.0.1:3001/ws',
@@ -650,7 +652,7 @@ describe('zh-CN i18n & framework-agnostic host contract', () => {
     protoHandle.update({ gameId: slots.gameId, initialSeed: 's2' });
     protoHandle.unmount();
 
-    const previewHandle = adapter.mountSlotPreview(dummyEl, {
+    const previewHandle = adapter.mountSlotPreview!(dummyEl, {
       gameId: slots.gameId,
       slotId: 'CARD_01',
       resolved: assetResolver.resolve('CARD_01'),
@@ -744,7 +746,8 @@ describe('zh-CN i18n & framework-agnostic host contract', () => {
 
     const assetResolver = createAssetResolver(slots, null);
     const stringResolver = createStringResolver(slots.defaultStrings);
-    const handle = adapter.mountApp({} as HTMLElement, {
+    expect(adapter.mountApp).toBeDefined();
+    const handle = adapter.mountApp!({} as HTMLElement, {
       gameId: slots.gameId,
       mode: 'solo',
       wsUrl: 'ws://127.0.0.1:3001/ws',

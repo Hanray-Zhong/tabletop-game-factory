@@ -370,7 +370,9 @@ def prepare_inputs(
     total_pages = len(pages_text)
     chunk_plan = _build_chunk_plan(pages_text, chunk_size)
     orchestration_hint = (
-        "run_workflow_parallel" if total_pages >= PARALLEL_PAGE_THRESHOLD else "sequential"
+        "run_workflow_parallel"
+        if (total_pages >= PARALLEL_PAGE_THRESHOLD or bool(sprite_sheets_manifest))
+        else "sequential"
     )
 
     pages_text_path = prepared_dir / "pages-text.json"
