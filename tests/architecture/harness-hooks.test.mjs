@@ -734,29 +734,65 @@ describe('Antigravity native harness hooks', () => {
     }
   });
 
-  it('requires .agents/skills/browser-playtest/SKILL.md with valid frontmatter, explicit-auth rule, and <= 180 lines', () => {
-    const skillPath = '.agents/skills/browser-playtest/SKILL.md';
-    expect(fs.existsSync(skillPath), `${skillPath} must exist`).toBe(true);
-    const skillText = fs.readFileSync(skillPath, 'utf8');
+  it('requires all 6 project skills under .agents/skills/ with valid frontmatter, explicit-auth rule, and <= 180 lines', () => {
+    const requiredSkills = [
+      'browser-playtest',
+      'rulebook-to-spec',
+      'tabletop-rules-verifier',
+      'tabletop-interactive-prototype',
+      'asset-contract-and-mock',
+      'tabletop-ui-smoke-test',
+    ];
+    for (const skillName of requiredSkills) {
+      const skillPath = `.agents/skills/${skillName}/SKILL.md`;
+      expect(fs.existsSync(skillPath), `${skillPath} must exist`).toBe(true);
+      const skillText = fs.readFileSync(skillPath, 'utf8');
 
-    const fmMatch = skillText.match(/^---\r?\n([\s\S]*?)\r?\n---/);
-    expect(fmMatch, `${skillPath} must contain YAML frontmatter`).not.toBeNull();
-    expect(fmMatch[1]).toMatch(/^name:\s*browser-playtest\s*$/m);
-    expect(fmMatch[1]).toMatch(/^description:\s*.+/m);
-    expect(skillText).toMatch(/默认禁用/);
-    expect(skillText).toMatch(/显式.*授权|明确.*授权/);
+      const fmMatch = skillText.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+      expect(fmMatch, `${skillPath} must contain YAML frontmatter`).not.toBeNull();
+      expect(fmMatch[1]).toMatch(new RegExp(`^name:\\s*${skillName}\\s*$`, 'm'));
+      expect(fmMatch[1]).toMatch(/^description:\s*.+/m);
+      expect(skillText).toMatch(/默认禁用/);
+      expect(skillText).toMatch(/显式.*授权|明确.*授权/);
 
-    const physicalLines = skillText.replace(/\r?\n$/, '').split(/\r?\n/);
-    expect(physicalLines.length).toBeLessThanOrEqual(180);
+      const physicalLines = skillText.replace(/\r?\n$/, '').split(/\r?\n/);
+      expect(physicalLines.length, `${skillPath} must be <= 180 lines`).toBeLessThanOrEqual(180);
+    }
+
+    const pipelineAgentsPath = 'pipeline/AGENTS.md';
+    expect(fs.existsSync(pipelineAgentsPath), `${pipelineAgentsPath} must exist`).toBe(true);
+    const pipelineAgentsLines = fs
+      .readFileSync(pipelineAgentsPath, 'utf8')
+      .replace(/\r?\n$/, '')
+      .split(/\r?\n/);
+    expect(pipelineAgentsLines.length, 'pipeline/AGENTS.md must be <= 80 lines').toBeLessThanOrEqual(
+      80,
+    );
   });
 
-  it('resolves all relative Markdown links across docs/standards/*.md and .agents/skills/browser-playtest/SKILL.md', () => {
+  it('resolves all relative Markdown links across docs/standards/*.md, skills, and workflow templates', () => {
+    const skillDirs = fs
+      .readdirSync('.agents/skills', { withFileTypes: true })
+      .filter((d) => d.isDirectory())
+      .map((d) => d.name);
+    const skillMdFiles = skillDirs.flatMap((name) => {
+      const base = path.posix.join('.agents/skills', name);
+      const refsDir = path.posix.join(base, 'references');
+      const refFiles = fs.existsSync(refsDir)
+        ? fs
+            .readdirSync(refsDir)
+            .filter((f) => f.endsWith('.md'))
+            .map((f) => path.posix.join(refsDir, f))
+        : [];
+      return [path.posix.join(base, 'SKILL.md'), ...refFiles];
+    });
     const markdownFiles = [
       ...fs
         .readdirSync('docs/standards')
         .filter((name) => name.endsWith('.md'))
         .map((name) => path.posix.join('docs/standards', name)),
-      '.agents/skills/browser-playtest/SKILL.md',
+      ...skillMdFiles,
+      'pipeline/antigravity/workflows/README.md',
     ];
 
     const linkRe = /\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
@@ -799,11 +835,32 @@ describe('Antigravity native harness hooks', () => {
         : [];
     const subDomainAgents = [
       ...(fs.existsSync('games/AGENTS.md') ? ['games/AGENTS.md'] : []),
+      ...(fs.existsSync('pipeline/AGENTS.md') ? ['pipeline/AGENTS.md'] : []),
       ...fs
         .readdirSync('packages', { withFileTypes: true })
         .filter((d) => d.isDirectory() && fs.existsSync(path.posix.join('packages', d.name, 'AGENTS.md')))
         .map((d) => path.posix.join('packages', d.name, 'AGENTS.md')),
     ];
+    const allSkillMdFiles = fs
+      .readdirSync('.agents/skills', { withFileTypes: true })
+      .filter((d) => d.isDirectory())
+      .flatMap((d) => {
+        const base = path.posix.join('.agents/skills', d.name);
+        const refsDir = path.posix.join(base, 'references');
+        const refs = fs.existsSync(refsDir)
+          ? fs
+              .readdirSync(refsDir)
+              .filter((f) => f.endsWith('.md'))
+              .map((f) => path.posix.join(refsDir, f))
+          : [];
+        return [path.posix.join(base, 'SKILL.md'), ...refs];
+      });
+    const workflowFiles = fs.existsSync('pipeline/antigravity/workflows')
+      ? fs
+          .readdirSync('pipeline/antigravity/workflows')
+          .filter((f) => f.endsWith('.md') || f.endsWith('.py'))
+          .map((f) => path.posix.join('pipeline/antigravity/workflows', f))
+      : [];
     const issueTemplates = fs
       .readdirSync('.github/ISSUE_TEMPLATE')
       .filter((name) => name.endsWith('.yml'))
@@ -819,11 +876,13 @@ describe('Antigravity native harness hooks', () => {
       '.github/pull_request_template.md',
       ...issueTemplates,
       ...standardsDocs,
-      '.agents/skills/browser-playtest/SKILL.md',
+      ...allSkillMdFiles,
+      ...workflowFiles,
       'docs/superpowers/specs/2026-12-16-m1.1-game-feel-and-decoupling-design.md',
       'docs/superpowers/plans/2026-12-16-m1.1-game-feel-and-decoupling.md',
       'docs/superpowers/specs/2026-12-17-m1.2-browser-playtest-and-logging-design.md',
       'docs/superpowers/plans/2026-12-17-m1.2-browser-playtest-and-logging.md',
+      'docs/superpowers/specs/2026-12-17-m2.1-pipeline-foundation-design.md',
     ];
 
     for (const docPath of checkedCommercialFiles) {
@@ -835,17 +894,19 @@ describe('Antigravity native harness hooks', () => {
 
     const checkedNoPersonalPathFiles = [
       'AGENTS.md',
+      ...subDomainAgents,
       'CHANGELOG.md',
       ...standardsDocs,
-      '.agents/skills/browser-playtest/SKILL.md',
+      ...allSkillMdFiles,
+      ...workflowFiles,
       ...listMd('docs/superpowers/specs'),
       ...listMd('docs/superpowers/plans'),
     ];
 
     for (const docPath of checkedNoPersonalPathFiles) {
       const content = fs.readFileSync(docPath, 'utf8');
-      expect(content, `${docPath} must not contain personal file:///Users/ paths`).not.toMatch(
-        /file:\/\/\/Users\//,
+      expect(content, `${docPath} must not contain personal /Users/ paths`).not.toMatch(
+        /(?:file:\/\/\/Users\/|\/Users\/(?!alice\b|dev\b|demo\b|example\b|user\b)[A-Za-z0-9._-]+)/,
       );
     }
   });
