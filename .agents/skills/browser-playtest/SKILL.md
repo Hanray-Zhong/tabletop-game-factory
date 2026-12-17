@@ -6,15 +6,15 @@ description: 仅在用户当前会话显式点名授权时启用，指导 AI 遵
 # `/browser` 复杂桌游实机可玩性验收指引（项目 Skill）
 
 > **最高授权铁律**：
-> 1. 遵循全局规则、`AGENTS.md` 与 [ai-workflow-spec.md](../../docs/standards/ai-workflow-spec.md) §1.2，本 Skill **默认禁用**。
+> 1. 遵循全局规则、`AGENTS.md` 与 [ai-workflow-spec.md](../../../docs/standards/ai-workflow-spec.md) §1.2，本 Skill **默认禁用**。
 > 2. **仅在用户当前会话中明确点名 `browser-playtest` 或显式授权执行 `/browser` 实机验收时**，才允许按本流程执行；任务描述相符或历史会话使用过，均不构成授权。
 > 3. 启动或操控浏览器交互时，必须已获得用户对 `/browser`（内置浏览器）的显式授权。
 > 4. **严禁篡改规则、伪造 `GameState`、放宽断言或隐藏错误日志来换取绿灯**。
 
 ## 核心依据
 
-- 权威规范：[docs/standards/browser-playtest-spec.md](../../docs/standards/browser-playtest-spec.md)
-- 美学与反网页表单红线：[docs/standards/game-presentation-spec.md](../../docs/standards/game-presentation-spec.md)
+- 权威规范：[docs/standards/browser-playtest-spec.md](../../../docs/standards/browser-playtest-spec.md)
+- 美学与反网页表单红线：[docs/standards/game-presentation-spec.md](../../../docs/standards/game-presentation-spec.md)
 - 前后端日志聚合工具：`scripts/collect-ai-logs.mjs`
 
 ---
@@ -52,5 +52,5 @@ description: 仅在用户当前会话显式点名授权时启用，指导 AI 遵
 
 ### Step 6：输出结构化报告与进程清理
 - [ ] 严格按 `docs/standards/browser-playtest-spec.md` 第 5 节模板输出：6 大场景族表、5 维度核查表（① 规则 ② 功能/布局 ③ 日志 ④ 美观度 ⑤ 与阻断缺陷隔离的优化项）、`P0`–`P3` 清单、证据截图与关联 ID。
-- [ ] 严格依矩阵给出裁定：`PASS`（`P0=P1=P2=0`）、`PASS_WITH_SUGGESTIONS`（`P0=P1=0` 且 `P2/P3>=1`）或 `FAIL`（`P0>=1` 或 `P1>=1` 或场景/日志漏测）。
+- [ ] 严格依矩阵给出裁定：`PASS`（`P0=P1=P2=P3=0`）、`PASS_WITH_SUGGESTIONS`（`P0=P1=0` 且 `P2/P3>=1`）或 `FAIL`（`P0>=1` 或 `P1>=1` 或适用场景/日志漏测）。
 - [ ] 结束前核验由当前任务启动的测试服务与浏览器进程已全部干净退出，零残留后台进程。

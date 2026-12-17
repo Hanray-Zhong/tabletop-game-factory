@@ -402,7 +402,7 @@ describe('Antigravity native harness hooks', () => {
     }
   });
 
-  it('requires .agents/skills/browser-playtest/SKILL.md with valid frontmatter, explicit-auth rule, and <= 200 lines', () => {
+  it('requires .agents/skills/browser-playtest/SKILL.md with valid frontmatter, explicit-auth rule, and <= 180 lines', () => {
     const skillPath = '.agents/skills/browser-playtest/SKILL.md';
     expect(fs.existsSync(skillPath), `${skillPath} must exist`).toBe(true);
     const skillText = fs.readFileSync(skillPath, 'utf8');
@@ -415,7 +415,43 @@ describe('Antigravity native harness hooks', () => {
     expect(skillText).toMatch(/显式.*授权|明确.*授权/);
 
     const physicalLines = skillText.replace(/\r?\n$/, '').split(/\r?\n/);
-    expect(physicalLines.length).toBeLessThanOrEqual(200);
+    expect(physicalLines.length).toBeLessThanOrEqual(180);
+  });
+
+  it('resolves all relative Markdown links across docs/standards/*.md and .agents/skills/browser-playtest/SKILL.md', () => {
+    const markdownFiles = [
+      ...fs
+        .readdirSync('docs/standards')
+        .filter((name) => name.endsWith('.md'))
+        .map((name) => path.posix.join('docs/standards', name)),
+      '.agents/skills/browser-playtest/SKILL.md',
+    ];
+
+    const linkRe = /\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
+    for (const filePath of markdownFiles) {
+      const raw = fs.readFileSync(filePath, 'utf8');
+      const withoutFences = raw.replace(/^```[\s\S]*?^```/gm, '');
+      let match;
+      let linkCount = 0;
+      while ((match = linkRe.exec(withoutFences)) !== null) {
+        const target = match[1];
+        if (/^(?:https?:|mailto:|#)/i.test(target)) continue;
+        const cleanTarget = target.split('#')[0];
+        if (!cleanTarget) continue;
+        linkCount += 1;
+        const resolved = path.resolve(path.dirname(filePath), cleanTarget);
+        expect(
+          fs.existsSync(resolved),
+          `${filePath} has broken relative link "${target}"`,
+        ).toBe(true);
+      }
+      if (
+        filePath === 'docs/standards/browser-playtest-spec.md' ||
+        filePath === '.agents/skills/browser-playtest/SKILL.md'
+      ) {
+        expect(linkCount, `${filePath} should have relative links verified`).toBeGreaterThan(0);
+      }
+    }
   });
 
   it('keeps standards docs, skills, AGENTS, CHANGELOG, templates, and M1.1/M1.2 specs/plans strictly free of commercial names and personal paths', () => {
