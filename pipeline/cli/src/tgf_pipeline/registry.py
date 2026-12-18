@@ -138,7 +138,11 @@ def register_local_game(
     validated_id = validate_game_id(game_id)
     normalized_dir = _normalize_stored_input_dir(repo_root, input_dir)
     registry = load_local_registry(repo_root)
-    existing = registry.games.get(validated_id)
+    main_root = _parent_main_repo_root(repo_root)
+    main_registry = load_local_registry(main_root) if main_root is not None else None
+    existing = registry.games.get(validated_id) or (
+        main_registry.games.get(validated_id) if main_registry is not None else None
+    )
     cleaned_alias = local_alias.strip() if isinstance(local_alias, str) else None
     if cleaned_alias == "":
         cleaned_alias = None
@@ -159,6 +163,19 @@ def register_local_game(
     )
     serialized = json.dumps(ordered.model_dump(mode="json"), indent=2, ensure_ascii=False) + "\n"
     atomic_write_text(registry_file_path(repo_root), serialized)
+
+    # Mirror registration into parent main repo when invoked inside `.worktrees/<slug>`
+    # so removing the worktree after merge never drops the private UUID <-> inputDir mapping.
+    if main_root is not None and main_registry is not None:
+        main_registry.games[validated_id] = record
+        main_ordered = LocalGameRegistry(
+            schemaVersion=1,
+            games=dict(sorted(main_registry.games.items())),
+        )
+        main_serialized = (
+            json.dumps(main_ordered.model_dump(mode="json"), indent=2, ensure_ascii=False) + "\n"
+        )
+        atomic_write_text(registry_file_path(main_root), main_serialized)
     return record
 
 

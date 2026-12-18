@@ -24,14 +24,22 @@
 
 ---
 
-## 2. 提交与隐私安全纪律
+## 2. 提交、里程碑节点与隐私安全纪律
 
 1. **Conventional Commits 规范**：
-   - 格式：`<type>(<scope>): <subject>`（如 `feat(portal): add shelf home and room lobby`、`fix(server): reject non-loopback local pack read`、`game(ref-duel): upgrade canvas stage effects`、`docs(standards): add git and release workflow`）；
-   - 单次提交只做一件可独立审阅的事；合并前审阅 `git diff` 与 `git status --short`。
-2. **防私有文件泄漏**：
+   - 格式：`<type>(<scope>): <subject>`（如 `feat(portal): add shelf home and room lobby`、`fix(server): reject non-loopback local pack read`、`game(<uuid8>): build phase-c1 spatial greybox prototype (refs #<N>)`、`docs(standards): add git and release workflow`）；
+   - 单次提交只做一件可独立审阅的事；提交前审阅 `git diff --staged --name-only` 与 `git status --short`。
+2. **Worktree 里程碑强制本地提交检查点**：
+   - 桌游生产流水线在独立 `.worktrees/<slug>` 内，每通过一道阶段门禁（或审批锁定）**必须**创建一笔原子本地提交并带 `refs #<N>` 关联主/子追踪 Issue：
+     - **阶段 A 锁定（Gate #1 通过后）**：`game(<uuid8>): lock phase-a spec and slots (refs #<N>)`
+     - **阶段 B 门禁全绿（`run-gate --stage B`）**：`game(<uuid8>): implement phase-b rules engine and clause tests (refs #<N>)`
+     - **阶段 C1 门禁 + 截图视觉复审 `PASS`（移交 Gate #2 前）**：`game(<uuid8>): build phase-c1 spatial greybox prototype (refs #<N>)`
+     - **阶段 C2 门禁 + 视觉验收全绿（移交 Gate #3 前）**：`game(<uuid8>): deliver phase-c2 1b app and mock packs (refs #<N>)`
+     - **阶段 D 缺陷修复回归绿灯**：`fix(<uuid8>): <摘要> (closes #<N>)`
+   - 平台特性或修复分支（`feat/*`、`fix/*`、`docs/*`）同样须在每个可独立验收的子阶段绿灯后提交原子里程碑，避免海量未提交改动堆积。
+3. **防私有文件泄漏与防破坏操作**：
    - 禁止 `git add .` 盲暂存；只显式暂存任务改动文件；
-   - `.gitignore` 必须永久覆盖 `inputs/`、`*.local.*`、`*.sqlite`、`data/`、`.worktrees/`、`.superpowers/`、`dist/`、`node_modules/`、`.venv/`，并由 `.agents/hooks/git-guard.mjs` 做确定性二次拦截。
+   - `.gitignore` 必须永久覆盖 `inputs/`、`*.local.*`、`*.sqlite`、`data/`、`.worktrees/`、`.superpowers/`、`dist/`、`node_modules/`、`.venv/`，并由 `.agents/hooks/git-guard.mjs` 做确定性二次拦截（同步拦截 `git push --force`/`-f`、直推 `main`/`master`、`git reset --hard` 与 `git clean -f`）。
 
 ---
 
@@ -47,9 +55,17 @@ M1.1 随仓库落地 3 类模板：
 - 分类标签：`type:bug`、`type:feature`、`type:new-game`、`type:docs`
 - 流转标签：
   - `status:needs-triage`（所有新 Issue 默认状态，等待人工分诊）
-  - **`status:ai-ready`（唯一允许 AI 自动领单的白名单标签，只能由仓库所有者手动贴标）**
-  - `status:ai-in-progress`（AI 领单时加锁，防止重复拉取）
-  - `status:needs-human`（自动修复触发 5 轮/连续 2 轮无收敛熔断时移交人工）
+  - **`status:ai-ready`（唯一允许 AI 定时巡检自动领单的白名单标签，只能由仓库所有者手动贴标）**
+  - `status:ai-in-progress`（AI 领单或执行流水线任务时加锁，防止重复拉取）
+  - `status:needs-human`（等待人工审批门 #1/#2/#3 或触发 5 轮/连续 2 轮无收敛熔断时移交人工）
+
+### 3.3 流水线任务前置追踪 Issue 与子 Issue 规范（强制）
+1. **所有流水线任务必先建单**：无论是启动新桌游生产（`type:new-game`）、平台功能升级（`type:feature`）、文档治理（`type:docs`）还是阶段 D 缺陷修复（`type:bug`），**在创建 Worktree 开始编码前必须落地 1 个 1A 脱敏主追踪 Issue**（正文含阶段/交付 Checklist 与分支规划）。
+2. **支持按阶段/模块拆建子 Issue（Native GitHub Sub-Issues）**：
+   - 五阶段桌游生产或中大型特性可为主追踪 Issue 拆建子 Issue（如 `[<uuid8>][Phase A..D]`），通过 GitHub 原生子 Issue API（`gh api repos/<owner>/<repo>/issues/<parent>/sub_issues -X POST -F sub_issue_id=<numeric_id>`）绑定父子层级；
+   - 每通过一个阶段门禁并完成里程碑提交后，工作流自主勾选父 Issue Checklist、在对应子 Issue 留痕提交哈希并在阶段闭环后自主关闭该子 Issue（等待人工审批门 #1/#2/#3 的阶段标记 `status:needs-human`，待人工批准后再关单）。
+3. **公开仓库 1A 脱敏红线**：
+   - 本仓库为公开 GitHub 仓库，所有 Issue / 子 Issue / PR 标题、正文与评论**严禁**出现原版商业桌游名、商标、本地 `inputs/` 路径、个人绝对路径或官方素材，一律使用 UUID v4 与中性中文代号。
 
 ---
 
@@ -59,10 +75,11 @@ M1.1 随仓库落地 3 类模板：
    - 必须包含：关联 Issue（`Closes #<N>`）、改动摘要（按三层/模块列出）、实际运行的验证门禁结果（`build` / `typecheck` / `lint` / `clause-coverage` / `vitest` / `playwright`）、兼容性影响（是否涉及 `.tgp` `schemaVersion` 或 SQLite Schema 变更）、回滚说明。
 2. **合并门禁与策略**：
    - 一个 Issue / 一个聚焦里程碑对应一个 PR；
-   - 合并前置条件：全量门禁绿色 + 独立代码审阅无未解决 Critical/Important 缺陷 + 人工明确批准；
-   - 合并方式：推荐 **Squash Merge**（单 Issue 聚焦 PR）或 Fast-Forward/Linear Merge（多阶段里程碑），合并后立即删除远端特性分支并清理本地 Worktree。
-3. **远端操作授权铁律**：
-   - 未获用户明确指令前，Agent **不得**执行 `git push`、创建/修改/关闭 Issue、创建/合并 PR、打 Tag 或发布 Release。
+   - 合并前置条件：全量门禁绿色（含 CI / 本地 `verify:m2` 或对应阶段门禁）+ 独立代码/视觉审阅无未解决 Critical/Important 缺陷 + 已越过全部适用人工审批门（新游戏上线须过 Gate #1/#2/#3）；
+   - 合并方式：推荐 **Squash Merge**（单 Issue 聚焦 PR）或 Linear/Merge Commit（保留多阶段里程碑提交历史），合并后立即删除远端特性分支、本地 `main` 快进同步（`git pull --ff-only`）并清理本地 Worktree。
+3. **远端协作自治边界（I-A+）**：
+   - **工作流自主执行（无需逐次审批）**：创建/更新/评论/关联/关闭 1A 脱敏追踪 Issue 与子 Issue；向远端推送非 `main` Worktree 分支（`git push -u origin <branch>`）；在满足第 2 条全部合并前置条件后自主执行 `gh pr create` 与 `gh pr merge` 并清理已合并分支与 Worktree；
+   - **仍须人工明确授权或绝对禁止**：3 道人工审批门（Gate #1/#2/#3）、创建/推送 Annotated Tag（`git tag -a`）与发布 GitHub Release（`gh release create`）须用户明确授权；**严禁**直接推送 `main`、执行 `git push --force`/`-f`、改写已发布历史或 `git reset --hard`。
 
 ---
 

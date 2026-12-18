@@ -618,6 +618,36 @@ describe('Antigravity native harness hooks', () => {
       'git add data',
       'git add .worktrees/x',
       'git add .worktrees',
+      'git push --force origin feat/demo',
+      'git push -f origin feat/demo',
+      'git push -uf origin feat/demo',
+      'git push -fu origin feat/demo',
+      'git push --force-with-lease origin feat/demo',
+      'git push --mirror origin',
+      'git push origin +main',
+      'git push origin +feat/demo',
+      'git push origin +refs/heads/main',
+      'git push origin main',
+      'git push -u origin HEAD:main',
+      'git push origin HEAD:"main"',
+      'git push origin ma"in"',
+      "git push origin 'ma''in'",
+      'git push origin :main',
+      'git push origin refs/heads/master',
+      'git push "--force" origin feat/demo',
+      'git push "-f" origin feat/demo',
+      '(git push origin main)',
+      'echo $(git push origin main)',
+      'echo `git push origin main`',
+      '"git" push origin main',
+      'git --literal-pathspecs push origin main',
+      'git -C "/tmp/my repo" push origin main',
+      'true&git push origin main',
+      'git reset --hard HEAD~1',
+      'git reset "--hard" HEAD~1',
+      'git clean -fd',
+      'git clean "-fd"',
+      'git clean --force',
     ]) {
       const out = runHook('.agents/hooks/git-guard.mjs', {
         hookEventName: 'PreToolUse',
@@ -631,6 +661,13 @@ describe('Antigravity native harness hooks', () => {
       'git -c color.ui=false add packages/core/src/index.ts',
       'git add docs/standards/ai-workflow-spec.md',
       'git -C /repo/.worktrees/feat-m1.1-platform-upgrade add packages/core/src/index.ts',
+      'git push -u origin feat/workflow-hardening',
+      'git push origin game/70f3b686',
+      'git push -u origin fix/maintain-ui',
+      'git commit -m "fix: prevent git push origin main and git push --force"',
+      'gh issue create --title "[Feature]: demo" --body "Do not run git add inputs/ or git push -f"',
+      'gh pr create --title "harden git-guard" --body "Blocks git push --force and git reset --hard"',
+      'gh pr merge 1 --squash',
       'pnpm test',
       'git status --short',
     ]) {
@@ -714,6 +751,25 @@ describe('Antigravity native harness hooks', () => {
       () => null,
     );
     expect(relativeUnresolvedOut).toEqual({ decision: 'allow' });
+
+    // Active background `tgf-pipeline` -> `playwright` -> `packages/server` child is NOT lingering
+    const activeGateChildOut = evaluateStopPayload(
+      { hookEventName: 'Stop', continuationActive: false, cwd: workspace },
+      [
+        `40001 1 python ${workspace}/pipeline/cli/.venv/bin/tgf-pipeline run-gate --stage C1`,
+        `40002 40001 node ${workspace}/node_modules/.bin/playwright test`,
+        `40003 40002 node ${workspace}/packages/server/dist/cli.js`,
+      ].join('\n'),
+    );
+    expect(activeGateChildOut).toEqual({ decision: 'allow' });
+
+    // Truly orphaned (`ppid=1`) packages/server IS still flagged as lingering
+    const orphanServerOut = evaluateStopPayload(
+      { hookEventName: 'Stop', continuationActive: false, cwd: workspace },
+      `50001 1 node ${workspace}/packages/server/dist/cli.js\n`,
+    );
+    expect(orphanServerOut.decision).toBe('continue');
+    expect(orphanServerOut.reason).toContain('PID 50001');
 
     // Full CLI invocation with a temporary stubbed `ps` binary on PATH
     const tmpBin = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-ps-stub-'));
@@ -832,6 +888,16 @@ describe('Antigravity native harness hooks', () => {
     expect(pipelineAgentsLines.length, 'pipeline/AGENTS.md must be <= 80 lines').toBeLessThanOrEqual(
       80,
     );
+
+    const c1Skill = fs.readFileSync('.agents/skills/tabletop-interactive-prototype/SKILL.md', 'utf8');
+    expect(c1Skill).toContain('空间灰盒');
+    expect(c1Skill).toContain('c1-screenshots');
+    expect(c1Skill).toContain('127.0.0.1:3001');
+
+    const gitSpec = fs.readFileSync('docs/standards/git-and-issue-workflow.md', 'utf8');
+    expect(gitSpec).toContain('Worktree 里程碑强制本地提交检查点');
+    expect(gitSpec).toContain('流水线任务前置追踪 Issue 与子 Issue 规范');
+    expect(gitSpec).toContain('sub_issues');
   });
 
   it('resolves all relative Markdown links across docs/standards/*.md, skills, and workflow templates', () => {

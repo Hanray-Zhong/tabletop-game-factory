@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import re
+import shlex
+from collections.abc import Sequence
+
 from tgf_pipeline.paths import GamePaths
 from tgf_pipeline.phase_a.templates import render_template
-from tgf_pipeline.schemas import ASSET_TYPES, AssetSlotSpec, PhaseADraftBundle
+from tgf_pipeline.schemas import ASSET_TYPES, AmbiguityItem, AssetSlotSpec, PhaseADraftBundle
 
 ASSET_TYPE_LABELS: dict[str, str] = {
     "card": "卡牌",
@@ -51,6 +55,83 @@ DEFAULT_MERMAID_FALLBACK = (
 
 def _md_cell(text: str) -> str:
     return text.replace("|", "\\|").replace("\r\n", "\n").replace("\n", "<br>").strip()
+
+
+def render_ambiguities_section(
+    items: Sequence[AmbiguityItem],
+    strings: dict[str, str],
+    game_id: str,
+) -> list[str]:
+    """Render Section 4 of `approval/phase-a-review.md` deterministically."""
+    lines: list[str] = ["## 4. 待人工裁决歧义清单", ""]
+    open_count = sum(1 for item in items if item.status == "open")
+    if items:
+        lines.extend(
+            [
+                "| 歧义编号 | 关联条款 | 状态 | 问题描述 | 裁决结论 |",
+                "| :--- | :--- | :--- | :--- | :--- |",
+            ]
+        )
+        for amb in items:
+            status_text = "待裁决（`open`）" if amb.status == "open" else "已裁决（`resolved`）"
+            question = render_template(amb.questionTemplate, strings)
+            resolution = (
+                render_template(amb.resolutionTemplate, strings)
+                if amb.resolutionTemplate
+                else "—（待人工裁决）"
+            )
+            lines.append(
+                f"| `{amb.ambiguityId}` | `{amb.clauseId}` | {status_text} "
+                f"| {_md_cell(question)} | {_md_cell(resolution)} |"
+            )
+        if open_count > 0:
+            first_open = next(item for item in items if item.status == "open")
+            lines.extend(
+                [
+                    "",
+                    "> 放行审批门 #1 前须将全部 `open` 歧义裁决为 `resolved`，可执行：",
+                    (
+                        f"> `uv run --project pipeline/cli tgf-pipeline resolve-ambiguity "
+                        f"--game {game_id} --id {first_open.ambiguityId} "
+                        '--resolution "<裁决模板>"`'
+                    ),
+                ]
+            )
+    else:
+        lines.append("当前未发现规则歧义。")
+    return lines
+
+
+_SUMMARY_AMBIGUITY_LINE_RE = re.compile(
+    r"^- \*\*歧义裁决\*\*：待裁决（`open`）`\d+` 项，已裁决（`resolved`）`\d+` 项\r?$",
+    re.MULTILINE,
+)
+
+
+def refresh_review_ambiguities_markdown(
+    review_markdown: str,
+    items: Sequence[AmbiguityItem],
+    strings: dict[str, str],
+    game_id: str,
+) -> str | None:
+    """Refresh summary counts and Section 4 in `phase-a-review.md` after ambiguity resolution."""
+    start_marker = "## 4. 待人工裁决歧义清单"
+    end_marker = "\n## 5."
+    start_idx = review_markdown.find(start_marker)
+    if start_idx == -1:
+        return None
+    end_idx = review_markdown.find(end_marker, start_idx)
+    if end_idx == -1:
+        return None
+    updated_section = "\n".join(render_ambiguities_section(items, strings, game_id))
+    rebuilt = f"{review_markdown[:start_idx]}{updated_section}\n{review_markdown[end_idx:]}"
+    open_count = sum(1 for item in items if item.status == "open")
+    resolved_count = sum(1 for item in items if item.status == "resolved")
+    summary_line = (
+        f"- **歧义裁决**：待裁决（`open`）`{open_count}` 项，"
+        f"已裁决（`resolved`）`{resolved_count}` 项"
+    )
+    return _SUMMARY_AMBIGUITY_LINE_RE.sub(summary_line, rebuilt, count=1)
 
 
 def _slot_extra_meta(slot: AssetSlotSpec) -> str:
@@ -189,41 +270,8 @@ def render_phase_a_review(draft: PhaseADraftBundle, paths: GamePaths) -> str:
     else:
         lines.append("当前无缺失配件或待补录项。")
 
-    lines.extend(["", "## 4. 待人工裁决歧义清单", ""])
-    if draft.ambiguities.items:
-        lines.extend(
-            [
-                "| 歧义编号 | 关联条款 | 状态 | 问题描述 | 裁决结论 |",
-                "| :--- | :--- | :--- | :--- | :--- |",
-            ]
-        )
-        for amb in draft.ambiguities.items:
-            status_text = "待裁决（`open`）" if amb.status == "open" else "已裁决（`resolved`）"
-            question = render_template(amb.questionTemplate, strings)
-            resolution = (
-                render_template(amb.resolutionTemplate, strings)
-                if amb.resolutionTemplate
-                else "—（待人工裁决）"
-            )
-            lines.append(
-                f"| `{amb.ambiguityId}` | `{amb.clauseId}` | {status_text} "
-                f"| {_md_cell(question)} | {_md_cell(resolution)} |"
-            )
-        if open_count > 0:
-            first_open = next(item for item in draft.ambiguities.items if item.status == "open")
-            lines.extend(
-                [
-                    "",
-                    "> 放行审批门 #1 前须将全部 `open` 歧义裁决为 `resolved`，可执行：",
-                    (
-                        f"> `uv run --project pipeline/cli tgf-pipeline resolve-ambiguity "
-                        f"--game {paths.game_id} --id {first_open.ambiguityId} "
-                        '--resolution "<裁决模板>"`'
-                    ),
-                ]
-            )
-    else:
-        lines.append("当前未发现规则歧义。")
+    lines.append("")
+    lines.extend(render_ambiguities_section(draft.ambiguities.items, strings, paths.game_id))
 
     rec = draft.renderingRecommendation
     alternatives = "、".join(f"`{alt}`" for alt in rec.alternatives) if rec.alternatives else "无"
@@ -314,7 +362,7 @@ def render_phase_a_review(draft: PhaseADraftBundle, paths: GamePaths) -> str:
             "```bash",
             (
                 f"uv run --project pipeline/cli tgf-pipeline approve-gate1 "
-                f"--game {paths.game_id} --framework {rec.recommendedStack}"
+                f"--game {paths.game_id} --framework {shlex.quote(rec.recommendedStack)}"
             ),
             "```",
             "",

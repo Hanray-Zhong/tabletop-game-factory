@@ -671,3 +671,56 @@ def test_query_kb_does_not_truncate_clauses_behind_many_slots(tmp_path: Path) ->
     assert any(h["source"] == "clause" for h in hits)
 
 
+def test_review_doc_quotes_spaced_framework_and_refreshes_ambiguities_and_cli_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo_root, paths = _make_fake_repo(tmp_path / "spaced", "spaced-stack-game")
+    (repo_root / ".gitignore").write_text(
+        "inputs/\ndata/\n.worktrees/\n*.local.*\n*.sqlite\n.venv/\n", encoding="utf-8"
+    )
+    draft_dict = _make_valid_draft_dict("spaced-stack-game")
+    draft_dict["renderingRecommendation"]["recommendedStack"] = (
+        "HTML5 Canvas 2D + 透明语义 HUD 覆层"
+    )
+    rel_draft = Path("data/pipeline/spaced-stack-game/spaced-draft.json")
+    abs_draft = repo_root / rel_draft
+    abs_draft.parent.mkdir(parents=True, exist_ok=True)
+    abs_draft.write_text(json.dumps(draft_dict, ensure_ascii=False), encoding="utf-8")
+
+    from tgf_pipeline.main import cli_main
+
+    # Run `ingest-spec` from a DIFFERENT cwd with relative `--draft` -> falls back to repo_root
+    other_cwd = tmp_path / "elsewhere"
+    other_cwd.mkdir()
+    monkeypatch.chdir(other_cwd)
+    rc = cli_main(
+        [
+            "--repo-root",
+            str(repo_root),
+            "ingest-spec",
+            "--game",
+            "spaced-stack-game",
+            "--draft",
+            str(rel_draft),
+            "--json",
+        ]
+    )
+    assert rc == 0
+    _ = capsys.readouterr()
+
+    review_before = paths.phase_a_review_file.read_text(encoding="utf-8")
+    assert "--framework 'HTML5 Canvas 2D + 透明语义 HUD 覆层'" in review_before
+    assert "待裁决（`open`）" in review_before
+
+    # Resolving ambiguity automatically refreshes Section 4 in approval/phase-a-review.md
+    res = resolve_ambiguity(paths, "AMB-01", "采用{{CARD_01}}先扣护盾再扣生命。")
+    assert res["openAmbiguities"] == 0
+    assert res["reviewRefreshed"] is True
+    review_after = paths.phase_a_review_file.read_text(encoding="utf-8")
+    assert "已裁决（`resolved`）" in review_after
+    assert "采用突击卡牌 01先扣护盾再扣生命。" in review_after
+    assert "待裁决（`open`）`0` 项，已裁决（`resolved`）`2` 项" in review_after
+    assert "| 待裁决（`open`） |" not in review_after
+    assert "放行审批门 #1 前须将全部" not in review_after
+
+

@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+const ACTIVE_GATE_RUNNER_RE = /\b(?:tgf-pipeline|tgf_pipeline|playwright)\b/i;
+
 function respond(payload) {
   process.stdout.write(`${JSON.stringify(payload)}\n`);
 }
@@ -53,6 +55,56 @@ function isPathInside(candidatePath, baseDir) {
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
 }
 
+function parseProcessTable(psOutput) {
+  const rows = [];
+  const byPid = new Map();
+  for (const rawLine of psOutput.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    // Support both 3-column `pid ppid command` (live ps) and legacy 2-column `pid command` (unit fixtures).
+    const threeCol = line.match(/^(\d+)\s+(\d+)\s+([\s\S]+)$/);
+    if (threeCol) {
+      const entry = {
+        pid: Number(threeCol[1]),
+        ppid: Number(threeCol[2]),
+        command: threeCol[3],
+      };
+      rows.push(entry);
+      byPid.set(entry.pid, entry);
+      continue;
+    }
+    const twoCol = line.match(/^(\d+)\s+([\s\S]+)$/);
+    if (twoCol) {
+      const entry = {
+        pid: Number(twoCol[1]),
+        ppid: null,
+        command: twoCol[2],
+      };
+      rows.push(entry);
+      byPid.set(entry.pid, entry);
+    }
+  }
+  return { rows, byPid };
+}
+
+function isOwnedByActiveGateRunner(entry, byPid) {
+  if (entry.ppid === null || entry.ppid <= 1) return false;
+  const visited = new Set([entry.pid]);
+  let cursor = entry.ppid;
+  for (let depth = 0; depth < 16 && cursor > 1; depth += 1) {
+    if (visited.has(cursor)) break;
+    visited.add(cursor);
+    const parent = byPid.get(cursor);
+    if (!parent) break;
+    if (ACTIVE_GATE_RUNNER_RE.test(parent.command)) {
+      return true;
+    }
+    if (parent.ppid === null) break;
+    cursor = parent.ppid;
+  }
+  return false;
+}
+
 export function parseLingeringProcesses(
   psOutput,
   cwd,
@@ -60,18 +112,17 @@ export function parseLingeringProcesses(
   resolvePidCwd = defaultResolvePidCwd,
 ) {
   if (!cwd || !psOutput) return [];
+  const { rows, byPid } = parseProcessTable(psOutput);
   const results = [];
-  for (const rawLine of psOutput.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line) continue;
-    const match = line.match(/^(\d+)\s+([\s\S]+)$/);
-    if (!match) continue;
-    const pid = Number(match[1]);
-    const command = match[2];
+  for (const entry of rows) {
+    const { pid, command } = entry;
     if (pid === currentPid) continue;
 
     const matchesTarget = command.includes('packages/server') || /\bvite\b/.test(command);
     if (!matchesTarget) continue;
+
+    // Exclude child webServers currently owned by an active `tgf-pipeline` or `playwright` run.
+    if (isOwnedByActiveGateRunner(entry, byPid)) continue;
 
     if (command.includes(cwd)) {
       results.push({ pid, command });
@@ -90,7 +141,7 @@ export function parseLingeringProcesses(
 
 function readPsOutput() {
   try {
-    return execFileSync('ps', ['-ax', '-o', 'pid=,command='], {
+    return execFileSync('ps', ['-ax', '-o', 'pid=,ppid=,command='], {
       encoding: 'utf8',
       timeout: 7000,
       stdio: ['ignore', 'pipe', 'ignore'],

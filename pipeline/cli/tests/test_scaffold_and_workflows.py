@@ -161,6 +161,7 @@ def test_scaffold_game_enforces_locks_and_generates_canonical_packages(
     approve_gate1(paths, rendering_stack="canvas-2d")
     res_rules = scaffold_game_layer(paths, "rules")
     assert res_rules["packageName"] == f"@game/{paths.game_id}-rules"
+    assert "CI=true pnpm install --offline --no-frozen-lockfile" in res_rules["nextHint"]
     assert len(res_rules["createdFiles"]) == 4
     rules_pkg = json.loads((paths.rules_dir / "package.json").read_text(encoding="utf-8"))
     assert rules_pkg["name"] == f"@game/{paths.game_id}-rules"
@@ -776,3 +777,91 @@ def test_run_workflow_templates_match_real_antigravity_primitives(
     assert res_fail["gateExitCode"] is None
     assert res_fail["nextAction"] == "FIX_VERIFIER_FINDINGS"
     assert not any(c[0] == "run-gate" for c in cli_calls)
+
+    # 4. Dry-run Phase C1 workflow with post-gate multimodal screenshot verification
+    c1_shots_dir = paths.work_dir / "c1-screenshots"
+    c1_shots_dir.mkdir(parents=True, exist_ok=True)
+    (c1_shots_dir / "01-opening.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+    (c1_shots_dir / "02-midgame.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+
+    recorded_agents.clear()
+    cli_calls.clear()
+    verifier_verdict["value"] = "PASS"
+    c1_shards = [
+        {
+            "name": "tabletop",
+            "ownedPaths": [f"games/{paths.game_id}/prototype/src/CentralTabletop.tsx"],
+            "scope": "Central tabletop deck and display",
+        }
+    ]
+    res_c1 = asyncio.run(
+        ns_bc["main"](
+            {
+                "game_id": paths.game_id,
+                "stage": "C1",
+                "repo_root": str(repo),
+                "shards": c1_shards,
+            }
+        )
+    )
+    assert res_c1["gateExitCode"] == 0
+    assert res_c1["nextAction"] == "STAGE_GATE_PASSED"
+    assert res_c1["visualVerifierResult"] is not None
+    assert res_c1["visualVerifierResult"]["verdict"] == "PASS"
+    shard_c1 = next(a for a in recorded_agents if a["role"] == "PhaseC1-Shard-tabletop")
+    assert "空间灰盒桌游原型" in shard_c1["prompt"]
+    assert "c1-screenshots" in shard_c1["prompt"]
+    vis_c1 = next(a for a in recorded_agents if a["role"] == "PhaseC1-Visual-Verifier")
+    assert vis_c1["type_name"] == "research"
+    assert vis_c1["model"] == "pro"
+    assert "01-opening.png" in vis_c1["prompt"]
+    assert "02-midgame.png" in vis_c1["prompt"]
+
+    # 5. Phase C1 Visual Verifier FAIL returns FIX_VISUAL_VERIFIER_FINDINGS
+    def mock_agent_visual_fail(
+        prompt: str | None = None,
+        schema: dict[str, Any] | str | None = None,
+        role: str | None = None,
+        type_name: str = "self",
+        workspace: str = "inherit",
+        model: str | None = None,
+    ) -> Any:
+        async def _run() -> dict[str, Any]:
+            if role == "PhaseC1-Visual-Verifier":
+                return {"verdict": "FAIL", "findings": ["Clipped hand card"], "summary": "fail"}
+            if role and "Verifier" in role:
+                return {"verdict": "PASS", "findings": [], "summary": "code ok"}
+            return {"shardName": role or "s", "modifiedFiles": [], "summary": "done"}
+
+        return _run()
+
+    ns_bc["_RUNTIME"]["agent"] = mock_agent_visual_fail
+    res_c1_vfail = asyncio.run(
+        ns_bc["main"](
+            {
+                "game_id": paths.game_id,
+                "stage": "C1",
+                "repo_root": str(repo),
+                "shards": c1_shards,
+            }
+        )
+    )
+    assert res_c1_vfail["gateExitCode"] == 0
+    assert res_c1_vfail["nextAction"] == "FIX_VISUAL_VERIFIER_FINDINGS"
+
+    # 6. Phase C1 with missing c1-screenshots returns MISSING_C1_SCREENSHOTS (never silently PASS)
+    for png in c1_shots_dir.glob("*.png"):
+        png.unlink()
+    res_c1_missing = asyncio.run(
+        ns_bc["main"](
+            {
+                "game_id": paths.game_id,
+                "stage": "C1",
+                "repo_root": str(repo),
+                "shards": c1_shards,
+            }
+        )
+    )
+    assert res_c1_missing["gateExitCode"] == 0
+    assert res_c1_missing["visualVerifierResult"] is None
+    assert res_c1_missing["nextAction"] == "MISSING_C1_SCREENSHOTS"

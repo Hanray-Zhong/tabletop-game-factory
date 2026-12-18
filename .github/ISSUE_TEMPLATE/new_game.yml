@@ -12,9 +12,9 @@ body:
   - type: input
     id: game-id
     attributes:
-      label: 目标中性代号（gameId）
-      description: 仅使用小写字母、数字与连字符（如 `hex-frontier-01`）
-      placeholder: tactical-skirmish-01
+      label: 目标脱敏 UUID（gameId）
+      description: 统一使用 `tgf-pipeline init --input-dir <dir>` 自动生成的 RFC 4122 小写 UUID v4，或填“待 init 生成”
+      placeholder: 550e8400-e29b-41d4-a716-446655440000
     validations:
       required: true
   - type: input
@@ -41,7 +41,7 @@ body:
     attributes:
       label: 本地 inputs/ 准备状态核对
       options:
-        - label: 已在本地 `inputs/<gameId>/` 备妥规则书与配件明细（且确认绝不提交入库）
+        - label: 已在本地私有目录备妥规则书与配件明细（严禁入库或在本 Issue 透露原始目录名/商业名）
           required: true
-        - label: 确认 Issue 正文与槽位计划不包含任何商业桌游或平台商标名
+        - label: 确认 Issue 正文、子 Issue 与槽位计划不包含任何商业桌游或平台商标名
           required: true

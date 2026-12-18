@@ -21,6 +21,10 @@ description: 流水线阶段 A 自动启用（遵循 AGENTS.md 与 ai-workflow-s
 
 ## 执行步骤
 
+### Step 0：前置建单与独立 Worktree 初始化（强制）
+- [ ] 在创建 Worktree 前，先通过 `gh issue create` 为该生产任务落地 1 个 1A 脱敏主追踪 Issue（标签 `type:new-game,status:ai-in-progress`，含五阶段 Checklist；严禁泄露原版商业名或 `inputs/` 路径），并可按阶段拆建子 Issue 通过 `gh api .../issues/<parent>/sub_issues` 绑定父子层级。
+- [ ] 从干净 `main` 创建独立 Worktree（如 `git worktree add .worktrees/game-<uuid8> -b game/<uuid8> main`），严禁在主工作区直接改动。
+
 ### Step 1：L0/L1/L2 预检、UUID 初始化与确定性输入预处理
 - [ ] 先对私有输入目录执行只读完备度检查（验证 L0 规则文本与卡牌/实体数据齐备；L1 缺失自动降级占位；L2 封面/缩略图自动跳过）：
   ```bash
@@ -55,10 +59,11 @@ description: 流水线阶段 A 自动启用（遵循 AGENTS.md 与 ai-workflow-s
   ```
 - [ ] 若报错（如未知字段、模板键缺失、1A 专有名词或 n-gram 抄录），修正 `phase-a-draft.json` 后重跑 `ingest-spec`，直至通过。
 
-### Step 5：停步移交人工审批门 #1
+### Step 5：停步移交人工审批门 #1 与锁定后里程碑提交
 - [ ] 使用 `read_file` 核查生成的 `games/<game-id>/approval/phase-a-review.md`，确认状态机 Mermaid 图、槽位统计、缺失配件、歧义列表、联网补录核验清单（如有）与选型建议无误，且正文零外部 URL 与零商业专有名词。
-- [ ] 向用户汇报审查报告路径与待裁决 `open` 歧义清单后**立即停止**，等待人工审核并执行：
+- [ ] 将追踪 Issue（及阶段 A 子 Issue）更新为待审批状态（`status:needs-human`），向用户汇报审查报告路径与待裁决 `open` 歧义清单后**立即停止**，等待人工审核并执行：
   ```bash
   uv run --project pipeline/cli tgf-pipeline resolve-ambiguity --game <game-id> --id <AMB-ID> --resolution "<中性中文裁决模板>"
   uv run --project pipeline/cli tgf-pipeline approve-gate1 --game <game-id> --framework "<approved-stack>"
   ```
+- [ ] 审批门 #1 锁定后，在独立 Worktree 显式暂存阶段 A 产出物并提交里程碑（`game(<uuid8>): lock phase-a spec and slots (refs #<N>)`），同步勾选主 Issue 进度并关闭阶段 A 子 Issue。

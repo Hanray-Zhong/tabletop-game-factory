@@ -24,6 +24,7 @@ from tgf_pipeline.phase_a import (
     resolve_ambiguity,
 )
 from tgf_pipeline.phase_d import ingest_bug_replay
+from tgf_pipeline.registry import _parent_main_repo_root
 from tgf_pipeline.scaffold import SCAFFOLD_LAYERS, scaffold_game_layer
 
 AddCommonFlagsFn = Callable[[argparse.ArgumentParser, bool], None]
@@ -206,6 +207,28 @@ def register_workflow_subparsers(
     p_repro.add_argument("--out-dir", type=Path, default=None, help="Optional output directory")
 
 
+def _resolve_cli_path(
+    raw_path: Path | None,
+    repo_root: Path,
+    *,
+    allow_main_fallback: bool = False,
+) -> Path | None:
+    """Resolve relative CLI file/dir args against cwd, repo_root, and optional main repo root."""
+    if raw_path is None:
+        return None
+    expanded = raw_path.expanduser()
+    if expanded.is_absolute() or expanded.exists():
+        return expanded
+    repo_candidate = repo_root / expanded
+    if repo_candidate.exists():
+        return repo_candidate
+    if allow_main_fallback:
+        main_root = _parent_main_repo_root(repo_root)
+        if main_root is not None and (main_root / expanded).exists():
+            return main_root / expanded
+    return expanded
+
+
 def dispatch_workflow_command(
     args: argparse.Namespace,
     repo_root: Path,
@@ -250,7 +273,11 @@ def dispatch_workflow_command(
     if args.command == "check-copyright":
         game_id = GamePaths(repo_root, args.game).game_id if args.game else None
         report = run_copyright_check(
-            repo_root, game_id=game_id, inputs_dir_override=args.inputs_dir
+            repo_root,
+            game_id=game_id,
+            inputs_dir_override=_resolve_cli_path(
+                args.inputs_dir, repo_root, allow_main_fallback=True
+            ),
         )
         payload = report.to_dict()
         lines = [
@@ -287,9 +314,10 @@ def dispatch_workflow_command(
         return 0
 
     if args.command == "ingest-spec":
+        resolved_draft = _resolve_cli_path(args.draft, repo_root) or args.draft
         result = ingest_spec(
             paths,
-            draft_path=args.draft,
+            draft_path=resolved_draft,
             copyright_checker=lambda p: run_copyright_check(p.repo_root, game_id=p.game_id),
         )
         emit(
@@ -348,7 +376,8 @@ def dispatch_workflow_command(
         return 0
 
     if args.command == "prepare-visual-review":
-        result = prepare_visual_review(paths, screenshots_dir=args.screenshots_dir)
+        resolved_shots = _resolve_cli_path(args.screenshots_dir, repo_root) or args.screenshots_dir
+        result = prepare_visual_review(paths, screenshots_dir=resolved_shots)
         emit(
             result,
             as_json,
@@ -361,7 +390,9 @@ def dispatch_workflow_command(
 
     if args.command == "validate-visual-review":
         result = validate_visual_review(
-            paths, report_path=args.report, required_tags=tuple(args.required_tags)
+            paths,
+            report_path=_resolve_cli_path(args.report, repo_root),
+            required_tags=tuple(args.required_tags),
         )
         lines = [
             f"visual-review passed={result['passed']} verdict={result['verdict']} "
@@ -382,10 +413,11 @@ def dispatch_workflow_command(
         return 0 if result["passed"] else 1
 
     if args.command == "ingest-bug-replay":
+        resolved_bundle = _resolve_cli_path(args.bundle, repo_root) or args.bundle
         result = ingest_bug_replay(
             paths,
-            bundle_path=args.bundle,
-            logs_dir=args.logs_dir,
+            bundle_path=resolved_bundle,
+            logs_dir=_resolve_cli_path(args.logs_dir, repo_root),
             out_dir=args.out_dir,
         )
         emit(

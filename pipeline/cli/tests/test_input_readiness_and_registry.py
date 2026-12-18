@@ -578,3 +578,28 @@ def test_web_research_notes_strict_1a_isolation_validation_and_rollback(tmp_path
     # Sanity check check_readiness raises when neither --game nor --input-dir given
     with pytest.raises(ValueError, match="Either paths"):
         check_readiness()
+
+
+def test_register_local_game_inside_worktree_mirrors_to_main_repo(tmp_path: Path) -> None:
+    main_repo = _make_repo(tmp_path / "main-mirror")
+    worktree_repo = main_repo / ".worktrees" / "game-demo"
+    worktree_repo.mkdir(parents=True, exist_ok=True)
+    (worktree_repo / "pnpm-workspace.yaml").write_text(
+        "packages:\n  - packages/*\n", encoding="utf-8"
+    )
+    (worktree_repo / "AGENTS.md").write_text("# Root Charter\n", encoding="utf-8")
+
+    input_dir = main_repo / "inputs" / "private-box"
+    input_dir.mkdir(parents=True, exist_ok=True)
+
+    gid = generate_game_uuid()
+    register_local_game(worktree_repo, gid, input_dir, local_alias="mirror-test")
+
+    # Both worktree registry and main repo registry retain the mapping after worktree removal.
+    assert registry_file_path(worktree_repo).is_file()
+    assert registry_file_path(main_repo).is_file()
+    main_rec = lookup_local_game(main_repo, gid)
+    assert main_rec is not None
+    assert main_rec.inputDir == "inputs/private-box"
+    assert main_rec.localAlias == "mirror-test"
+    assert resolve_input_dir(GamePaths(main_repo, gid)) == input_dir.resolve()

@@ -1,9 +1,10 @@
-"""Antigravity `run_workflow` script for Phase B / C2 sharded parallel implementation.
+"""Antigravity `run_workflow` script for Phase B / C1 / C2 sharded parallel implementation.
 
 Triggered when `entityCount >= 30` or `interactiveModuleCount >= 5`.
 Uses Antigravity `run_workflow` primitives (`phase`, `log`, `await agent(...)`,
 `await parallel(items, fn)`) with strict disjoint file ownership, read-only `research`
-verifier, and deterministic `tgf-pipeline run-gate`.
+verifier (plus post-gate multimodal screenshot inspection for C1), and deterministic
+`tgf-pipeline run-gate`.
 """
 
 from __future__ import annotations
@@ -21,7 +22,8 @@ from typing import Any
 #   parallel(items: list[Any], fn: Callable[[Any], Awaitable[Any]])
 _RUNTIME = globals()
 
-ALLOWED_STAGES = ("B", "C2")
+ALLOWED_STAGES = ("B", "C1", "C2")
+C1_SCREENSHOT_EXTS = frozenset({".png", ".jpg", ".jpeg", ".webp"})
 
 SHARD_RESULT_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -117,13 +119,23 @@ def _validate_shards(shards: list[dict[str, Any]]) -> None:
 
 def _build_shard_prompt(game_id: str, stage: str, shard: dict[str, Any]) -> str:
     owned_lines = "\n".join(f"- `{p}`" for p in shard["ownedPaths"])
-    stage_rules = (
-        "纯 TS 确定性规则模块：仅依赖 `@factory/core`，零 React/DOM/`Math.random()`/`Date.now()`，"
-        "测试标题须标注 `[<clauseId>]`。"
-        if stage == "B"
-        else "1B 全视口表现模块：严守 `game-presentation-spec.md`，零 `node:fs`/`rules/kb/**`/静态媒体，"
-        "全简体中文（`zh-CN`）并支持 `full-card`/`artwork-only` 与语义层。"
-    )
+    if stage == "B":
+        stage_rules = (
+            "纯 TS 确定性规则模块：仅依赖 `@factory/core`，零 React/DOM/`Math.random()`/`Date.now()`，"
+            "测试标题须标注 `[<clauseId>]`。"
+        )
+    elif stage == "C1":
+        stage_rules = (
+            "空间灰盒桌游原型模块（挂载 `/prototype/:gameId`）：严禁退化为白底纯文本表单或无样式裸按钮，"
+            "须具备真实桌面分区、实体卡牌（零内部 `c-*` 实例 ID）、`flexWrap: 'wrap'` 零裁切、"
+            "点选高亮空间落位与折叠调试抽屉，仅只读调用 `rules/`，严禁 `node:fs`/`rules/kb/**`/静态媒体；"
+            f"Playwright 冒烟须输出多态实机截图至 `data/pipeline/{game_id}/c1-screenshots/`。"
+        )
+    else:
+        stage_rules = (
+            "1B 全视口表现模块：严守 `game-presentation-spec.md`，零 `node:fs`/`rules/kb/**`/静态媒体，"
+            "全简体中文（`zh-CN`）并支持 `full-card`/`artwork-only` 与语义层。"
+        )
     return (
         f"你是阶段 {stage} 分片实现工程师（gameId=`{game_id}`, shard=`{shard['name']}`）。\n"
         f"任务范围：{shard['scope']}\n\n"
@@ -147,15 +159,51 @@ def _build_verifier_prompt(
     shard_summary = "\n".join(
         f"- `{s['name']}`: {', '.join(s['ownedPaths'])}" for s in shards
     )
+    extra_c1 = (
+        "4. 阶段 C1 专项核查：确认原型为空间灰盒桌游桌面（非网页表单），无 Tailwind 吞边裸按钮、"
+        "无内部实例 ID 泄漏、无虚假奖励高亮、非正式阶段无过期步骤提示、终局总分分项严格可加总；\n"
+        if stage == "C1"
+        else ""
+    )
+    finish_idx = 5 if stage == "C1" else 4
     return (
         f"你是阶段 {stage} 专职只读质量把关 Verifier（gameId=`{game_id}`）。\n"
         "请勿修改业务实现，仅执行只读审阅：\n"
         f"{shard_summary}\n\n"
         "核查清单：\n"
         "1. 确认各分片导出符号与共享类型契约完全对齐，无重复逻辑或漏接模块；\n"
-        "2. 确认三层边界（规则零 UI/随机、应用零 `fs`/静态媒体）、单文件 ≤ 500 行、全简体中文；\n"
+        "2. 确认三层边界（规则零 UI/随机、原型/应用零 `fs`/静态媒体）、单文件 ≤ 500 行、全简体中文；\n"
         "3. 确认 1A 零商业名词与原书长句泄露；\n"
-        "4. 调用 `finish` 工具输出 `PASS` 或 `FAIL` 与精确待修文件定位（如有）。"
+        f"{extra_c1}"
+        f"{finish_idx}. 调用 `finish` 工具输出 `PASS` 或 `FAIL` 与精确待修文件定位（如有）。"
+    )
+
+
+def _discover_c1_screenshots(repo_root: Path, game_id: str) -> list[str]:
+    shots_dir = repo_root / "data" / "pipeline" / game_id / "c1-screenshots"
+    if not shots_dir.is_dir():
+        return []
+    found: list[str] = []
+    for item in sorted(shots_dir.rglob("*")):
+        if item.is_symlink() or not item.is_file() or item.name.startswith("._"):
+            continue
+        if item.suffix.lower() in C1_SCREENSHOT_EXTS:
+            found.append(item.relative_to(repo_root).as_posix())
+    return found
+
+
+def _build_c1_visual_verifier_prompt(game_id: str, screenshot_paths: list[str]) -> str:
+    shot_lines = "\n".join(f"- `{p}`" for p in screenshot_paths)
+    return (
+        f"你是阶段 C1 多模态实机视觉 Verifier（gameId=`{game_id}`）。\n"
+        "请使用 `read_file` **逐张查看**以下全部真实 Chromium 实机截图（禁止跳过任何一张）：\n"
+        f"{shot_lines}\n\n"
+        "视觉红线核查清单（命中任一 P0/P1 即判 `FAIL`）：\n"
+        "1. 必须是空间灰盒桌游桌面，绝非白底网页表单或文字列表，外框无异常白边；\n"
+        "2. 所有可交互按钮有清晰边框与对比度，无 CSS Preflight 吞边现象；\n"
+        "3. 牌面、公共桌面、个人面板/阵地与手牌无文字重叠、无横向硬裁隐藏元素、无内部实例 ID 泄漏；\n"
+        "4. 阶段提示、奖励/状态高亮与终局总分分项算术严格自洽（各分项之和与总分精确一致）；\n"
+        "5. 调用 `finish` 工具输出 `PASS` 或 `FAIL` 与逐张核查结论。"
     )
 
 
@@ -192,7 +240,7 @@ async def main(workflow_args: dict[str, Any]) -> dict[str, Any]:
         raise RuntimeError(
             f"Pipeline for {game_id} is halted by circuit breaker; manual reset required"
         )
-    required_flag = "canEditRulesSrc" if stage == "B" else "canEditAppSrc"
+    required_flag = "canEditRulesSrc" if stage in ("B", "C1") else "canEditAppSrc"
     if not status_payload.get(required_flag):
         raise PermissionError(
             f"Approval lock forbids editing stage {stage} sources ({required_flag}=False)"
@@ -242,17 +290,42 @@ async def main(workflow_args: dict[str, Any]) -> dict[str, Any]:
     gate_code, gate_payload = _run_cli_json(repo_root, gate_args)
     log_fn(f"Gate stage={stage} exitCode={gate_code} halted={gate_payload.get('halted', False)}")
 
+    visual_verifier_result: dict[str, Any] | None = None
+    next_action = "STAGE_GATE_PASSED" if gate_code == 0 else "FIX_GATE_FAILURES"
+    if stage == "C1" and gate_code == 0 and not bool(workflow_args.get("skip_visual", False)):
+        c1_shots = _discover_c1_screenshots(repo_root, game_id)
+        if not c1_shots:
+            log_fn(
+                f"C1 gate passed but no screenshots found under "
+                f"data/pipeline/{game_id}/c1-screenshots/; requiring capture before Gate #2."
+            )
+            next_action = "MISSING_C1_SCREENSHOTS"
+        else:
+            phase_fn("Phase C1: Multimodal Visual Verification")
+            visual_verifier_result = await agent_fn(
+                prompt=_build_c1_visual_verifier_prompt(game_id, c1_shots),
+                schema=VERIFIER_RESULT_SCHEMA,
+                role="PhaseC1-Visual-Verifier",
+                type_name="research",
+                model="pro",
+            )
+            vis_verdict = str(visual_verifier_result.get("verdict", "FAIL")).upper()
+            log_fn(f"C1 visual verifier verdict={vis_verdict} screenshots={len(c1_shots)}")
+            if vis_verdict != "PASS":
+                next_action = "FIX_VISUAL_VERIFIER_FINDINGS"
+
     return {
         "gameId": game_id,
         "stage": stage,
         "shardCount": len(shards),
         "shardResults": shard_results,
         "verifierResult": verifier_result,
+        "visualVerifierResult": visual_verifier_result,
         "gateSkippedByVerifier": False,
         "gateExitCode": gate_code,
         "gateResult": gate_payload,
         "halted": bool(gate_payload.get("halted", False)),
-        "nextAction": "STAGE_GATE_PASSED" if gate_code == 0 else "FIX_GATE_FAILURES",
+        "nextAction": next_action,
     }
 
 
