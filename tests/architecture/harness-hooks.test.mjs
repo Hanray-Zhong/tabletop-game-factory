@@ -84,6 +84,12 @@ describe('Antigravity native harness hooks', () => {
       '/repo/games/demo/assets/board.gltf',
       '/repo/packages/portal/public/studio.hdr',
       '/repo/games/demo/app/env.exr',
+      '/repo/games/demo/assets/scan.tif',
+      '/repo/games/demo/assets/scan.tiff',
+      '/repo/games/demo/app/bgm.mp3',
+      '/repo/games/demo/app/sfx.wav',
+      '/repo/games/demo/assets/pack.tgp',
+      '/repo/games/demo/app/mod.tgm',
     ]) {
       const out = runHook('.agents/hooks/write-guard.mjs', {
         hookEventName: 'PreToolUse',
@@ -618,6 +624,8 @@ describe('Antigravity native harness hooks', () => {
       'git add data',
       'git add .worktrees/x',
       'git add .worktrees',
+      'git add packs/my-game.tgp',
+      'git add mods/my-game.tgm',
       'git push --force origin feat/demo',
       'git push -f origin feat/demo',
       'git push -uf origin feat/demo',
@@ -875,8 +883,24 @@ describe('Antigravity native harness hooks', () => {
       'run-workflow',
       '/browser',
       '/swarm',
+      'public-1a',
+      'private-mod',
+      'pack-mod',
+      'init-private-repo',
     ]) {
       expect(workflowSpec, `ai-workflow-spec.md must list ${token}`).toContain(token);
+    }
+
+    // Public platform repo MUST NEVER commit any game declaring profile: "private-mod"
+    for (const entry of fs.readdirSync('games', { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const stateFile = path.posix.join('games', entry.name, '.pipeline-state.json');
+      if (!fs.existsSync(stateFile)) continue;
+      const parsed = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+      expect(
+        parsed.profile ?? 'public-1a',
+        `${stateFile} in public platform repo must remain public-1a`,
+      ).toBe('public-1a');
     }
 
     const pipelineAgentsPath = 'pipeline/AGENTS.md';

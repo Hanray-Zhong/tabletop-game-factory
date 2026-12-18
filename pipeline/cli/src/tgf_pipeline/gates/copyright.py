@@ -25,9 +25,15 @@ from tgf_pipeline.gates.copyright_ngram import (
     match_game_e2e_specs,
 )
 from tgf_pipeline.gates.copyright_registry import extract_scoped_registry_lines
-from tgf_pipeline.paths import GAME_ID_RE, GamePaths, validate_game_id
+from tgf_pipeline.paths import (
+    GAME_ID_RE,
+    GamePaths,
+    is_public_platform_repo,
+    validate_game_id,
+)
 from tgf_pipeline.registry import resolve_input_dir
 from tgf_pipeline.schemas.kb import DeThemeMapLocal
+from tgf_pipeline.schemas.state import COMPLIANCE_PROFILES, ComplianceProfile, PipelineState
 
 __all__ = [
     "FORBIDDEN_BINARY_EXTENSIONS",
@@ -186,12 +192,84 @@ def _check_detheme_leaks(
                 _scan_lines_for_detheme_leaks(rel, scoped, cjk_terms, latin_terms, findings)
 
 
+def _resolve_game_profile(
+    repo_root: Path,
+    game_id: str,
+    *,
+    profile_override: ComplianceProfile | None,
+    is_platform_repo: bool,
+    findings: list[CopyrightFinding],
+) -> ComplianceProfile:
+    """Resolve effective compliance profile without ever downgrading public-1a."""
+    state_file = repo_root / "games" / game_id / ".pipeline-state.json"
+    state_rel = f"games/{game_id}/.pipeline-state.json"
+    state_profile: ComplianceProfile | None = None
+    if state_file.is_symlink():
+        findings.append(
+            CopyrightFinding(
+                check="profile-policy",
+                severity="error",
+                path=state_rel,
+                message=f"Symlinked {state_rel} is forbidden",
+            )
+        )
+        return "public-1a"
+    if state_file.is_file():
+        try:
+            parsed = PipelineState.model_validate_json(state_file.read_text(encoding="utf-8"))
+            state_profile = parsed.profile
+        except (ValidationError, ValueError, OSError) as exc:
+            findings.append(
+                CopyrightFinding(
+                    check="profile-policy",
+                    severity="error",
+                    path=state_rel,
+                    message=f"Failed to parse .pipeline-state.json compliance profile: {exc}",
+                )
+            )
+            return "public-1a"
+
+    if state_profile == "private-mod" and is_platform_repo:
+        findings.append(
+            CopyrightFinding(
+                check="profile-policy",
+                severity="error",
+                path=state_rel,
+                message=(
+                    f"Game {game_id!r} declares profile 'private-mod' inside the public "
+                    "platform repository; public repo games must use 'public-1a'"
+                ),
+            )
+        )
+        return "public-1a"
+
+    if profile_override is not None:
+        if profile_override not in COMPLIANCE_PROFILES:
+            raise ValueError(f"Unsupported compliance profile {profile_override!r}")
+        if profile_override == "private-mod":
+            if is_platform_repo:
+                raise ValueError(
+                    "Cannot run copyright check with --profile private-mod inside the public "
+                    "platform repository"
+                )
+            if state_profile == "public-1a":
+                raise ValueError(
+                    f"Cannot downgrade game {game_id!r} from persisted profile 'public-1a' "
+                    "to 'private-mod'"
+                )
+        return profile_override
+
+    return state_profile or "public-1a"
+
+
 def _check_ngram_similarity(
     repo_root: Path,
     game_id: str,
     inputs_dir: Path,
     findings: list[CopyrightFinding],
     notes: list[str],
+    *,
+    severity: str = "error",
 ) -> None:
     if not inputs_dir.is_dir():
         notes.append(f"{game_id}: private inputs directory not found; skipped n-gram scan")
@@ -209,7 +287,7 @@ def _check_ngram_similarity(
             findings.append(
                 CopyrightFinding(
                     check="ngram-similarity",
-                    severity="error",
+                    severity=severity,
                     path=rel,
                     line=match.line,
                     message=(
@@ -236,7 +314,7 @@ def _check_ngram_similarity(
                 findings.append(
                     CopyrightFinding(
                         check="ngram-similarity",
-                        severity="error",
+                        severity=severity,
                         path=rel,
                         line=match.line,
                         message=(
@@ -251,9 +329,20 @@ def run_copyright_check(
     repo_root: Path,
     game_id: str | None = None,
     inputs_dir_override: Path | None = None,
+    profile_override: ComplianceProfile | None = None,
 ) -> CopyrightReport:
-    """Execute the four-layer 1A copyright and private isolation gate."""
+    """Execute the dual-profile copyright and private isolation gate (public-1a / private-mod)."""
     resolved_root = repo_root.expanduser().resolve()
+    is_platform_repo = is_public_platform_repo(resolved_root)
+    if profile_override is not None:
+        if profile_override not in COMPLIANCE_PROFILES:
+            raise ValueError(f"Unsupported compliance profile {profile_override!r}")
+        if profile_override == "private-mod" and is_platform_repo:
+            raise ValueError(
+                "Cannot run copyright check with --profile private-mod inside the public "
+                "platform repository"
+            )
+
     if game_id is not None:
         target_games = [validate_game_id(game_id)]
     else:
@@ -261,12 +350,29 @@ def run_copyright_check(
 
     findings: list[CopyrightFinding] = []
     notes: list[str] = []
+    profiles_by_game: dict[str, str] = {}
 
     check_binary_assets(resolved_root, findings)
     check_private_isolation(resolved_root, findings, notes)
 
     for gid in target_games:
-        _check_detheme_leaks(resolved_root, gid, findings, notes)
+        active_profile = _resolve_game_profile(
+            resolved_root,
+            gid,
+            profile_override=profile_override,
+            is_platform_repo=is_platform_repo,
+            findings=findings,
+        )
+        profiles_by_game[gid] = active_profile
+
+        if active_profile == "private-mod":
+            notes.append(
+                f"{gid}: profile=private-mod; skipped de-theme proper-noun leak scan "
+                "(official binary media and private isolation remain enforced)"
+            )
+        else:
+            _check_detheme_leaks(resolved_root, gid, findings, notes)
+
         if inputs_dir_override is not None:
             override_resolved = inputs_dir_override.expanduser().resolve()
             if game_id is not None:
@@ -279,7 +385,16 @@ def run_copyright_check(
                 inputs_dir = override_resolved / gid
         else:
             inputs_dir = resolve_input_dir(GamePaths(resolved_root, gid))
-        _check_ngram_similarity(resolved_root, gid, inputs_dir, findings, notes)
+
+        ngram_severity = "warning" if active_profile == "private-mod" else "error"
+        _check_ngram_similarity(
+            resolved_root,
+            gid,
+            inputs_dir,
+            findings,
+            notes,
+            severity=ngram_severity,
+        )
 
     passed = not any(item.severity == "error" for item in findings)
     return CopyrightReport(
@@ -287,4 +402,5 @@ def run_copyright_check(
         findings=findings,
         checkedGames=target_games,
         notes=notes,
+        profilesByGame=profiles_by_game,
     )

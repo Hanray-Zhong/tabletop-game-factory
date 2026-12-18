@@ -174,6 +174,7 @@ def inspect_status(paths: GamePaths) -> PipelineStatusReport:
     return PipelineStatusReport(
         gameId=paths.game_id,
         stateExists=state_exists,
+        profile=state.profile,
         phase=state.phase,
         renderingStack=state.renderingStack,
         gate1Approved=state.gate1.approved,

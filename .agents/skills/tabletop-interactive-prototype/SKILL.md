@@ -26,7 +26,9 @@ description: 流水线阶段 C1 自动启用（遵循 AGENTS.md 与 ai-workflow-
   uv run --project pipeline/cli tgf-pipeline scaffold-game --game <game-id> --layer prototype
   uv run --project pipeline/cli tgf-pipeline scaffold-game --game <game-id> --layer assets
   ```
-- [ ] 在 `packages/portal/package.json` 添加 `@game/<game-id>-{rules,assets,prototype}` 依赖并运行 `CI=true pnpm install --offline --no-frozen-lockfile`；在 `packages/portal/src/game-registry.ts` 注册 C1 仅原型条目（通过 `validateSlotsManifest` 读取 `slots.json` 并仅提供 `mountPrototype`，**严禁**提前编写被 Gate #2 锁定的 `app/`）。
+- [ ] **接入方式按合规档位区分**：
+  - `private-mod`（私有游戏 Monorepo）：无需改动公开仓 `packages/portal/src/game-registry.ts`；在阶段 C1 完成后执行 `tgf-pipeline --repo-root . pack-mod --game <game-id> --prototype-only` 产出仅原型 `.tgm`（默认输出至 `data/mods/`），通过平台货架「导入游戏 Mod（`.tgm`）」动态挂载验收；
+  - `public-1a`（公开平台仓基准样板）：在 `packages/portal/package.json` 添加 `@game/<game-id>-{rules,assets,prototype}` 依赖并运行 `CI=true pnpm install --offline --no-frozen-lockfile`，在 `packages/portal/src/game-registry.ts` 注册 C1 仅原型条目（**严禁**提前编写被 Gate #2 锁定的 `app/`）。
 - [ ] 核对禁止在 `prototype/` 中导入 `node:fs`、`rules/kb/**` 或静态图片/模型文件。
 
 ### Step 2：实现空间灰盒桌游原型（`games/<game-id>/prototype/src/`）
@@ -51,6 +53,10 @@ description: 流水线阶段 C1 自动启用（遵循 AGENTS.md 与 ai-workflow-
 
 ### Step 5：Worktree 里程碑提交、更新追踪 Issue 与移交人工审批门 #2
 - [ ] 在独立 Worktree 显式暂存阶段 C1 文件并提交里程碑：`game(<uuid8>): build phase-c1 spatial greybox prototype (refs #<N>)`，同步更新主 Issue 进度并将阶段 C1 子 Issue 标为 `status:needs-human`。
+- [ ] 若为 `private-mod` 私有仓，打包产出 C1 仅原型 `.tgm` 并附于预审说明（`data/mods/<game-id>-v*.tgm`，严禁 `git add`）：
+  ```bash
+  uv run --project <platform>/pipeline/cli tgf-pipeline --repo-root . pack-mod --game <game-id> --prototype-only
+  ```
 - [ ] **立即停止**，将验证后的多态截图嵌入预审报告，并给出正确的本机试玩命令（`pnpm --filter @factory/server start`，默认端口 **`http://127.0.0.1:3001/prototype/<game-id>`**，注意 `4174` 仅为 Playwright 测试端口）与 4 套 `?scenario=` 链接，等待人工验收后执行：
   ```bash
   uv run --project pipeline/cli tgf-pipeline approve-gate2 --game <game-id>

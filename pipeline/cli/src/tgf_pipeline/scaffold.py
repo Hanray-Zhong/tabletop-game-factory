@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any, Literal
 
-from tgf_pipeline.paths import GamePaths
+from tgf_pipeline.paths import PRIVATE_REPO_CONFIG_FILE, GamePaths, is_public_platform_repo
 from tgf_pipeline.state import GateApprovalError, PipelineStateError, inspect_status
 from tgf_pipeline.state.store import atomic_write_text
 
@@ -42,7 +43,52 @@ def _dump_json(payload: dict[str, Any]) -> str:
     return json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
 
 
-def _build_package_json(game_id: str, layer: ScaffoldLayer) -> dict[str, Any]:
+def _resolve_layer_sdk_specifiers(paths: GamePaths, layer: ScaffoldLayer) -> dict[str, str]:
+    """Resolve @factory/core and @factory/asset-kit specifiers for public vs private repos."""
+    defaults = {"@factory/core": "workspace:*", "@factory/asset-kit": "workspace:*"}
+    if is_public_platform_repo(paths.repo_root):
+        return defaults
+    cfg_path = paths.repo_root / PRIVATE_REPO_CONFIG_FILE
+    if not cfg_path.is_file():
+        return defaults
+    try:
+        parsed = json.loads(cfg_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return defaults
+    raw_specs = parsed.get("sdkSpecifiers") if isinstance(parsed, dict) else None
+    private_defaults = {"@factory/core": "^0.1.0", "@factory/asset-kit": "^0.1.0"}
+    if not isinstance(raw_specs, dict):
+        return private_defaults
+
+    layer_dir = _layer_dir(paths, layer)
+    resolved: dict[str, str] = {}
+    for pkg_name, fallback in private_defaults.items():
+        spec = raw_specs.get(pkg_name)
+        if not isinstance(spec, str) or not spec.strip():
+            resolved[pkg_name] = fallback
+            continue
+        cleaned = spec.strip()
+        if cleaned.startswith("file:"):
+            raw_target = cleaned[len("file:") :]
+            target_path = Path(raw_target)
+            abs_target = (
+                target_path.resolve()
+                if target_path.is_absolute()
+                else (paths.repo_root / target_path).resolve()
+            )
+            rel_from_layer = Path(os.path.relpath(abs_target, layer_dir)).as_posix()
+            resolved[pkg_name] = f"file:{rel_from_layer}"
+        else:
+            resolved[pkg_name] = cleaned
+    return resolved
+
+
+def _build_package_json(
+    game_id: str,
+    layer: ScaffoldLayer,
+    sdk_specs: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    specs = sdk_specs or {"@factory/core": "workspace:*", "@factory/asset-kit": "workspace:*"}
     pkg_name = f"@game/{game_id}-{layer}"
     base: dict[str, Any] = {
         "name": pkg_name,
@@ -63,20 +109,20 @@ def _build_package_json(game_id: str, layer: ScaffoldLayer) -> dict[str, Any]:
     }
 
     if layer == "rules":
-        base["dependencies"] = {"@factory/core": "workspace:*"}
+        base["dependencies"] = {"@factory/core": specs["@factory/core"]}
         return base
 
     if layer == "assets":
         base["exports"]["./slots.json"] = "./slots.json"
-        base["dependencies"] = {"@factory/asset-kit": "workspace:*"}
+        base["dependencies"] = {"@factory/asset-kit": specs["@factory/asset-kit"]}
         base["peerDependencies"] = dict(_REACT_PEER_DEPS)
         base["devDependencies"] = dict(_ASSETS_DEV_DEPS)
         return base
 
     if layer == "prototype":
         base["dependencies"] = {
-            "@factory/asset-kit": "workspace:*",
-            "@factory/core": "workspace:*",
+            "@factory/asset-kit": specs["@factory/asset-kit"],
+            "@factory/core": specs["@factory/core"],
             f"@game/{game_id}-rules": "workspace:*",
         }
         base["peerDependencies"] = dict(_REACT_PEER_DEPS)
@@ -85,8 +131,8 @@ def _build_package_json(game_id: str, layer: ScaffoldLayer) -> dict[str, Any]:
 
     # layer == "app"
     base["dependencies"] = {
-        "@factory/asset-kit": "workspace:*",
-        "@factory/core": "workspace:*",
+        "@factory/asset-kit": specs["@factory/asset-kit"],
+        "@factory/core": specs["@factory/core"],
         f"@game/{game_id}-assets": "workspace:*",
         f"@game/{game_id}-rules": "workspace:*",
     }
@@ -222,8 +268,11 @@ def scaffold_game_layer(
     src_dir.mkdir(parents=True, exist_ok=True)
     tests_dir.mkdir(parents=True, exist_ok=True)
 
+    sdk_specs = _resolve_layer_sdk_specifiers(paths, layer)
     planned: dict[Path, str] = {
-        target_dir / "package.json": _dump_json(_build_package_json(paths.game_id, layer)),
+        target_dir / "package.json": _dump_json(
+            _build_package_json(paths.game_id, layer, sdk_specs=sdk_specs)
+        ),
         target_dir / "tsconfig.json": _dump_json(_build_tsconfig(layer)),
         target_dir / "tsconfig.test.json": _dump_json(_build_tsconfig_test()),
         target_dir / "vitest.config.ts": _build_vitest_config(paths.game_id, layer),

@@ -46,7 +46,7 @@ description: 流水线阶段 B 自动启用（遵循 AGENTS.md 与 ai-workflow-s
 - [ ] **4 套标准测试剧本（`rules/src/playtest-scenarios.ts`）**：导出覆盖 `full-playthrough`、`full-mechanics`、`negative-boundaries`、`seeded-fast-forward` 的 `PlaytestScenario` 列表；剧本仅通过合法 `setupActions` 与 `fastForwardPlaytestScenario` 推进（附 `expectedStateHash`），严禁伪造内存 `GameState`。
 
 ### Step 5：运行阶段 B 门禁与熔断处理
-- [ ] 执行统一门禁（串联 `build`、`typecheck`、`eslint`、`node scripts/check-clause-coverage.mjs <game-id>`、`vitest` 与 `check-copyright`）：
+- [ ] 执行统一门禁（串联 `build`、`typecheck`、`eslint`、`node scripts/check-clause-coverage.mjs <game-id>`、`vitest` 与双轨 `check-copyright`；`public-1a` 严查去主题与 n-gram，`private-mod` 放行正式中文名但仍硬拦截二进制媒体与私有引用）：
   ```bash
   uv run --project pipeline/cli tgf-pipeline run-gate --game <game-id> --stage B
   ```

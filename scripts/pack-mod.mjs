@@ -36,6 +36,66 @@ async function resolvePackageEntry(pkgDir) {
   return null;
 }
 
+function createPlatformSdkFallbackPlugin(gameDir, gameId) {
+  const sdkMap = new Map([
+    ['@factory/core', path.join(REPO_ROOT, 'packages/core/dist/index.js')],
+    ['@factory/asset-kit', path.join(REPO_ROOT, 'packages/asset-kit/dist/index.js')],
+    ['@factory/asset-kit/react', path.join(REPO_ROOT, 'packages/asset-kit/dist/react.js')],
+  ]);
+  const gameLayerDirs = new Map([
+    [`@game/${gameId}-rules`, path.join(gameDir, 'rules')],
+    [`@game/${gameId}-assets`, path.join(gameDir, 'assets')],
+  ]);
+  const slotsSubpath = `@game/${gameId}-assets/slots.json`;
+  const platformAssetKitDir = path.join(REPO_ROOT, 'packages/asset-kit');
+  return {
+    name: 'factory-platform-sdk-fallback',
+    setup(build) {
+      // Avoid bundling a second React instance when fallback resolves @factory/asset-kit/react
+      // from the platform repo while the external game repo has its own node_modules/react.
+      build.onResolve({ filter: /^react(?:-dom)?(?:\/.*)?$/ }, async (args) => {
+        if (args.pluginData?.skipReactDedup) return null;
+        if (!args.importer || !args.importer.startsWith(platformAssetKitDir)) return null;
+        const fromGame = await build.resolve(args.path, {
+          resolveDir: gameDir,
+          kind: args.kind,
+          pluginData: { skipReactDedup: true },
+        });
+        if (fromGame.errors.length === 0 && fromGame.path) {
+          return { path: fromGame.path };
+        }
+        return null;
+      });
+
+      build.onResolve({ filter: /^(?:@factory\/|@game\/)/ }, async (args) => {
+        if (args.pluginData?.skipFallback) return null;
+        const resolved = await build.resolve(args.path, {
+          resolveDir: args.resolveDir,
+          kind: args.kind,
+          pluginData: { skipFallback: true },
+        });
+        if (resolved.errors.length === 0 && resolved.path) {
+          return { path: resolved.path };
+        }
+        if (args.path === slotsSubpath) {
+          const slotsFile = path.join(gameDir, 'assets/slots.json');
+          if (await pathExists(slotsFile)) return { path: slotsFile };
+        }
+        const layerDir = gameLayerDirs.get(args.path);
+        if (layerDir) {
+          const entry = await resolvePackageEntry(layerDir);
+          if (entry) return { path: entry };
+        }
+        const fallback = sdkMap.get(args.path);
+        if (fallback && (await pathExists(fallback))) {
+          return { path: fallback };
+        }
+        return null;
+      });
+    },
+  };
+}
+
 async function bundleVirtualEsm(esbuild, options) {
   const result = await esbuild.build({
     stdin: {
@@ -49,6 +109,7 @@ async function bundleVirtualEsm(esbuild, options) {
     target: options.platform === 'browser' ? ['es2022'] : ['node20'],
     mainFields: ['module', 'main'],
     conditions: options.platform === 'browser' ? ['browser', 'import', 'default'] : ['import', 'default'],
+    plugins: [createPlatformSdkFallbackPlugin(options.gameDir, options.gameId)],
     define: {
       'process.env.NODE_ENV': '"production"',
     },
@@ -61,6 +122,27 @@ async function bundleVirtualEsm(esbuild, options) {
     throw new Error(`esbuild produced no output for ${options.label}`);
   }
   return output.text;
+}
+
+async function hasExportMatching(esbuild, entryPath, gameDir, gameId, exportNameRe) {
+  const result = await esbuild.build({
+    entryPoints: [entryPath],
+    bundle: true,
+    format: 'esm',
+    platform: 'browser',
+    target: ['es2022'],
+    mainFields: ['module', 'main'],
+    conditions: ['browser', 'import', 'default'],
+    plugins: [createPlatformSdkFallbackPlugin(gameDir, gameId)],
+    define: { 'process.env.NODE_ENV': '"production"' },
+    metafile: true,
+    write: false,
+    logLevel: 'silent',
+  });
+  const outputs = Object.values(result.metafile?.outputs ?? {});
+  return outputs.some((meta) =>
+    Array.isArray(meta.exports) && meta.exports.some((name) => exportNameRe.test(name)),
+  );
 }
 
 function buildRulesWrapperCode(entryImportPath, targetGameId) {
@@ -76,10 +158,24 @@ function findGameDefinition(ns) {
   }
   throw new Error('Rules package does not export a valid GameDefinition');
 }
+function findPlaytestScenarios(ns) {
+  for (const val of Object.values(ns)) {
+    if (Array.isArray(val) && val.length > 0 && val[0] && typeof val[0].scenarioId === 'string') {
+      return val.map((s) => ({
+        scenarioId: s.scenarioId,
+        family: s.family,
+        title: s.title,
+        description: s.description,
+      }));
+    }
+  }
+  return [];
+}
 const baseDef = findGameDefinition(rulesMod);
 export const gameDefinition = ${JSON.stringify(targetGameId)} === baseDef.id
   ? baseDef
   : { ...baseDef, id: ${JSON.stringify(targetGameId)} };
+export const playtestScenarios = findPlaytestScenarios(rulesMod);
 export default gameDefinition;
 `;
 }
@@ -89,11 +185,11 @@ function buildMountWrapperCode(entryImportPath, exportName, matchRegexSource) {
 import * as targetMod from ${JSON.stringify(entryImportPath)};
 function findMountFn(ns) {
   if (typeof ns[${JSON.stringify(exportName)}] === 'function') return ns[${JSON.stringify(exportName)}];
-  if (typeof ns.default === 'function') return ns.default;
   const re = new RegExp(${JSON.stringify(matchRegexSource)});
   for (const [key, val] of Object.entries(ns)) {
     if (re.test(key) && typeof val === 'function') return val;
   }
+  if (typeof ns.default === 'function') return ns.default;
   throw new Error('Package does not export expected mount function for ${exportName}');
 }
 const resolvedMount = findMountFn(targetMod);
@@ -129,21 +225,16 @@ async function loadOptionalPublicSummary(gameDir, targetGameId) {
     const parsed = JSON.parse(await fs.readFile(kbSummary, 'utf8'));
     return { ...parsed, gameId: targetGameId };
   }
-  const rulesDist = path.join(gameDir, 'rules/dist/index.js');
-  if (await pathExists(rulesDist)) {
-    const mod = await import(pathToFileURL(rulesDist).href);
-    const found = Object.values(mod).find(
-      (v) => v && typeof v === 'object' && Array.isArray(v.sections) && typeof v.gameId === 'string',
-    );
-    if (found) {
-      return { ...found, gameId: targetGameId };
-    }
-  }
   return null;
 }
 
 async function loadAssetKitDist() {
   const distPath = path.join(REPO_ROOT, 'packages/asset-kit/dist/index.js');
+  if (!(await pathExists(distPath))) {
+    throw new Error(
+      `Missing built @factory/asset-kit dist at ${distPath}; run "pnpm --filter @factory/asset-kit build" first`,
+    );
+  }
   return import(pathToFileURL(distPath).href);
 }
 
@@ -175,6 +266,8 @@ export async function packGameMod(options) {
 
   const rulesCode = await bundleVirtualEsm(esbuild, {
     label: 'server/rules.mjs',
+    gameDir,
+    gameId,
     resolveDir: rulesDir,
     platform: 'neutral',
     contents: buildRulesWrapperCode(`./${path.relative(rulesDir, rulesEntry).replace(/\\/g, '/')}`, gameId),
@@ -185,38 +278,12 @@ export async function packGameMod(options) {
     throw new Error(`Unsafe rules.mjs bundle: ${safetyViolations.join('; ')}`);
   }
 
-  // Evaluate rules metadata from dist (or directly from the freshly bundled safe rulesCode)
-  // so non-2-player games without pre-built dist/ still declare accurate minPlayers/maxPlayers.
+  // Always derive rules metadata from the freshly bundled AND safety-scanned rulesCode
+  // (never from an un-scanned or potentially stale rules/dist/index.js).
   let minPlayers = options.minPlayers !== undefined ? Number(options.minPlayers) : undefined;
   let maxPlayers = options.maxPlayers !== undefined ? Number(options.maxPlayers) : undefined;
   let playtestScenarios = options.playtestScenarios;
   if (minPlayers === undefined || maxPlayers === undefined || playtestScenarios === undefined) {
-    const rulesDist = path.join(rulesDir, 'dist/index.js');
-    if (await pathExists(rulesDist)) {
-      const mod = await import(pathToFileURL(rulesDist).href);
-      const def = Object.values(mod).find(
-        (v) => v && typeof v === 'object' && typeof v.createInitialState === 'function',
-      );
-      if (def) {
-        if (minPlayers === undefined) minPlayers = def.minPlayers;
-        if (maxPlayers === undefined) maxPlayers = def.maxPlayers;
-      }
-      if (playtestScenarios === undefined) {
-        const scenarios = Object.values(mod).find(
-          (v) => Array.isArray(v) && v.length > 0 && v[0] && typeof v[0].scenarioId === 'string',
-        );
-        if (scenarios) {
-          playtestScenarios = scenarios.map((s) => ({
-            scenarioId: s.scenarioId,
-            family: s.family,
-            title: s.title,
-            description: s.description,
-          }));
-        }
-      }
-    }
-  }
-  if (minPlayers === undefined || maxPlayers === undefined) {
     const dataUrl = `data:text/javascript;base64,${Buffer.from(rulesCode, 'utf8').toString('base64')}`;
     const bundledNs = await import(dataUrl);
     const bundledDef = bundledNs.gameDefinition ?? bundledNs.default;
@@ -227,6 +294,9 @@ export async function packGameMod(options) {
       if (maxPlayers === undefined && typeof bundledDef.maxPlayers === 'number') {
         maxPlayers = bundledDef.maxPlayers;
       }
+    }
+    if (playtestScenarios === undefined && Array.isArray(bundledNs.playtestScenarios)) {
+      playtestScenarios = bundledNs.playtestScenarios;
     }
   }
   if (!Number.isInteger(minPlayers) || !Number.isInteger(maxPlayers)) {
@@ -246,6 +316,8 @@ export async function packGameMod(options) {
   if (protoEntry) {
     files['client/prototype.mjs'] = await bundleVirtualEsm(esbuild, {
       label: 'client/prototype.mjs',
+      gameDir,
+      gameId,
       resolveDir: protoDir,
       platform: 'browser',
       contents: buildMountWrapperCode(
@@ -262,6 +334,8 @@ export async function packGameMod(options) {
     if (appEntry) {
       files['client/app.mjs'] = await bundleVirtualEsm(esbuild, {
         label: 'client/app.mjs',
+        gameDir,
+        gameId,
         resolveDir: appDir,
         platform: 'browser',
         contents: buildMountWrapperCode(
@@ -274,22 +348,24 @@ export async function packGameMod(options) {
     }
 
     const assetsEntry = await resolvePackageEntry(assetsDir);
-    if (assetsEntry) {
-      const assetsEntrySource = await fs.readFile(assetsEntry, 'utf8');
-      if (/mount[A-Za-z0-9_]*SlotPreview/.test(assetsEntrySource)) {
-        const previewCode = await bundleVirtualEsm(esbuild, {
-          label: 'client/preview.mjs',
-          resolveDir: assetsDir,
-          platform: 'browser',
-          contents: buildMountWrapperCode(
-            `./${path.relative(assetsDir, assetsEntry).replace(/\\/g, '/')}`,
-            'mountSlotPreview',
-            '^mount.*SlotPreview$',
-          ),
-        });
-        files['client/preview.mjs'] = previewCode;
-        entries.preview = 'client/preview.mjs';
-      }
+    if (
+      assetsEntry &&
+      (await hasExportMatching(esbuild, assetsEntry, gameDir, gameId, /^mount[A-Za-z0-9_]*SlotPreview$/))
+    ) {
+      const previewCode = await bundleVirtualEsm(esbuild, {
+        label: 'client/preview.mjs',
+        gameDir,
+        gameId,
+        resolveDir: assetsDir,
+        platform: 'browser',
+        contents: buildMountWrapperCode(
+          `./${path.relative(assetsDir, assetsEntry).replace(/\\/g, '/')}`,
+          'mountSlotPreview',
+          '^mount.*SlotPreview$',
+        ),
+      });
+      files['client/preview.mjs'] = previewCode;
+      entries.preview = 'client/preview.mjs';
     }
   }
 
@@ -317,6 +393,11 @@ export async function packGameMod(options) {
     entries,
     files,
   });
+
+  const verified = await assetKit.decodeAndVerifyTgmMod(bytes);
+  if (verified.archiveSha256 !== mod.archiveSha256) {
+    throw new Error('Packed .tgm archive failed round-trip SHA-256 verification');
+  }
 
   if (options.outPath) {
     const outAbs = path.resolve(options.outPath);

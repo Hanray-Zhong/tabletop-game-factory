@@ -102,6 +102,23 @@
 3. **原始链接与查询词严格私有**：所有联网查询词（`query`）与外部链接（`url`）仅允许写入已 `.gitignore` 的 `data/pipeline/<game-id>/web-research.local.json`，**严禁**写入 `games/<uuid>/approval/phase-a-review.md` 或任何可入库文件（防止 URL 路径泄露商业游戏名）。
 4. **审批门 #1 人工逐条签字**：所有联网补录条目必须以去主题化中性中文摘要（不含任何 URL 与原版专有名词）、来源权威级别（`official_faq_errata` / `community_ruling` / `third_party_cardlist`）与置信度呈现于 `approval/phase-a-review.md` 第 7 节，经审批门 #1 人工确认后方可锁定进入阶段 B。
 
+### 3.4 双轨合规模式（`public-1a` / `private-mod`）、`pack-mod` 与私有游戏仓
+
+为在永久守住公开平台仓 1A 红线的同时消除私有桌游术语晦涩痛点，M3 演进引入双轨合规档位与 `.tgm` Mod 运行期装配：
+
+| 检查项 | `public-1a`（公开平台仓强制默认） | `private-mod`（独立私有游戏 Monorepo） |
+| :--- | :--- | :--- |
+| `gameId` 命名 | 强制 RFC 4122 UUID v4（带 `--input-dir` 时硬校验） | 允许语义化 kebab-case（或 UUID） |
+| 文本与名称 | 强制中性代号 + 专有名词词表硬拦截 | 放行正式中文译名与简明机制描述（跳过专有名词拦截，仍建议保留 `StringResolver` 键） |
+| 占位图与色系 | 抽象几何占位 | 允许贴合主题的程序化矢量剪影与生态色系 |
+| 官方图片 / PDF / 3D 模型 / 音频 / `inputs/` / `*.local.*` / `*.tgp` / `*.tgm` | **绝对禁止入库（硬拦截）** | **绝对禁止入库（硬拦截）** |
+| 原书超长原文 n-gram 抄录 | 硬拦截（`error`） | 降级为告警（`warning`），仍严禁入库原书 PDF/扫描图 |
+| 交付与加载方式 | 基准样板内置于平台仓 | `tgf-pipeline pack-mod --game <id>` 产出 `.tgm` 热导入平台货架 |
+
+- **防降级与公开仓保护**：`profile` 持久化于 `games/<id>/.pipeline-state.json`（禁止直接手改）。在含 `packages/portal` + `packages/server` 的公开平台仓中，CLI 硬拒绝 `init --profile private-mod` 与 `check-copyright --profile private-mod`，且任何仓库均禁止将已持久化的 `public-1a` 降级为 `private-mod`。
+- **私有游戏 Monorepo 脚手架**：执行 `uv run --project pipeline/cli tgf-pipeline init-private-repo --target <dir> --platform-root .` 可一键初始化独立私有仓（自动生成 `.gitignore`、`.tgf-repo.json`、`pnpm-workspace.yaml`、`package.json`、`tsconfig.base.json`、`AGENTS.md` 与 `scripts/check-clause-coverage.mjs`）。
+- **`.tgm` 一键打包与双重验证**：执行 `uv run --project pipeline/cli tgf-pipeline pack-mod --game <id> [--prototype-only] [--version <semver>]` 时，CLI 依次校验审批锁（C1 须过 Gate #1，完整 `app.mjs` 须过 Gate #2）、运行合规检查、调用 `scripts/pack-mod.mjs` 打包并扫描 `server/rules.mjs` 静态安全红线，再由 Python 侧独立复核 ZIP 路径、SHA-256、Profile 一致性与零二进制媒体，最终产出至已忽略的 `data/mods/<gameId>-v<version>.tgm`。
+
 ---
 
 ## 4. 状态机、双审批锁与硬熔断规范
@@ -110,6 +127,7 @@
   ```json
   {
     "gameId": "example-game",
+    "profile": "public-1a",
     "phase": "B",
     "gate1": { "approved": true, "approvedAt": "...", "specHash": "sha256:..." },
     "gate2": { "approved": false, "approvedAt": null, "prototypeHash": null },

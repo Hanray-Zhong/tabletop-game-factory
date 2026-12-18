@@ -8,6 +8,8 @@ const FORBIDDEN_STAGE_PATTERNS = [
   { label: '.worktrees/', re: /(?:^|[\s'"=/])\.worktrees(?:\/|\s|['"]|$)/ },
   { label: '*.local.*', re: /[a-zA-Z0-9_.*-]*\.local\.[a-zA-Z0-9_-]+/ },
   { label: '*.sqlite', re: /\.sqlite\b/i },
+  { label: '*.tgp', re: /\.tgp\b/i },
+  { label: '*.tgm', re: /\.tgm\b/i },
 ];
 
 const SHORT_FORCE_FLAG_RE = /^-[a-zA-Z]*f[a-zA-Z]*$/;
@@ -286,7 +288,7 @@ function evaluateGitCommand(subcommand, args) {
       if (match) {
         return {
           decision: 'deny',
-          reason: `Forbidden git add target (${match.label}): private inputs/, data/, .worktrees/, *.local.*, and *.sqlite files must never be staged.`,
+          reason: `Forbidden git add target (${match.label}): private inputs/, data/, .worktrees/, *.local.*, *.sqlite, *.tgp, and *.tgm files must never be staged.`,
         };
       }
     }

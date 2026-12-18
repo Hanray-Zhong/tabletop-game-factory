@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 
-const BINARY_ASSET_RE = /\.(png|jpe?g|webp|gif|pdf|glb|gltf|hdr|exr)$/i;
+const BINARY_ASSET_RE = /\.(png|jpe?g|webp|gif|tiff?|pdf|glb|gltf|hdr|exr|mp3|wav|ogg|tgp|tgm)$/i;
 const PROTECTED_TREE_RE = /(?:^|\/)(games|packages)\//i;
 const SOURCE_DIR_RE = /(?:^|\/)(games|packages)\/.*\/src\//i;
 const HANDWRITTEN_SOURCE_RE =

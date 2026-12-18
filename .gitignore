@@ -6,6 +6,8 @@ data/
 .worktrees/
 *.local.*
 *.sqlite
+*.tgp
+*.tgm
 test-results/
 playwright-report/
 .superpowers/
