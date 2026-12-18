@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import type { PackStorage } from '@factory/asset-kit';
+import type { ModStorage, PackStorage } from '@factory/asset-kit';
 import {
   Link,
   MemoryRouter,
@@ -16,6 +16,8 @@ import { GameRoute } from './GameRoute.js';
 import { DiagnosticsProvider } from './diagnostics/DiagnosticsContext.js';
 import type { ClientDiagnosticsCollector } from './diagnostics/client-diagnostics.js';
 import { portalI18n } from './locales/zh-CN.js';
+import { ModProvider, useMods } from './mods/ModContext.js';
+import type { DynamicModuleImporter } from './mods/mod-loader.js';
 import { PrototypeRoute } from './PrototypeRoute.js';
 import { RoomLobbyPage } from './RoomLobbyPage.js';
 import { ShelfPage } from './ShelfPage.js';
@@ -25,6 +27,8 @@ import { PORTAL_GAMES, type PortalGameEntry } from './game-registry.js';
 export interface AppProps {
   games?: readonly PortalGameEntry[];
   storage?: PackStorage;
+  modStorage?: ModStorage;
+  importModModule?: DynamicModuleImporter;
   serverWsUrl?: string;
   fetchImpl?: typeof fetch;
   initialEntries?: string[];
@@ -34,7 +38,6 @@ export interface AppProps {
 }
 
 interface PortalShellProps {
-  games: readonly PortalGameEntry[];
   storage: PackStorage;
   usesRemoteLocalDirStorage: boolean;
   serverWsUrl?: string;
@@ -43,13 +46,13 @@ interface PortalShellProps {
 }
 
 const PortalShell: React.FC<PortalShellProps> = ({
-  games,
   storage,
   usesRemoteLocalDirStorage,
   serverWsUrl,
   packRefreshKey,
   onPackChanged,
 }) => {
+  const { mergedGames: games } = useMods();
   const isGameRoute = Boolean(useMatch('/games/:gameId'));
 
   const navLinkClass = ({ isActive }: { isActive: boolean }): string =>
@@ -185,6 +188,8 @@ const PortalShell: React.FC<PortalShellProps> = ({
 export const App: React.FC<AppProps> = ({
   games = PORTAL_GAMES,
   storage,
+  modStorage,
+  importModModule,
   serverWsUrl,
   fetchImpl,
   initialEntries,
@@ -211,14 +216,21 @@ export const App: React.FC<AppProps> = ({
       playtestScenariosEnabled={playtestScenariosEnabled}
     >
       <AuthProvider fetchImpl={fetchImpl} onSessionChanged={bumpPackRefresh}>
-        <PortalShell
-          games={games}
-          storage={resolvedStorage}
-          usesRemoteLocalDirStorage={usesRemoteLocalDirStorage}
-          serverWsUrl={serverWsUrl}
-          packRefreshKey={packRefreshKey}
-          onPackChanged={bumpPackRefresh}
-        />
+        <ModProvider
+          builtInGames={games}
+          fetchImpl={fetchImpl}
+          hostname={hostname}
+          modStorage={modStorage}
+          importModModule={importModModule}
+        >
+          <PortalShell
+            storage={resolvedStorage}
+            usesRemoteLocalDirStorage={usesRemoteLocalDirStorage}
+            serverWsUrl={serverWsUrl}
+            packRefreshKey={packRefreshKey}
+            onPackChanged={bumpPackRefresh}
+          />
+        </ModProvider>
       </AuthProvider>
     </DiagnosticsProvider>
   );

@@ -13,6 +13,7 @@ export interface PortalUserProfile {
   username: string;
   nickname: string;
   localPacksDir: string | null;
+  localModsDir?: string | null;
   activePacks: Record<string, string>;
 }
 
@@ -25,6 +26,7 @@ export interface AuthCredentialsInput {
 export interface ProfilePatchInput {
   nickname?: string;
   localPacksDir?: string | null;
+  localModsDir?: string | null;
 }
 
 export interface AuthContextValue {

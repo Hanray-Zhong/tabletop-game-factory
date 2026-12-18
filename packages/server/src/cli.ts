@@ -45,6 +45,7 @@ export async function startCliServer(options: CliStartOptions = {}): Promise<Fac
   const host = env.HOST || '127.0.0.1';
   const staticDir = resolveStaticDir(env.STATIC_DIR);
   const dbPath = resolveDefaultDbPath(env.DATA_DIR, env.DB_PATH);
+  const modsDir = env.MODS_DIR?.trim() || undefined;
   const loggerOptions = resolveServerLoggerOptions({ dbPath, env });
   const playtestScenariosEnabled = resolvePlaytestScenariosEnabled(undefined, env);
 
@@ -52,6 +53,7 @@ export async function startCliServer(options: CliStartOptions = {}): Promise<Fac
     registry: createDefaultGameRegistry(),
     staticDir,
     dbPath,
+    modsDir,
     port,
     host,
     logsDir: loggerOptions.logsDir,

@@ -115,3 +115,48 @@ export {
   type PrototypeHostContext,
   type SlotPreviewContext,
 } from './host.js';
+
+export {
+  PLATFORM_SDK_VERSION,
+  TGM_MANIFEST_PATH,
+  TgmEntriesSchema,
+  TgmFileDigestSchema,
+  TgmManifestSchema,
+  TgmPlaytestScenarioRefSchema,
+  TgmPublicSummarySchema,
+  TgmPublicSummarySectionSchema,
+  TgmRendererKindSchema,
+  TgmValidationError,
+  isForbiddenTgmMediaPath,
+  isReservedModGameId,
+  isSafeTgmFilePath,
+  isSdkVersionCompatible,
+  type InstalledModSummary,
+  type ModStorage,
+  type ModStorageKind,
+  type TgmEntries,
+  type TgmFileDigest,
+  type TgmManifest,
+  type TgmModProfile,
+  type TgmPublicSummary,
+  type TgmValidationErrorCode,
+} from './tgm-schema.js';
+
+export {
+  DEFAULT_MAX_TGM_ARCHIVE_BYTES,
+  DEFAULT_MAX_TGM_ENTRIES,
+  DEFAULT_MAX_TGM_UNCOMPRESSED_BYTES,
+  createTgmModArchive,
+  decodeAndVerifyTgmMod,
+  encodeTgmMod,
+  scanRulesModuleSafety,
+  type CreateTgmModInput,
+  type DecodeTgmOptions,
+  type TgmModData,
+} from './tgm.js';
+
+export {
+  createMemoryModStorage,
+  createOpfsModStorage,
+  type OpfsModStorageOptions,
+} from './opfs-mod-storage.js';

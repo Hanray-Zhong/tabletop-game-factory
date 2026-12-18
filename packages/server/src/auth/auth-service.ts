@@ -9,6 +9,7 @@ export interface UserProfile {
   username: string;
   nickname: string;
   localPacksDir: string | null;
+  localModsDir: string | null;
   activePacks: Record<string, string>;
 }
 
@@ -31,6 +32,7 @@ interface DbUserRow {
   password_salt: string;
   nickname: string;
   local_packs_dir: string | null;
+  local_mods_dir: string | null;
 }
 
 interface DbSessionRow {
@@ -57,6 +59,7 @@ function verifyPasswordHash(password: string, saltHex: string, expectedHashHex: 
 
 function resolveAndPrepareLocalDir(
   rawDir: string,
+  fieldLabel = 'localPacksDir',
 ): { ok: true; realDir: string } | { ok: false; status: number; code: string; message: string } {
   const trimmed = rawDir.trim();
   if (!trimmed || trimmed.includes('\0')) {
@@ -64,7 +67,7 @@ function resolveAndPrepareLocalDir(
       ok: false,
       status: 400,
       code: 'INVALID_LOCAL_DIR',
-      message: 'localPacksDir must be a non-empty valid path',
+      message: `${fieldLabel} must be a non-empty valid path`,
     };
   }
 
@@ -80,7 +83,7 @@ function resolveAndPrepareLocalDir(
       ok: false,
       status: 400,
       code: 'INVALID_LOCAL_DIR',
-      message: 'localPacksDir must be an absolute path (or start with ~/)',
+      message: `${fieldLabel} must be an absolute path (or start with ~/)`,
     };
   }
 
@@ -93,7 +96,7 @@ function resolveAndPrepareLocalDir(
         ok: false,
         status: 400,
         code: 'INVALID_LOCAL_DIR',
-        message: 'localPacksDir must point to a directory',
+        message: `${fieldLabel} must point to a directory`,
       };
     }
     fs.accessSync(normalized, fs.constants.R_OK | fs.constants.W_OK);
@@ -105,7 +108,7 @@ function resolveAndPrepareLocalDir(
       ok: false,
       status: 400,
       code: 'INVALID_LOCAL_DIR',
-      message: `Cannot prepare writable localPacksDir: ${detail}`,
+      message: `Cannot prepare writable ${fieldLabel}: ${detail}`,
     };
   }
 }
@@ -137,6 +140,7 @@ export class AuthService {
       username: String(row.username),
       nickname: String(row.nickname),
       localPacksDir: row.local_packs_dir === null ? null : String(row.local_packs_dir),
+      localModsDir: row.local_mods_dir === null ? null : String(row.local_mods_dir),
       activePacks: this.loadActivePacksMap(String(row.id)),
     };
   }
@@ -216,8 +220,8 @@ export class AuthService {
 
     this.db
       .prepare(
-        `INSERT INTO users (id, username, password_hash, password_salt, nickname, local_packs_dir, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, NULL, ?, ?)`,
+        `INSERT INTO users (id, username, password_hash, password_salt, nickname, local_packs_dir, local_mods_dir, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, ?)`,
       )
       .run(id, input.username, passwordHash, salt, nickname, nowIso, nowIso);
 
@@ -227,6 +231,7 @@ export class AuthService {
       username: input.username,
       nickname,
       localPacksDir: null,
+      localModsDir: null,
       activePacks: {},
     };
     return { ok: true, data: profile, sessionToken };
@@ -244,7 +249,7 @@ export class AuthService {
 
     const row = this.db
       .prepare(
-        'SELECT id, username, password_hash, password_salt, nickname, local_packs_dir FROM users WHERE username = ?',
+        'SELECT id, username, password_hash, password_salt, nickname, local_packs_dir, local_mods_dir FROM users WHERE username = ?',
       )
       .get(input.username) as unknown as DbUserRow | undefined;
 
@@ -294,7 +299,7 @@ export class AuthService {
 
     const userRow = this.db
       .prepare(
-        'SELECT id, username, password_hash, password_salt, nickname, local_packs_dir FROM users WHERE id = ?',
+        'SELECT id, username, password_hash, password_salt, nickname, local_packs_dir, local_mods_dir FROM users WHERE id = ?',
       )
       .get(String(session.user_id)) as unknown as DbUserRow | undefined;
     if (!userRow) return null;
@@ -304,7 +309,7 @@ export class AuthService {
   getUserById(userId: string): UserProfile | null {
     const userRow = this.db
       .prepare(
-        'SELECT id, username, password_hash, password_salt, nickname, local_packs_dir FROM users WHERE id = ?',
+        'SELECT id, username, password_hash, password_salt, nickname, local_packs_dir, local_mods_dir FROM users WHERE id = ?',
       )
       .get(userId) as unknown as DbUserRow | undefined;
     return userRow ? this.toUserProfile(userRow) : null;
@@ -312,7 +317,7 @@ export class AuthService {
 
   updateProfile(
     userId: string,
-    input: { nickname?: unknown; localPacksDir?: unknown },
+    input: { nickname?: unknown; localPacksDir?: unknown; localModsDir?: unknown },
     isLoopback: boolean,
   ): AuthActionResult<UserProfile> {
     const current = this.getUserById(userId);
@@ -339,17 +344,17 @@ export class AuthService {
 
     let nextLocalDir = current.localPacksDir;
     if (input.localPacksDir !== undefined) {
+      if (!isLoopback) {
+        return {
+          ok: false,
+          status: 403,
+          code: 'LOOPBACK_ONLY',
+          message: 'Configuring localPacksDir is only permitted from loopback connections',
+        };
+      }
       if (input.localPacksDir === null) {
         nextLocalDir = null;
       } else if (typeof input.localPacksDir === 'string') {
-        if (!isLoopback) {
-          return {
-            ok: false,
-            status: 403,
-            code: 'LOOPBACK_ONLY',
-            message: 'Configuring localPacksDir is only permitted from loopback connections',
-          };
-        }
         const prepared = resolveAndPrepareLocalDir(input.localPacksDir);
         if (!prepared.ok) {
           return prepared;
@@ -365,10 +370,40 @@ export class AuthService {
       }
     }
 
+    let nextLocalModsDir = current.localModsDir;
+    if (input.localModsDir !== undefined) {
+      if (!isLoopback) {
+        return {
+          ok: false,
+          status: 403,
+          code: 'LOOPBACK_ONLY',
+          message: 'Configuring localModsDir is only permitted from loopback connections',
+        };
+      }
+      if (input.localModsDir === null) {
+        nextLocalModsDir = null;
+      } else if (typeof input.localModsDir === 'string') {
+        const prepared = resolveAndPrepareLocalDir(input.localModsDir, 'localModsDir');
+        if (!prepared.ok) {
+          return prepared;
+        }
+        nextLocalModsDir = prepared.realDir;
+      } else {
+        return {
+          ok: false,
+          status: 400,
+          code: 'INVALID_LOCAL_DIR',
+          message: 'localModsDir must be a string path or null',
+        };
+      }
+    }
+
     const updatedAt = new Date().toISOString();
     this.db
-      .prepare('UPDATE users SET nickname = ?, local_packs_dir = ?, updated_at = ? WHERE id = ?')
-      .run(nextNickname, nextLocalDir, updatedAt, userId);
+      .prepare(
+        'UPDATE users SET nickname = ?, local_packs_dir = ?, local_mods_dir = ?, updated_at = ? WHERE id = ?',
+      )
+      .run(nextNickname, nextLocalDir, nextLocalModsDir, updatedAt, userId);
 
     const updated = this.getUserById(userId);
     if (!updated) {

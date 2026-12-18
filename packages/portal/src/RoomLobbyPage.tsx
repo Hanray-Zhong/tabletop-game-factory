@@ -4,6 +4,7 @@ import { useAuth } from './AuthContext.js';
 import {
   PORTAL_GAMES,
   getPortalGame,
+  isOnlinePlayableGame,
   isPlayableAppGame,
   type PortalGameEntry,
 } from './game-registry.js';
@@ -20,7 +21,7 @@ export const RoomLobbyPage: React.FC<RoomLobbyPageProps> = ({
   games = PORTAL_GAMES,
   serverWsUrl,
 }) => {
-  const playableGames = useMemo(() => games.filter((g) => isPlayableAppGame(g)), [games]);
+  const playableGames = useMemo(() => games.filter((g) => isOnlinePlayableGame(g)), [games]);
   const { user } = useAuth();
   const { roomCode: paramRoomCode } = useParams<{ roomCode?: string }>();
   const [searchParams] = useSearchParams();

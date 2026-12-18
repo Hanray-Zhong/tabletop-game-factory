@@ -27,7 +27,15 @@ export {
   createDefaultGameRegistry,
   createGameRegistry,
   type ErasedGameDefinition,
+  type RegisterGameOptions,
 } from './registry.js';
+
+export {
+  ModManager,
+  type ModClientEntryKey,
+  type ModManagerOptions,
+} from './mods/mod-manager.js';
+export { ModsHttpError } from './mods/mod-fs.js';
 
 export {
   RoomManager,

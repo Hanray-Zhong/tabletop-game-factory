@@ -179,6 +179,30 @@ export function logLocalPacksEvent(
   });
 }
 
+export function logModsEvent(
+  logger: JsonlLogger | undefined,
+  info: {
+    event: 'mods.import' | 'mods.delete' | 'mods.rescan' | 'mods.error';
+    requestId: string;
+    level?: DiagnosticLogLevel;
+    gameId?: string;
+    errorCode?: string;
+    message: string;
+    meta?: Record<string, unknown>;
+  },
+): void {
+  if (!logger) return;
+  logger.logServer({
+    level: info.level ?? (info.event === 'mods.error' ? 'warn' : 'info'),
+    event: info.event,
+    message: info.message,
+    requestId: info.requestId,
+    gameId: info.gameId,
+    errorCode: info.errorCode,
+    meta: info.meta,
+  });
+}
+
 export function logWsEvent(
   logger: JsonlLogger | undefined,
   info: {

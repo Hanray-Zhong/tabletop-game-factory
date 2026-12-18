@@ -19,6 +19,8 @@ export interface AuthRouteContext {
   resolveRemoteAddress: (req: IncomingMessage) => string | undefined;
   logger?: JsonlLogger;
   requestId?: string;
+  onLocalModsDirChanged?: (nextDir: string | null) => Promise<void>;
+  onLoopbackLogout?: () => Promise<void>;
 }
 
 function asObjectRecord(value: unknown): Record<string, unknown> | null {
@@ -193,7 +195,11 @@ export async function handleAuthRoutes(
           return true;
         }
         const token = extractSessionToken(req);
+        const loggedOutUser = token ? ctx.authService.getUserBySessionToken(token) : null;
         ctx.authService.logout(token);
+        if (loggedOutUser && isLoopbackAddress(ctx.resolveRemoteAddress(req)) && ctx.onLoopbackLogout) {
+          await ctx.onLoopbackLogout();
+        }
         logAuthEvent(ctx.logger, {
           event: 'auth.logout',
           requestId,
@@ -247,6 +253,7 @@ export async function handleAuthRoutes(
         {
           nickname: rawBody.nickname,
           localPacksDir: rawBody.localPacksDir,
+          localModsDir: rawBody.localModsDir,
         },
         isLoopback,
       );
@@ -260,6 +267,9 @@ export async function handleAuthRoutes(
         });
         sendJsonError(res, updated.status, updated.code, updated.message);
         return true;
+      }
+      if (isLoopback && rawBody.localModsDir !== undefined && ctx.onLocalModsDirChanged) {
+        await ctx.onLocalModsDirChanged(updated.data.localModsDir);
       }
       sendJson(res, 200, { user: updated.data });
       return true;
