@@ -22,6 +22,7 @@ import {
   type PortalGameEntry,
 } from './game-registry.js';
 import { portalI18n } from './locales/zh-CN.js';
+import { useMods } from './mods/ModContext.js';
 import { buildPortalWsUrl } from './room-lobby-protocol.js';
 
 export interface GameRouteProps {
@@ -68,6 +69,7 @@ export const GameRoute: React.FC<GameRouteProps> = ({
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const { user, loading: authLoading, openAuthModal, updateProfile } = useAuth();
+  const { loading: modsLoading } = useMods();
   const diagnosticsCtx = useDiagnostics();
 
   const game = resolveGame ? resolveGame(gameId) : getPortalGame(gameId, games);
@@ -377,6 +379,13 @@ export const GameRoute: React.FC<GameRouteProps> = ({
     onPackChanged(game?.gameId ?? '', null);
   };
 
+  if (!game && modsLoading) {
+    return (
+      <div data-testid="mod-route-loading" className="flex h-screen w-screen items-center justify-center bg-slate-950 text-sm text-slate-300">
+        {portalI18n.t('modRouteLoading')}
+      </div>
+    );
+  }
   if (!game) {
     return (
       <div className="flex h-screen w-screen items-center justify-center overflow-hidden bg-slate-950 p-6 text-slate-200">

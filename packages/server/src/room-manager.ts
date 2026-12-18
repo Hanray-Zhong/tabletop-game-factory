@@ -62,6 +62,15 @@ export class RoomManager {
     this.maxRoomCodeAttempts = options.maxRoomCodeAttempts ?? DEFAULT_MAX_ROOM_CODE_ATTEMPTS;
   }
 
+  hasActiveRoomForGame(gameId: string): boolean {
+    for (const room of this.rooms.values()) {
+      if (room.gameId === gameId && (room.status === 'WAITING' || room.status === 'PLAYING')) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private generateUniqueRoomCode(): string | null {
     for (let attempt = 0; attempt < this.maxRoomCodeAttempts; attempt += 1) {
       let code = '';
@@ -312,6 +321,14 @@ export class RoomManager {
         error: makeError('GAME_NOT_SELECTED', 'No game has been selected for this room'),
       };
     }
+    const latestDef = this.registry.get(room.gameId);
+    if (!latestDef) {
+      return {
+        ok: false,
+        error: makeError('UNKNOWN_GAME', `Game "${room.gameId}" is no longer registered`),
+      };
+    }
+    room.def = latestDef;
     if (room.seats.length < room.def.minPlayers || room.seats.length > room.def.maxPlayers) {
       return {
         ok: false,

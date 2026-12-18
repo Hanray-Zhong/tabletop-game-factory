@@ -66,6 +66,35 @@ export const portalI18n = createI18n('zh-CN', {
   shelfManageAssetsBtn: '管理资源',
   shelfPrototypeOnlyBadge: '原型开发中（C1）',
   shelfEmptyHint: '当前尚未注册任何桌游适配器。',
+  shelfImportModBtn: '导入游戏 Mod（.tgm）',
+  shelfImportModBusy: '正在校验并导入 Mod…',
+  shelfModBadge: 'Mod v{version}',
+  shelfModLocalSoloBadge: '浏览器本地单人',
+  shelfUninstallModBtn: '卸载 Mod',
+  shelfModOnlineDisabledTitle: '浏览器本地导入的 Mod 仅支持单人开玩；联机需部署于本机或受信任服务端。',
+  shelfModInstalledStatus: '已导入游戏 Mod「{title}」（v{version}），已同步至货架与资源中心。',
+  shelfModUpgradedStatus: '已热升级游戏 Mod「{title}」至 v{version}，原有美术资源包自动延续生效。',
+  shelfModUninstalledStatus: '已卸载游戏 Mod「{gameId}」。',
+  shelfModRescannedStatus: '已重新扫描本机 Mod 目录，当前加载 {count} 款游戏 Mod。',
+  shelfModLoginRequired: '本机导入或管理服务端 Mod 前，请先点击右上角「登录 / 注册」。',
+  shelfModsDirLabel: '本机 Mod 目录：',
+  shelfModsDirPlaceholder: '留空使用默认 data/mods，或输入绝对路径 / ~/mods',
+  shelfModsDirSaveBtn: '保存目录并扫描',
+  shelfModsRescanBtn: '重新扫描',
+  shelfOpfsModHint: '当前为公网浏览器模式：导入的 .tgm 游戏包仅存于本机浏览器 OPFS 用于单人游玩，不会上传至服务器。',
+  modMountLoading: '正在加载 Mod 模块…',
+  modRouteLoading: '正在加载已安装的游戏 Mod 列表…',
+  modMountErrorTitle: 'Mod 动态加载失败',
+  modNoPrototypeHint: '该 Mod 未提供阶段 C1 灰盒原型，请返回货架或直接打开正式版游戏。',
+  modErrSdkIncompatible: 'Mod 声明的 SDK 版本与当前平台不兼容，请升级平台或重新打包 Mod。',
+  modErrUnsafeRules: 'Mod 规则模块包含被禁止的 Node 系统 API 或动态执行代码，已拦截。',
+  modErrForbiddenMedia: 'Mod 压缩包内包含禁止嵌入的官方媒体文件（图片/模型/PDF），请将美术资源通过 .tgp 导入。',
+  modErrBuiltInConflict: '该 gameId 与平台内置样板冲突，禁止覆盖或卸载内置游戏。',
+  modErrServerConflict: '服务端已预装同名游戏 Mod，公网模式下无需重复导入本地副本。',
+  modErrInUse: '该 Mod 仍有正在进行中的联机对局房间，请待对局结束后再卸载。',
+  modErrChecksum: 'Mod 压缩包文件完整性（SHA-256）校验失败，请重新打包或获取完整文件。',
+  modErrInvalidArchive: '无效的 .tgm Mod 压缩包格式或清单校验失败。',
+  modErrGeneric: 'Mod 操作失败，请检查文件格式与服务状态。',
 
   roomsEyebrow: '统一联机与单人房间调度',
   roomsTitle: '房间大厅',
@@ -165,5 +194,46 @@ export function translateAuthError(code: string, fallbackDetail?: string): strin
       return fallbackDetail
         ? `${portalI18n.t('authErrNetwork')}（${fallbackDetail}）`
         : portalI18n.t('authErrNetwork');
+  }
+}
+
+export function translateModError(code: string, fallbackDetail?: string): string {
+  switch (code) {
+    case 'SDK_INCOMPATIBLE':
+      return portalI18n.t('modErrSdkIncompatible');
+    case 'UNSAFE_RULES_MODULE':
+      return portalI18n.t('modErrUnsafeRules');
+    case 'FORBIDDEN_MEDIA_FILE':
+      return portalI18n.t('modErrForbiddenMedia');
+    case 'BUILTIN_GAME_CONFLICT':
+      return portalI18n.t('modErrBuiltInConflict');
+    case 'SERVER_MOD_CONFLICT':
+      return portalI18n.t('modErrServerConflict');
+    case 'MOD_IN_USE':
+      return portalI18n.t('modErrInUse');
+    case 'CHECKSUM_MISMATCH':
+    case 'SIZE_MISMATCH':
+      return portalI18n.t('modErrChecksum');
+    case 'INVALID_ZIP':
+    case 'MISSING_MANIFEST':
+    case 'MANIFEST_INVALID':
+    case 'SLOTS_INVALID':
+    case 'PATH_TRAVERSAL':
+    case 'UNDECLARED_FILE':
+    case 'MISSING_FILE':
+    case 'INVALID_RULES_EXPORT':
+      return fallbackDetail
+        ? `${portalI18n.t('modErrInvalidArchive')}（${fallbackDetail}）`
+        : portalI18n.t('modErrInvalidArchive');
+    case 'UNAUTHORIZED':
+      return portalI18n.t('shelfModLoginRequired');
+    case 'LOOPBACK_ONLY':
+      return portalI18n.t('authErrLoopbackOnly');
+    case 'FORBIDDEN_ORIGIN':
+      return portalI18n.t('authErrForbiddenOrigin');
+    default:
+      return fallbackDetail
+        ? `${portalI18n.t('modErrGeneric')}（${fallbackDetail}）`
+        : portalI18n.t('modErrGeneric');
   }
 }

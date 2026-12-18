@@ -8,6 +8,8 @@ import {
   sendJsonError,
 } from './http-helpers.js';
 import { handleLocalPacksRoutes } from './local-packs.js';
+import type { ModManager } from './mods/mod-manager.js';
+import { handleModsRoutes } from './mods/mod-routes.js';
 import {
   SlidingWindowClientLogLimiter,
   handleClientLogsRoutes,
@@ -22,6 +24,7 @@ import { serveStaticOrSpa } from './static-files.js';
 
 export interface HttpApiHandlerOptions {
   authService: AuthService;
+  modManager?: ModManager;
   staticDir?: string;
   resolveRemoteAddress: (req: IncomingMessage) => string | undefined;
   logger?: JsonlLogger;
@@ -126,10 +129,34 @@ export function createHttpRequestHandler(
             resolveRemoteAddress: options.resolveRemoteAddress,
             logger: options.logger,
             requestId,
+            onLocalModsDirChanged: options.modManager
+              ? async (nextDir) => {
+                  await options.modManager!.setModsDir(nextDir);
+                }
+              : undefined,
+            onLoopbackLogout: options.modManager
+              ? async () => {
+                  await options.modManager!.setModsDir(null);
+                }
+              : undefined,
           });
           if (handledAuth) {
             finalizeApiLog();
             return;
+          }
+
+          if (options.modManager) {
+            const handledMods = await handleModsRoutes(segments, searchParams, req, res, {
+              modManager: options.modManager,
+              authService: options.authService,
+              resolveRemoteAddress: options.resolveRemoteAddress,
+              logger: options.logger,
+              requestId,
+            });
+            if (handledMods) {
+              finalizeApiLog();
+              return;
+            }
           }
 
           const handledLocalPacks = await handleLocalPacksRoutes(

@@ -27,6 +27,7 @@ function toCoreDiagnosticLogEntry(entry: HostDiagnosticLogEntry): DiagnosticLogE
 }
 
 export interface BuildDiagnosticsParams {
+  gameId?: string;
   diagnostics?: ClientDiagnosticsHandle;
   mode: 'solo' | 'online';
   roomCode?: string | null;
@@ -55,7 +56,7 @@ export function buildReferenceDuelDiagnosticsJson(params: BuildDiagnosticsParams
   const recentLogs = params.diagnostics?.getRecentLogs() ?? [];
   const bundle = exportDiagnosticsBundle<ReferenceDuelAction>({
     clientSessionId: params.diagnostics?.clientSessionId ?? 'cs_local_standalone',
-    gameId: 'reference-duel',
+    gameId: params.gameId ?? 'reference-duel',
     mode: params.mode,
     roomCode: params.mode === 'online' ? (params.roomCode ?? null) : null,
     scenarioId: params.mode === 'solo' ? (params.scenarioId ?? null) : null,

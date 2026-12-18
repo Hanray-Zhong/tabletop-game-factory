@@ -11,6 +11,7 @@ import { useDiagnostics } from './diagnostics/DiagnosticsContext.js';
 import { useGatedPlaytestScenarioId } from './diagnostics/playtest-gate.js';
 import { PORTAL_GAMES, getPortalGame, type PortalGameEntry } from './game-registry.js';
 import { portalI18n } from './locales/zh-CN.js';
+import { useMods } from './mods/ModContext.js';
 
 export interface PrototypeRouteProps {
   games?: readonly PortalGameEntry[];
@@ -42,6 +43,7 @@ export const PrototypeRoute: React.FC<PrototypeRouteProps> = ({
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const diagnosticsCtx = useDiagnostics();
+  const { loading: modsLoading } = useMods();
   const game = resolveGame ? resolveGame(gameId) : getPortalGame(gameId, games);
 
   const diagnostics = propDiagnostics ?? diagnosticsCtx.diagnostics ?? undefined;
@@ -153,6 +155,13 @@ export const PrototypeRoute: React.FC<PrototypeRouteProps> = ({
     };
   }, [game, mountPrototypeFn, stringResolver, diagnostics, playtestScenarioId, handleExitToShelf]);
 
+  if (!game && modsLoading) {
+    return (
+      <div data-testid="mod-route-loading" className="mx-auto max-w-3xl px-4 py-10 text-center text-sm text-slate-300">
+        {portalI18n.t('modRouteLoading')}
+      </div>
+    );
+  }
   if (!game) {
     return (
       <div className="mx-auto max-w-3xl px-4 py-10">

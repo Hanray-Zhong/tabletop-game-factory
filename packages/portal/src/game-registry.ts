@@ -1,4 +1,9 @@
-import type { FrameworkAgnosticGameAdapter, PlaytestScenarioRef } from '@factory/asset-kit';
+import type {
+  FrameworkAgnosticGameAdapter,
+  PlaytestScenarioRef,
+  TgmModProfile,
+  TgmPublicSummary,
+} from '@factory/asset-kit';
 import type { AssetManagerGameEntry } from '@factory/asset-manager';
 import { mountReferenceDuelApp } from '@game/reference-duel-app';
 import {
@@ -16,7 +21,12 @@ import {
 export interface PortalGameEntry extends FrameworkAgnosticGameAdapter {
   minPlayers?: number;
   maxPlayers?: number;
-  publicSummary?: PublicSummaryDocument;
+  publicSummary?: PublicSummaryDocument | TgmPublicSummary;
+  isMod?: boolean;
+  modVersion?: string;
+  modProfile?: TgmModProfile;
+  modSource?: 'server' | 'opfs' | 'memory';
+  onlineCapable?: boolean;
 }
 
 const REFERENCE_DUEL_SCENARIO_REFS: readonly PlaytestScenarioRef[] =
@@ -60,6 +70,10 @@ export function toAssetManagerGames(
 
 export function isPlayableAppGame(game: PortalGameEntry | null | undefined): boolean {
   return Boolean(game?.mountApp);
+}
+
+export function isOnlinePlayableGame(game: PortalGameEntry | null | undefined): boolean {
+  return Boolean(game?.mountApp && game.onlineCapable !== false);
 }
 
 export function getPortalGame(

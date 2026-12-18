@@ -25,6 +25,7 @@ export type OnlineConnectionStatus =
   | 'ERROR';
 
 export interface UseOnlineMatchParams {
+  gameId?: string;
   enabled: boolean;
   wsUrl?: string;
   initialRoomCode?: string;
@@ -53,6 +54,7 @@ function syncBrowserRoomQuery(roomCode: string): void {
 }
 
 export function useOnlineMatch({
+  gameId = 'reference-duel',
   enabled,
   wsUrl,
   initialRoomCode,
@@ -148,7 +150,7 @@ export function useOnlineMatch({
     joinedRoomRef.current = effectiveTargetRoom;
     resetSession('CONNECTING', effectiveTargetRoom);
     if (effectiveTargetRoom) {
-      const saved = loadSavedSeat('reference-duel', effectiveTargetRoom);
+      const saved = loadSavedSeat(gameId, effectiveTargetRoom);
       setMissingSeatCredentials(!saved);
     }
 
@@ -159,7 +161,7 @@ export function useOnlineMatch({
       if (disposed || wsRef.current !== ws) return;
       setStatus('CONNECTED');
       if (effectiveTargetRoom) {
-        const saved = loadSavedSeat('reference-duel', effectiveTargetRoom);
+        const saved = loadSavedSeat(gameId, effectiveTargetRoom);
         if (saved) {
           setMissingSeatCredentials(false);
           ws.send(
@@ -187,7 +189,7 @@ export function useOnlineMatch({
           level: 'error',
           source: 'game',
           event: 'online.invalid_message',
-          gameId: 'reference-duel',
+          gameId,
           roomCode: joinedRoomRef.current || undefined,
           message: '收到无效的服务端 JSON 消息',
         });
@@ -198,7 +200,7 @@ export function useOnlineMatch({
         case 'ROOM_JOINED': {
           joinedRoomRef.current = msg.roomCode;
           const effectiveNick = nicknameRef.current.trim() || msg.playerId;
-          persistSavedSeat('reference-duel', {
+          persistSavedSeat(gameId, {
             roomCode: msg.roomCode,
             playerId: msg.playerId,
             seatToken: msg.seatToken,
@@ -252,7 +254,7 @@ export function useOnlineMatch({
             level: 'warn',
             source: 'game',
             event: 'online.action_rejected',
-            gameId: 'reference-duel',
+            gameId,
             roomCode: msg.roomCode,
             errorCode: msg.clauseId,
             message,
@@ -275,7 +277,7 @@ export function useOnlineMatch({
             level: 'error',
             source: 'game',
             event: 'online.server_error',
-            gameId: 'reference-duel',
+            gameId,
             roomCode: joinedRoomRef.current || undefined,
             errorCode: msg.code,
             message,
@@ -293,7 +295,7 @@ export function useOnlineMatch({
         level: 'error',
         source: 'game',
         event: 'online.ws_error',
-        gameId: 'reference-duel',
+        gameId,
         roomCode: joinedRoomRef.current || undefined,
         message: 'WebSocket 连接出现异常',
       });
@@ -312,7 +314,7 @@ export function useOnlineMatch({
       }
       ws.close();
     };
-  }, [enabled, targetWsUrl, effectiveTargetRoom, resetSession]);
+  }, [enabled, gameId, targetWsUrl, effectiveTargetRoom, resetSession]);
 
   const opponentDisconnected = useMemo(
     () =>

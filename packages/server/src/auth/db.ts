@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS users (
   password_salt TEXT NOT NULL,
   nickname TEXT NOT NULL,
   local_packs_dir TEXT,
+  local_mods_dir TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -86,6 +87,12 @@ export function openAuthDatabase(requestedPath?: string): AuthDatabase {
     db.exec('PRAGMA journal_mode = WAL;');
   }
   db.exec(SCHEMA_SQL);
+
+  // Idempotent migration for existing databases created before local_mods_dir was introduced.
+  const userColumns = db.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>;
+  if (!userColumns.some((col) => col.name === 'local_mods_dir')) {
+    db.exec('ALTER TABLE users ADD COLUMN local_mods_dir TEXT;');
+  }
 
   let closed = false;
   return {

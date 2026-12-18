@@ -12,6 +12,7 @@ import {
 import { JsonlLogger } from './logging/jsonl-logger.js';
 import { logWsEvent, resolveServerLoggerOptions } from './logging/server-log-helpers.js';
 import { parseClientMessage, type ServerMessage } from './protocol.js';
+import { ModManager } from './mods/mod-manager.js';
 import type { GameRegistry } from './registry.js';
 import { RoomManager } from './room-manager.js';
 import {
@@ -27,6 +28,7 @@ export interface FactoryServerOptions {
   registry: GameRegistry;
   staticDir?: string;
   dbPath?: string;
+  modsDir?: string;
   port?: number;
   host?: string;
   maxBotStepsPerTurn?: number;
@@ -46,6 +48,7 @@ export interface FactoryServer {
   port: number;
   host: string;
   roomManager: RoomManager;
+  modManager: ModManager;
   authService: AuthService;
   logger: JsonlLogger;
   dbPath: string;
@@ -97,6 +100,14 @@ export async function createFactoryServer(
     maxBotStepsPerTurn: options.maxBotStepsPerTurn,
   });
 
+  const modManager = new ModManager({
+    registry: options.registry,
+    roomManager,
+    modsDir: options.modsDir,
+    dbPath: authDb.dbPath,
+  });
+  await modManager.scanModsDir();
+
   const socketToSession = new Map<WebSocket, SocketSession>();
   const socketIds = new WeakMap<WebSocket, string>();
   const disconnectedSockets = new WeakSet<WebSocket>();
@@ -119,6 +130,7 @@ export async function createFactoryServer(
 
   const httpHandler = createHttpRequestHandler({
     authService,
+    modManager,
     staticDir: options.staticDir,
     resolveRemoteAddress,
     logger,
@@ -286,6 +298,7 @@ export async function createFactoryServer(
     });
   } catch (err) {
     authDb.close();
+    await modManager.close();
     await logger.close();
     throw err;
   }
@@ -312,6 +325,7 @@ export async function createFactoryServer(
         });
       } finally {
         authDb.close();
+        await modManager.close();
         await logger.close();
       }
     })();
@@ -324,6 +338,7 @@ export async function createFactoryServer(
     port: boundPort,
     host,
     roomManager,
+    modManager,
     authService,
     logger,
     dbPath: authDb.dbPath,

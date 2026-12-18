@@ -63,6 +63,23 @@ export function useAssetManagerState(params: {
   }, [games, initialGameId]);
 
   const [selectedGameId, setSelectedGameId] = useState<string>(defaultGameId);
+  const userSelectedGameRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    userSelectedGameRef.current = false;
+  }, [initialGameId]);
+
+  useEffect(() => {
+    if (
+      initialGameId &&
+      !userSelectedGameRef.current &&
+      selectedGameId !== initialGameId &&
+      games.some((g) => g.gameId === initialGameId)
+    ) {
+      setSelectedGameId(initialGameId);
+    }
+  }, [games, initialGameId, selectedGameId]);
+
   const currentGame = useMemo(
     () => games.find((g) => g.gameId === selectedGameId) ?? games[0] ?? null,
     [games, selectedGameId],
@@ -195,6 +212,7 @@ export function useAssetManagerState(params: {
   }, [activePack, currentGame, draftDirty, draftEntries, draftPackName, draftRenderMode, draftStrings]);
 
   const handleSelectGame = (gameId: string): void => {
+    userSelectedGameRef.current = true;
     const nextGame = games.find((g) => g.gameId === gameId) ?? null;
     setSelectedGameId(gameId);
     setSelectedSlotId(nextGame?.slots.slots[0]?.slotId ?? null);

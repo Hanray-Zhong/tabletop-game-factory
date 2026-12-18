@@ -52,6 +52,7 @@ export interface ReferenceDuelAppProps {
 }
 
 export const ReferenceDuelApp: React.FC<ReferenceDuelAppProps> = ({
+  gameId = 'reference-duel',
   mode,
   roomCode: initialRoomCode,
   nickname,
@@ -88,8 +89,9 @@ export const ReferenceDuelApp: React.FC<ReferenceDuelAppProps> = ({
   const activePackMeta =
     providedPackMeta !== undefined ? providedPackMeta : assetResolver.getActivePackMeta();
 
-  const solo = useSoloMatch(mode === 'solo', initialSeed, playtestScenarioId);
+  const solo = useSoloMatch(mode === 'solo', initialSeed, playtestScenarioId, gameId);
   const online = useOnlineMatch({
+    gameId,
     enabled: mode === 'online',
     wsUrl,
     initialRoomCode,
@@ -321,6 +323,7 @@ export const ReferenceDuelApp: React.FC<ReferenceDuelAppProps> = ({
 
   const handleExportDiagnostics = useCallback((): void => {
     const json = buildReferenceDuelDiagnosticsJson({
+      gameId,
       diagnostics,
       mode,
       roomCode: mode === 'online' ? online.roomCode || initialRoomCode || null : null,
@@ -330,7 +333,7 @@ export const ReferenceDuelApp: React.FC<ReferenceDuelAppProps> = ({
       soloReplayInput: mode === 'solo' ? solo.buildReplayInput(activePackMeta) : null,
     });
     setDiagnosticsJson(json);
-  }, [activePackMeta, diagnostics, initialRoomCode, mode, online.roomCode, solo, stageSize]);
+  }, [activePackMeta, diagnostics, gameId, initialRoomCode, mode, online.roomCode, solo, stageSize]);
 
   useEffect(() => {
     const soloWarn = localHintError ?? (mode === 'solo' ? solo.errorMsg : null);
@@ -344,11 +347,11 @@ export const ReferenceDuelApp: React.FC<ReferenceDuelAppProps> = ({
       level: 'warn',
       source: 'game',
       event: localHintError ? 'game.invalid_drop' : 'solo.action_rejected',
-      gameId: 'reference-duel',
+      gameId,
       message: soloWarn,
       meta: solo.activeScenario ? { scenarioId: solo.activeScenario.scenarioId } : undefined,
     });
-  }, [diagnostics, localHintError, mode, solo.activeScenario, solo.errorMsg]);
+  }, [diagnostics, gameId, localHintError, mode, solo.activeScenario, solo.errorMsg]);
 
   const scenarioKey = solo.activeScenario?.scenarioId ?? null;
   useEffect(() => {

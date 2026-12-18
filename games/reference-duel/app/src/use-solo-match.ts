@@ -92,6 +92,7 @@ export function useSoloMatch(
   enabled: boolean,
   initialSeed = DEFAULT_SOLO_SEED,
   playtestScenarioId?: string,
+  gameId = 'reference-duel',
 ) {
   const activeScenario = useMemo(
     () => (enabled ? getReferenceDuelPlaytestScenario(playtestScenarioId) : null),
@@ -181,14 +182,14 @@ export function useSoloMatch(
 
   const buildReplayInput = useCallback(
     (activePackMeta: ActivePackMeta | null): ExportReplayInput<ReferenceDuelAction> => ({
-      gameId: 'reference-duel',
+      gameId,
       config: SOLO_CONFIG,
       seed: solo.seed,
       actionLog: solo.actionLog,
       finalStateHash: computeStateHash(solo.gameState),
       activePackMeta,
     }),
-    [solo.actionLog, solo.gameState, solo.seed],
+    [gameId, solo.actionLog, solo.gameState, solo.seed],
   );
 
   const exportReplay = useCallback(
