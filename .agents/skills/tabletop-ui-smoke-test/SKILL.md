@@ -27,8 +27,9 @@ description: 流水线阶段 C2/D 自动启用（遵循 AGENTS.md 与 ai-workflo
   uv run --project pipeline/cli tgf-pipeline scaffold-game --game <game-id> --layer assets
   uv run --project pipeline/cli tgf-pipeline scaffold-game --game <game-id> --layer app
   ```
-- [ ] 在 `packages/portal/package.json` 补齐 `@game/<game-id>-app` 依赖、在 `packages/server/package.json` 添加 `@game/<game-id>-rules` 依赖并运行 `CI=true pnpm install --offline --no-frozen-lockfile`；
-- [ ] 在 `packages/server/src/registry.ts`（`createDefaultGameRegistry()`）注册规则引擎 `GameDefinition`（避免联机建房报 `UNKNOWN_GAME`），并在 `packages/portal/src/game-registry.ts` 补全 `mountApp` 与 `mountSlotPreview`。
+- [ ] **双端接入按合规档位区分**：
+  - `private-mod`（私有游戏 Monorepo）：无需改动公开平台仓的 `packages/portal` 或 `packages/server`；完成后通过 `tgf-pipeline --repo-root . pack-mod --game <game-id> --version <semver>` 打包产出完整 `.tgm`（含 `app.mjs`、`preview.mjs`、`rules.mjs`、`slots.json`），导入货架热升级 C1 原型并自动延续原有 `.tgp` 绑定；
+  - `public-1a`（公开平台仓基准样板）：在 `packages/portal/package.json` 补齐 `@game/<game-id>-app`、在 `packages/server/package.json` 添加 `@game/<game-id>-rules` 并运行 `CI=true pnpm install --offline --no-frozen-lockfile`，同时在 `packages/server/src/registry.ts` 与 `packages/portal/src/game-registry.ts` 补全注册。
 
 ### Step 2：实现 1B 全视口正式应用（`games/<game-id>/app/src/`）
 - [ ] 采用阶段 A 批准的 `renderingStack`（框架自由）导出 `mount<Game>App(container, ctx): MountedHandle`，单文件 `≤ 500` 物理行，严禁导入 `node:fs`、`rules/kb/**` 或静态图片/模型。
@@ -54,6 +55,10 @@ description: 流水线阶段 C2/D 自动启用（遵循 AGENTS.md 与 ai-workflo
 - [ ] 执行总门禁（`build`、`typecheck`、`eslint`、`vitest`、`playwright`、`check-copyright` 与 `validate-visual-review`）：
   ```bash
   uv run --project pipeline/cli tgf-pipeline run-gate --game <game-id> --stage C2
+  ```
+- [ ] 若为 `private-mod` 私有仓，门禁绿灯后执行一键打包校验并产出完整 `.tgm`（默认写入已忽略的 `data/mods/`）：
+  ```bash
+  uv run --project <platform>/pipeline/cli tgf-pipeline --repo-root . pack-mod --game <game-id> --version 0.2.0
   ```
 - [ ] 若 `halted: true`，立即停步呈报 `circuit-breaker-report.md`；门禁绿灯且清理全部测试进程后，先在独立 Worktree 完成阶段 C2 里程碑提交（`game(<uuid8>): deliver phase-c2 1b app and mock packs (refs #<N>)`）、勾选主 Issue 进度并将阶段 C2/D 状态标为待人工审批，再移交人工审批门 #3（提供本机 `http://127.0.0.1:3001/games/<game-id>` 入口；获显式授权时联动 [browser-playtest](../browser-playtest/SKILL.md) 复核并执行 `approve-gate3`）。
 - [ ] 阶段 D 收到故障包时运行 `ingest-bug-replay --game <game-id> --bundle <path>` 固化回归用例后跑 `run-gate --stage D` 并提交回归修复里程碑（`fix(<uuid8>): ...`）；待人工批准审批门 #3 后，工作流可自主推送非 `main` 分支、创建并合并 PR（`Closes #<N>`）、关闭关联主/子 Issue、快进同步 `main` 并清理 Worktree。

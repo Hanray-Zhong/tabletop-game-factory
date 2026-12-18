@@ -2,12 +2,49 @@
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 GAME_ID_RE = re.compile(r"\A[a-z0-9][a-z0-9-]{1,62}\Z")
 REPO_MARKERS = ("pnpm-workspace.yaml", "AGENTS.md")
+PRIVATE_REPO_CONFIG_FILE = ".tgf-repo.json"
+
+
+def _dir_is_platform_repo(candidate: Path) -> bool:
+    return (candidate / "packages" / "portal" / "package.json").is_file() and (
+        candidate / "packages" / "server" / "package.json"
+    ).is_file()
+
+
+def is_public_platform_repo(repo_root: Path) -> bool:
+    """Return True if repo_root is at or inside a public platform repo hosting portal + server."""
+    resolved = repo_root.expanduser().resolve()
+    return any(_dir_is_platform_repo(candidate) for candidate in (resolved, *resolved.parents))
+
+
+def resolve_repo_default_profile(repo_root: Path) -> Literal["public-1a", "private-mod"]:
+    """Resolve default compliance profile for a repository (public platform repo is always 1A)."""
+    resolved = repo_root.expanduser().resolve()
+    if is_public_platform_repo(resolved):
+        return "public-1a"
+    cfg_path = resolved / PRIVATE_REPO_CONFIG_FILE
+    if not cfg_path.is_file():
+        return "public-1a"
+    try:
+        parsed = json.loads(cfg_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"Invalid {PRIVATE_REPO_CONFIG_FILE}: {exc}") from exc
+    if not isinstance(parsed, dict):
+        raise ValueError(f"{PRIVATE_REPO_CONFIG_FILE} must contain a JSON object")
+    raw_profile = parsed.get("defaultProfile", "public-1a")
+    if raw_profile not in ("public-1a", "private-mod"):
+        raise ValueError(
+            f"Unsupported defaultProfile {raw_profile!r} in {PRIVATE_REPO_CONFIG_FILE}"
+        )
+    return "private-mod" if raw_profile == "private-mod" else "public-1a"
 
 
 def validate_game_id(game_id: str) -> str:

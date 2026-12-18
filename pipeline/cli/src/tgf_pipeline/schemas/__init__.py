@@ -60,6 +60,8 @@ from tgf_pipeline.schemas.review import (
     WebResearchEntry,
 )
 from tgf_pipeline.schemas.state import (
+    COMPLIANCE_PROFILES,
+    ComplianceProfile,
     FixAttempt,
     FixAttemptKind,
     FixLoopState,
@@ -76,6 +78,7 @@ from tgf_pipeline.schemas.state import (
 
 __all__ = [
     "ASSET_TYPES",
+    "COMPLIANCE_PROFILES",
     "FEATURE_IDS",
     "RENDER_MODES",
     "VETO_RULE_IDS",
@@ -87,6 +90,7 @@ __all__ = [
     "BugReplayRecord",
     "ClauseEntry",
     "ClausesFile",
+    "ComplianceProfile",
     "ComplexityAssessment",
     "DeThemeMapLocal",
     "DeThemeMappingEntry",

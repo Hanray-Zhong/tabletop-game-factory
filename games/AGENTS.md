@@ -17,12 +17,12 @@
   - 导出 `mount*App(container, ctx): MountedHandle`，严格遵守 1B 全视口接管（`100vw × 100vh`，隐藏平台顶栏，无滚动条）及 `docs/standards/game-presentation-spec.md`。
   - `handle.update(nextCtx)` 必须原地热更新资源包与房码，严禁重置牌局或断开 WebSocket；全中文界面（`zh-CN` i18n），Canvas/WebGL 舞台须配极薄透明语义交互层，支持 `full-card`（主卡面零叠字）与 `artwork-only` 双模式。
 
-## 2. 严格边界与 1A 去主题化
+## 2. 严格边界与双轨合规（公开仓 `public-1a` vs 私有 Mod 仓 `private-mod`）
 
 - 规则层严禁导入 `react`、`react-dom`、`@factory/asset-manager`、`@factory/portal` 及浏览器 DOM / `Math.random()` / `Date.now()`。
-- 应用层与原型层严禁导入 `node:fs`、`fs`、`rules/kb/**` 及任何静态图片/PDF/3D 模型文件。
-- 仓库内所有 `clauses.json`、`slots.json`、源码与测试严禁出现商业桌游/平台商标、原版卡名、派系名或原书句子；一律使用中性代号与 `{{KEY}}` 模板键。
-- 私有输入（`inputs/`）、`data/` 与本地对照/索引（`*.local.*`、`*.sqlite`）严禁引用或入库。
+- 应用层与原型层严禁导入 `node:fs`、`fs`、`rules/kb/**` 及任何静态图片/PDF/3D 模型/音频或 `.tgp`/`.tgm` 文件。
+- **本公开平台仓（`public-1a`）**：仅保留无版权基准样板 `games/reference-duel`；严禁提交任何第三方商业桌游源码或声明 `profile: "private-mod"`；`clauses.json`、`slots.json`、源码与测试一律使用中性代号与 `{{KEY}}` 模板键。
+- **独立私有游戏 Monorepo（`private-mod`）**：由 `tgf-pipeline init-private-repo` 初始化，允许语义化 `gameId`、正式中文译名与贴合主题的程序化占位，并通过 `tgf-pipeline pack-mod` 产出 `.tgm` 热导入平台货架；但官方图片/PDF/3D 模型、`inputs/`、`data/`、`*.local.*`、`*.sqlite`、`*.tgp`、`*.tgm` 仍绝对禁止入库。
 
 ## 3. 质量门禁与审批节点
 

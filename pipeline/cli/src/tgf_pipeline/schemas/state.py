@@ -13,6 +13,8 @@ from tgf_pipeline.paths import validate_game_id
 PipelinePhase = Literal["A", "B", "C1", "C2", "D"]
 GateStage = Literal["B", "C1", "C2", "D"]
 FixAttemptKind = Literal["failure", "reset"]
+ComplianceProfile = Literal["public-1a", "private-mod"]
+COMPLIANCE_PROFILES: tuple[ComplianceProfile, ...] = ("public-1a", "private-mod")
 
 SHA256_RE = re.compile(r"\Asha256:[0-9a-f]{64}\Z")
 
@@ -135,6 +137,7 @@ class PipelineState(StrictContractModel):
 
     schemaVersion: Literal[1] = 1
     gameId: str
+    profile: ComplianceProfile = "public-1a"
     phase: PipelinePhase = "A"
     renderingStack: str | None = None
     gate1: Gate1Lock = Field(default_factory=Gate1Lock)
@@ -155,6 +158,7 @@ class PipelineStatusReport(StrictContractModel):
 
     gameId: str
     stateExists: bool
+    profile: ComplianceProfile = "public-1a"
     phase: PipelinePhase
     renderingStack: str | None
     gate1Approved: bool

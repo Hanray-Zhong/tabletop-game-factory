@@ -26,6 +26,7 @@ from tgf_pipeline.phase_a import (
 from tgf_pipeline.phase_d import ingest_bug_replay
 from tgf_pipeline.registry import _parent_main_repo_root
 from tgf_pipeline.scaffold import SCAFFOLD_LAYERS, scaffold_game_layer
+from tgf_pipeline.schemas import COMPLIANCE_PROFILES
 
 AddCommonFlagsFn = Callable[[argparse.ArgumentParser, bool], None]
 EmitFn = Callable[[dict[str, Any], bool, Sequence[str]], None]
@@ -148,7 +149,8 @@ def register_workflow_subparsers(
     )
 
     p_copy = subparsers.add_parser(
-        "check-copyright", help="Run 4-layer 1A copyright, isolation, term-leak and n-gram checks"
+        "check-copyright",
+        help="Run dual-profile (public-1a / private-mod) copyright, isolation and n-gram checks",
     )
     add_common_flags(p_copy, False)
     p_copy.add_argument(
@@ -156,6 +158,12 @@ def register_workflow_subparsers(
     )
     p_copy.add_argument(
         "--inputs-dir", type=Path, default=None, help="Optional explicit inputs directory override"
+    )
+    p_copy.add_argument(
+        "--profile",
+        choices=COMPLIANCE_PROFILES,
+        default=None,
+        help="Optional compliance profile override (cannot downgrade persisted public-1a)",
     )
 
     p_vprep = subparsers.add_parser(
@@ -278,6 +286,7 @@ def dispatch_workflow_command(
             inputs_dir_override=_resolve_cli_path(
                 args.inputs_dir, repo_root, allow_main_fallback=True
             ),
+            profile_override=args.profile,
         )
         payload = report.to_dict()
         lines = [
@@ -286,7 +295,9 @@ def dispatch_workflow_command(
         ]
         for finding in report.findings:
             loc = f":{finding.line}" if finding.line is not None else ""
-            lines.append(f"  [{finding.check}] {finding.path}{loc} - {finding.message}")
+            lines.append(
+                f"  [{finding.severity}:{finding.check}] {finding.path}{loc} - {finding.message}"
+            )
         emit(payload, as_json, lines)
         return 0 if report.passed else 1
 

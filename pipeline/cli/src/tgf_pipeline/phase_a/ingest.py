@@ -17,7 +17,9 @@ from tgf_pipeline.phase_a.templates import extract_template_keys
 from tgf_pipeline.schemas import (
     AmbiguitiesFile,
     AmbiguityItem,
+    ComplianceProfile,
     PhaseADraftBundle,
+    PipelineState,
     SlotsFile,
 )
 from tgf_pipeline.state.store import atomic_write_text
@@ -114,7 +116,13 @@ def ingest_spec(
             + ", ".join(missing_keys)
         )
 
-    review_md = render_phase_a_review(draft, paths)
+    active_profile: ComplianceProfile = "public-1a"
+    if paths.state_file.is_file():
+        active_profile = PipelineState.model_validate_json(
+            paths.state_file.read_text(encoding="utf-8")
+        ).profile
+
+    review_md = render_phase_a_review(draft, paths, profile=active_profile)
 
     touched_paths = (
         paths.clauses_file,

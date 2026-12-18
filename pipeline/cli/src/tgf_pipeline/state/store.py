@@ -7,8 +7,13 @@ import os
 import tempfile
 from pathlib import Path
 
-from tgf_pipeline.paths import GamePaths
-from tgf_pipeline.schemas import PipelineState, utc_now_iso
+from tgf_pipeline.paths import GamePaths, is_public_platform_repo
+from tgf_pipeline.schemas import (
+    COMPLIANCE_PROFILES,
+    ComplianceProfile,
+    PipelineState,
+    utc_now_iso,
+)
 
 
 class StateExistsError(FileExistsError):
@@ -64,6 +69,8 @@ def save_state(paths: GamePaths, state: PipelineState) -> Path:
 
 def load_state(paths: GamePaths) -> PipelineState:
     """Load and strictly validate `games/<id>/.pipeline-state.json`."""
+    if paths.state_file.is_symlink():
+        raise PipelineStateError(f"Symlinked pipeline state file is forbidden: {paths.state_file}")
     if not paths.state_file.is_file():
         raise StateNotFoundError(f"Pipeline state file not found: {paths.state_file}")
     state = PipelineState.model_validate_json(paths.state_file.read_text(encoding="utf-8"))
@@ -74,12 +81,46 @@ def load_state(paths: GamePaths) -> PipelineState:
     return state
 
 
-def init_state(paths: GamePaths, *, force: bool = False) -> PipelineState:
+def init_state(
+    paths: GamePaths,
+    *,
+    force: bool = False,
+    profile: ComplianceProfile = "public-1a",
+) -> PipelineState:
     """Create initial Phase A `.pipeline-state.json` for a game."""
-    if paths.state_file.exists() and not force:
-        raise StateExistsError(
-            f"Pipeline state file already exists: {paths.state_file} (use force=True to overwrite)"
+    if profile not in COMPLIANCE_PROFILES:
+        raise ValueError(
+            f"Unsupported compliance profile {profile!r}; expected one of {COMPLIANCE_PROFILES}"
         )
-    state = PipelineState(gameId=paths.game_id, updatedAt=utc_now_iso())
+    if profile == "private-mod" and is_public_platform_repo(paths.repo_root):
+        raise PipelineStateError(
+            "Cannot initialize profile 'private-mod' inside the public platform repository "
+            "(packages/portal + packages/server detected). "
+            "Use 'tgf-pipeline init-private-repo --target <dir>' to create a private game repo."
+        )
+    if paths.state_file.is_symlink():
+        raise PipelineStateError(f"Symlinked pipeline state file is forbidden: {paths.state_file}")
+    if paths.state_file.exists():
+        if not force:
+            raise StateExistsError(
+                f"Pipeline state file already exists: {paths.state_file} "
+                "(use force=True to overwrite)"
+            )
+        if profile == "private-mod":
+            try:
+                existing = PipelineState.model_validate_json(
+                    paths.state_file.read_text(encoding="utf-8")
+                )
+            except Exception as exc:
+                raise PipelineStateError(
+                    "Refusing to overwrite unreadable pipeline state with 'private-mod': "
+                    f"{exc}"
+                ) from exc
+            if existing.profile == "public-1a":
+                raise PipelineStateError(
+                    f"Cannot downgrade persisted 'public-1a' game {paths.game_id!r} "
+                    "to 'private-mod' via --force"
+                )
+    state = PipelineState(gameId=paths.game_id, profile=profile, updatedAt=utc_now_iso())
     save_state(paths, state)
     return state

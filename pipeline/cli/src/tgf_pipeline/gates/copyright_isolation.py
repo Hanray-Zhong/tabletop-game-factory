@@ -18,6 +18,8 @@ FORBIDDEN_BINARY_EXTENSIONS: frozenset[str] = frozenset(
         ".jpeg",
         ".webp",
         ".gif",
+        ".tif",
+        ".tiff",
         ".pdf",
         ".glb",
         ".gltf",
@@ -26,6 +28,8 @@ FORBIDDEN_BINARY_EXTENSIONS: frozenset[str] = frozenset(
         ".mp3",
         ".wav",
         ".ogg",
+        ".tgp",
+        ".tgm",
     }
 )
 
@@ -81,13 +85,16 @@ class CopyrightReport:
     findings: list[CopyrightFinding] = field(default_factory=list)
     checkedGames: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    profilesByGame: dict[str, str] = field(default_factory=dict)
 
     @property
     def summary(self) -> str:
+        warn_count = sum(1 for item in self.findings if item.severity == "warning")
         if self.passed:
-            return f"1A copyright check passed ({len(self.checkedGames)} game(s))"
+            warn_suffix = f", {warn_count} warning(s)" if warn_count else ""
+            return f"Copyright check passed ({len(self.checkedGames)} game(s){warn_suffix})"
         error_count = sum(1 for item in self.findings if item.severity == "error")
-        return f"1A copyright check failed with {error_count} error(s)"
+        return f"Copyright check failed with {error_count} error(s)"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -95,6 +102,7 @@ class CopyrightReport:
             "summary": self.summary,
             "findings": [item.to_dict() for item in self.findings],
             "checkedGames": list(self.checkedGames),
+            "profilesByGame": dict(self.profilesByGame),
             "notes": list(self.notes),
         }
 
@@ -152,7 +160,13 @@ def _is_forbidden_tracked_path(rel_path: str) -> bool:
         return True
     if any(seg in (".venv", ".worktrees") for seg in parts[:-1]):
         return True
-    return ".local." in filename or filename.lower().endswith(".sqlite")
+    lower_name = filename.lower()
+    return (
+        ".local." in filename
+        or lower_name.endswith(".sqlite")
+        or lower_name.endswith(".tgp")
+        or lower_name.endswith(".tgm")
+    )
 
 
 def _check_gitignore(repo_root: Path, findings: list[CopyrightFinding]) -> None:

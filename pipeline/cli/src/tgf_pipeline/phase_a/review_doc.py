@@ -8,7 +8,13 @@ from collections.abc import Sequence
 
 from tgf_pipeline.paths import GamePaths
 from tgf_pipeline.phase_a.templates import render_template
-from tgf_pipeline.schemas import ASSET_TYPES, AmbiguityItem, AssetSlotSpec, PhaseADraftBundle
+from tgf_pipeline.schemas import (
+    ASSET_TYPES,
+    AmbiguityItem,
+    AssetSlotSpec,
+    ComplianceProfile,
+    PhaseADraftBundle,
+)
 
 ASSET_TYPE_LABELS: dict[str, str] = {
     "card": "卡牌",
@@ -150,8 +156,13 @@ def _slot_extra_meta(slot: AssetSlotSpec) -> str:
     return "；".join(parts) if parts else "—"
 
 
-def render_phase_a_review(draft: PhaseADraftBundle, paths: GamePaths) -> str:
-    """Render committable, 1A-compliant Simplified Chinese review Markdown for Gate #1."""
+def render_phase_a_review(
+    draft: PhaseADraftBundle,
+    paths: GamePaths,
+    *,
+    profile: ComplianceProfile = "public-1a",
+) -> str:
+    """Render committable Simplified Chinese review Markdown for Gate #1."""
     strings = draft.slots.defaultStrings
     game_title = strings.get("GAME_TITLE", paths.game_id)
 
@@ -168,12 +179,30 @@ def render_phase_a_review(draft: PhaseADraftBundle, paths: GamePaths) -> str:
     forbidden_count = len(draft.deThemeMap.all_forbidden_terms())
     de_theme_rel = f"games/{paths.game_id}/rules/kb/de-theme-map.local.json"
 
+    if profile == "private-mod":
+        overview_heading = "## 概览与私有 Mod 合规声明（`private-mod`）"
+        compliance_line = (
+            "- **合规模式**：`private-mod`（私有游戏 Mod 仓：允许正式中文译名、"
+            "简明机制描述与贴合主题的程序化占位；**仍严禁官方图片、PDF、3D 模型、"
+            "`inputs/`、`*.local.*`、`.tgp` 与 `.tgm` 入库**）。"
+        )
+    else:
+        overview_heading = "## 概览与 1A 去主题化声明"
+        compliance_line = (
+            "- **1A 版权隔离提示**：本报告及所有可入库文件均仅包含中性代号与中文机制说明，"
+            "严禁写入任何原版商业作品专有名词。"
+            f"本机私有对照表共登记 `{mapping_count}` 条中性键映射"
+            f"与 `{forbidden_count}` 个本地禁词，"
+            f"请人工核对 `{de_theme_rel}`（私有文件，严禁提交至 Git）。"
+        )
+
     lines: list[str] = [
         f"# 阶段 A 规则与资源规格审查报告 — {game_title}（`{paths.game_id}`）",
         "",
-        "## 概览与 1A 去主题化声明",
+        overview_heading,
         "",
         f"- **游戏代号**：`{paths.game_id}`",
+        f"- **合规档位**：`{profile}`",
         (
             f"- **规则条款**：共 `{len(draft.clauses.clauses)}` 条"
             f"（可测试条款 `{testable_clauses}` 条）"
@@ -186,13 +215,7 @@ def render_phase_a_review(draft: PhaseADraftBundle, paths: GamePaths) -> str:
             f"- **歧义裁决**：待裁决（`open`）`{open_count}` 项，"
             f"已裁决（`resolved`）`{resolved_count}` 项"
         ),
-        (
-            "- **1A 版权隔离提示**：本报告及所有可入库文件均仅包含中性代号与中文机制说明，"
-            "严禁写入任何原版商业作品专有名词。"
-            f"本机私有对照表共登记 `{mapping_count}` 条中性键映射"
-            f"与 `{forbidden_count}` 个本地禁词，"
-            f"请人工核对 `{de_theme_rel}`（私有文件，严禁提交至 Git）。"
-        ),
+        compliance_line,
         "",
         "## 1. 状态机流转图",
         "",

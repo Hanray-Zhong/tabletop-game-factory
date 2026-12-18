@@ -7,7 +7,7 @@ description: 流水线阶段 C2 自动启用（遵循 AGENTS.md 与 ai-workflow-
 
 > **治理与安全铁律**：
 > 1. 遵循 `AGENTS.md` 与 [ai-workflow-spec.md](../../../docs/standards/ai-workflow-spec.md) §1.2，本 Skill 在流水线阶段 C2 **由工作流自动启用**；严禁自动调用 `create-game-assets` 向仓库生成正式位图或商业美术。
-> 2. 严禁向 `games/<game-id>/assets/` 放入任何静态图片、PDF、`.glb`/`.gltf` 模型或商业原版名称；全部测试资源必须由程序化占位或合成包动态生成。
+> 2. 严禁向 `games/<game-id>/assets/` 放入任何静态图片、PDF、`.glb`/`.gltf` 模型、音频、`.tgp`/`.tgm` 归档（`public-1a` 同时严禁商业原版名称；`private-mod` 私有仓允许正式中文译名与贴合主题的程序化矢量占位）；全部测试资源必须由程序化占位或合成包动态生成。
 
 ## 核心依据
 
@@ -22,7 +22,7 @@ description: 流水线阶段 C2 自动启用（遵循 AGENTS.md 与 ai-workflow-
 ### Step 1：核查 `games/<game-id>/assets/slots.json` 全品类契约
 - [ ] 使用 `validateSlotsManifest` 与核对清单确认 `slots.json` 满足：
   - 完整覆盖当前游戏适用的 13 类 2D/3D 槽位子集（`card`、`board`、`board-zone`、`player-board`、`tile`、`token`、`dice-face`、`icon`、`marker`、`background`、`model-3d`、`material-texture`、`hdri-env`）；
-  - `defaultStrings` 使用纯简体中文（`zh-CN`），覆盖全部 `{{KEY}}` 模板键且零商业原词；
+  - `defaultStrings` 使用纯简体中文（`zh-CN`），覆盖全部 `{{KEY}}` 模板键（`public-1a` 须零商业原词，`private-mod` 可采用玩家熟悉的正式中文译名）；
   - `allowedRenderModes` 声明准确，棋盘/区域热区 `hotspots` 归一化落在 `[0, 1]` 且不越界；
   - 凡 `assetType === "model-3d"` 的槽位，必须完整声明 `model3dMeta`（`boundsCm`、`upAxis: "Y" | "Z"`、`pivot: "bottom-center" | "center"`、`allowedFormats`、`maxTriangles?`）。
 

@@ -40,21 +40,23 @@ def _append_e2e_specs(
     matched_specs: list[Path],
     check_name: str,
 ) -> None:
-    """Rebuild server & portal dist bundles before invoking Playwright E2E specs."""
+    """Rebuild server & portal dist bundles (when present) before invoking Playwright E2E specs."""
     if not matched_specs:
         return
     rel_specs = [spec.relative_to(root).as_posix() for spec in matched_specs]
-    specs.extend(
-        [
+    if (root / "packages" / "server" / "package.json").is_file():
+        specs.append(
             GateCheckSpec(
                 "server-build", _pnpm_filter("@factory/server", "build", include_deps=True), root
-            ),
+            )
+        )
+    if (root / "packages" / "portal" / "package.json").is_file():
+        specs.append(
             GateCheckSpec(
                 "portal-build", _pnpm_filter("@factory/portal", "build", include_deps=True), root
-            ),
-            GateCheckSpec(check_name, _pnpm_exec("playwright", "test", *rel_specs), root),
-        ]
-    )
+            )
+        )
+    specs.append(GateCheckSpec(check_name, _pnpm_exec("playwright", "test", *rel_specs), root))
 
 
 def _append_shared_registry_checks(

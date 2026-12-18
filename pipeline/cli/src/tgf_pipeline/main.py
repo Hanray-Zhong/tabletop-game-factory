@@ -16,16 +16,23 @@ from tgf_pipeline.cli_handlers import (
     dispatch_workflow_command,
     register_workflow_subparsers,
 )
+from tgf_pipeline.cli_mod_handlers import (
+    dispatch_init_private_repo,
+    dispatch_pack_mod,
+    register_mod_subparsers,
+)
 from tgf_pipeline.gates import run_copyright_check
 from tgf_pipeline.hashing import compute_app_hash, compute_prototype_hash, compute_spec_hash
-from tgf_pipeline.paths import GamePaths, resolve_repo_root
+from tgf_pipeline.paths import GamePaths, resolve_repo_default_profile, resolve_repo_root
 from tgf_pipeline.registry import (
     generate_game_uuid,
+    is_uuid_game_id,
     list_local_games,
     register_local_game,
     registry_file_path,
     resolve_input_dir,
 )
+from tgf_pipeline.schemas import COMPLIANCE_PROFILES
 from tgf_pipeline.state import (
     PipelineStateError,
     approve_gate1,
@@ -89,6 +96,12 @@ def _build_parser() -> argparse.ArgumentParser:
         default="",
         help="Optional local-only notes stored in game-registry.local.json (never committed)",
     )
+    p_init.add_argument(
+        "--profile",
+        choices=COMPLIANCE_PROFILES,
+        default=None,
+        help="Compliance profile ('public-1a' default; 'private-mod' for private game repos)",
+    )
     p_init.add_argument("--force", action="store_true", help="Overwrite existing state file")
 
     p_list_local = subparsers.add_parser(
@@ -133,6 +146,10 @@ def _build_parser() -> argparse.ArgumentParser:
     p_reset.add_argument("--reason", required=True, help="Manual justification for resetting halt")
 
     register_workflow_subparsers(
+        subparsers,
+        lambda p, is_root: _add_common_flags(p, is_root=is_root),
+    )
+    register_mod_subparsers(
         subparsers,
         lambda p, is_root: _add_common_flags(p, is_root=is_root),
     )
@@ -203,8 +220,22 @@ def _handle_hash(paths: GamePaths, target: str, *, as_json: bool) -> int:
 
 
 def _dispatch(args: argparse.Namespace) -> int:
-    repo_root = resolve_repo_root(args.repo_root)
     as_json: bool = bool(args.as_json)
+
+    if args.command == "init-private-repo":
+        return dispatch_init_private_repo(
+            args,
+            lambda payload, is_json, lines: _emit(payload, as_json=is_json, plain_lines=lines),
+        )
+
+    repo_root = resolve_repo_root(args.repo_root)
+
+    if args.command == "pack-mod":
+        return dispatch_pack_mod(
+            args,
+            repo_root,
+            lambda payload, is_json, lines: _emit(payload, as_json=is_json, plain_lines=lines),
+        )
 
     if args.command in WORKFLOW_COMMANDS:
         return dispatch_workflow_command(
@@ -233,16 +264,29 @@ def _dispatch(args: argparse.Namespace) -> int:
     if args.command == "init":
         if (args.alias is not None or args.notes) and args.input_dir is None:
             raise ValueError("--alias and --notes require --input-dir to register a local mapping")
+        active_profile = args.profile or resolve_repo_default_profile(repo_root)
+        if (
+            active_profile == "public-1a"
+            and args.input_dir is not None
+            and args.game is not None
+            and not is_uuid_game_id(args.game)
+        ):
+            raise ValueError(
+                f"Profile 'public-1a' with --input-dir requires a de-themed RFC 4122 UUID v4 "
+                f"gameId, got {args.game!r} (omit --game to auto-generate, or use "
+                "'--profile private-mod' in a private game repository)"
+            )
         game_id = args.game if args.game else generate_game_uuid()
         paths = GamePaths(repo_root, game_id)
         if args.input_dir is not None:
             resolved_input = resolve_input_dir(paths, args.input_dir)
             if not resolved_input.is_dir():
                 raise FileNotFoundError(f"Private input directory not found: {resolved_input}")
-        state = init_state(paths, force=args.force)
+        state = init_state(paths, force=args.force, profile=active_profile)
         payload = state.model_dump(mode="json")
         plain_lines = [
-            f"Initialized {paths.state_file} (gameId={paths.game_id}, phase={state.phase})"
+            f"Initialized {paths.state_file} (gameId={paths.game_id}, "
+            f"profile={state.profile}, phase={state.phase})"
         ]
         if args.input_dir is not None:
             record = register_local_game(
@@ -267,7 +311,8 @@ def _dispatch(args: argparse.Namespace) -> int:
             report.model_dump(mode="json"),
             as_json=as_json,
             plain_lines=[
-                f"game={report.gameId} stateExists={report.stateExists} phase={report.phase}",
+                f"game={report.gameId} stateExists={report.stateExists} "
+                f"profile={report.profile} phase={report.phase}",
                 f"gate1={report.gate1Approved} (specHashValid={report.specHashValid}) "
                 f"gate2={report.gate2Approved} (prototypeHashValid={report.prototypeHashValid}) "
                 f"gate3={report.gate3Approved}",
@@ -341,7 +386,7 @@ def cli_main(argv: Sequence[str] | None = None) -> int:
 
     try:
         return _dispatch(args)
-    except (ValueError, ValidationError, PipelineStateError, OSError) as exc:
+    except (ValueError, ValidationError, PipelineStateError, OSError, RuntimeError) as exc:
         if getattr(args, "as_json", False):
             print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False), file=sys.stderr)
         else:
