@@ -39,7 +39,7 @@ description: 流水线阶段 C2 自动启用（遵循 AGENTS.md 与 ai-workflow-
 - [ ] 覆盖篡改 `.tgp` 包（哈希不匹配/非法路径/外部 `.gltf` URI）校验拒收逻辑与 `StringResolver` 缺键降级。
 
 ### Step 4：包级构建与 1A 版权校验
-- [ ] 运行资源包测试与 1A 查重，确认全部绿灯且零违禁文件/词条：
+- [ ] 运行资源包测试与 1A 查重，确认全部绿灯且零违禁文件/词条（若涉及新增依赖链接，使用 `CI=true pnpm install --offline --no-frozen-lockfile`）：
   ```bash
   pnpm --filter @game/<game-id>-assets build
   pnpm --filter @game/<game-id>-assets typecheck

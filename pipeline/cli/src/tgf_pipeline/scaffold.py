@@ -253,6 +253,7 @@ def scaffold_game_layer(
         "createdFiles": created,
         "skippedFiles": skipped,
         "nextHint": (
-            "Run `pnpm install --offline` to link new workspace package(s) before building."
+            "Run `CI=true pnpm install --offline --no-frozen-lockfile` "
+            "to link new workspace package(s) before building."
         ),
     }

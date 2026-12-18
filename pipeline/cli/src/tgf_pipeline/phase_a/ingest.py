@@ -9,7 +9,10 @@ from typing import Any
 
 from tgf_pipeline.paths import GamePaths
 from tgf_pipeline.phase_a.fts import build_fts_index
-from tgf_pipeline.phase_a.review_doc import render_phase_a_review
+from tgf_pipeline.phase_a.review_doc import (
+    refresh_review_ambiguities_markdown,
+    render_phase_a_review,
+)
 from tgf_pipeline.phase_a.templates import extract_template_keys
 from tgf_pipeline.schemas import (
     AmbiguitiesFile,
@@ -245,6 +248,16 @@ def resolve_ambiguity(
         build_fts_index(paths)
         fts_refreshed = True
 
+    review_refreshed = False
+    if paths.phase_a_review_file.is_file():
+        current_md = paths.phase_a_review_file.read_text(encoding="utf-8")
+        updated_md = refresh_review_ambiguities_markdown(
+            current_md, updated_items, slots_doc.defaultStrings, paths.game_id
+        )
+        if updated_md is not None:
+            atomic_write_text(paths.phase_a_review_file, updated_md)
+            review_refreshed = True
+
     open_remaining = sum(1 for item in updated_items if item.status == "open")
     return {
         "gameId": paths.game_id,
@@ -253,4 +266,5 @@ def resolve_ambiguity(
         "resolutionTemplate": cleaned_resolution,
         "openAmbiguities": open_remaining,
         "ftsRefreshed": fts_refreshed,
+        "reviewRefreshed": review_refreshed,
     }

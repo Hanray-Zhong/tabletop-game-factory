@@ -27,7 +27,7 @@ description: 流水线阶段 C2/D 自动启用（遵循 AGENTS.md 与 ai-workflo
   uv run --project pipeline/cli tgf-pipeline scaffold-game --game <game-id> --layer assets
   uv run --project pipeline/cli tgf-pipeline scaffold-game --game <game-id> --layer app
   ```
-- [ ] 在 `packages/portal/package.json` 补齐 `@game/<game-id>-app` 依赖、在 `packages/server/package.json` 添加 `@game/<game-id>-rules` 依赖并运行 `pnpm install --offline`；
+- [ ] 在 `packages/portal/package.json` 补齐 `@game/<game-id>-app` 依赖、在 `packages/server/package.json` 添加 `@game/<game-id>-rules` 依赖并运行 `CI=true pnpm install --offline --no-frozen-lockfile`；
 - [ ] 在 `packages/server/src/registry.ts`（`createDefaultGameRegistry()`）注册规则引擎 `GameDefinition`（避免联机建房报 `UNKNOWN_GAME`），并在 `packages/portal/src/game-registry.ts` 补全 `mountApp` 与 `mountSlotPreview`。
 
 ### Step 2：实现 1B 全视口正式应用（`games/<game-id>/app/src/`）
@@ -37,7 +37,7 @@ description: 流水线阶段 C2/D 自动启用（遵循 AGENTS.md 与 ai-workflo
   - 空间化桌面与直接操纵（拖拽/点选/骰盘）+ Game Feel 演出 + 极薄透明语义交互层（`aria-label`、`data-testid`）；
   - 全简体中文（`zh-CN`），支持 `artwork-only` 与 `full-card`（主卡面零叠字，信息保留于详情抽屉与 `aria-label`）及残缺包无缝回退；
   - `handle.update(nextCtx)` 原地热刷新包与房码，严禁重置对局或断开 WS；接入 `?scenario=` 与 `export-diagnostics-btn`。
-- [ ] 若交互模块 `>= 5`，用 `run_workflow` 执行 [phase_b_c_parallel_build.py](../../../pipeline/antigravity/workflows/phase_b_c_parallel_build.py) 分片并行。
+- [ ] 若交互模块 `>= 5` 或实体 `>= 30`，**应优先**用 `run_workflow` 执行 [phase_b_c_parallel_build.py](../../../pipeline/antigravity/workflows/phase_b_c_parallel_build.py)（`stage="C2"`，传入与 Worktree 一致的 `Cwd` 与 `repo_root`）分片并行并由只读 Verifier 复核。
 
 ### Step 3：Playwright 全链路与 4 张必采截图
 - [ ] 编写 `tests/e2e/<game-id>.spec.ts`（与 C1 的 `<game-id>-prototype.spec.ts` 独立隔离）覆盖 6 大场景族，并输出 4 张截图至 `data/pipeline/<game-id>/screenshots/`：
@@ -55,5 +55,5 @@ description: 流水线阶段 C2/D 自动启用（遵循 AGENTS.md 与 ai-workflo
   ```bash
   uv run --project pipeline/cli tgf-pipeline run-gate --game <game-id> --stage C2
   ```
-- [ ] 若 `halted: true`，立即停步呈报 `circuit-breaker-report.md`；门禁绿灯且清理全部测试进程后，移交人工审批门 #3（获显式授权时联动 [browser-playtest](../browser-playtest/SKILL.md) 复核并执行 `approve-gate3`）。
-- [ ] 阶段 D 收到故障包时运行 `ingest-bug-replay --game <game-id> --bundle <path>` 固化回归用例后跑 `run-gate --stage D`。
+- [ ] 若 `halted: true`，立即停步呈报 `circuit-breaker-report.md`；门禁绿灯且清理全部测试进程后，先在独立 Worktree 完成阶段 C2 里程碑提交（`game(<uuid8>): deliver phase-c2 1b app and mock packs (refs #<N>)`）、勾选主 Issue 进度并将阶段 C2/D 状态标为待人工审批，再移交人工审批门 #3（提供本机 `http://127.0.0.1:3001/games/<game-id>` 入口；获显式授权时联动 [browser-playtest](../browser-playtest/SKILL.md) 复核并执行 `approve-gate3`）。
+- [ ] 阶段 D 收到故障包时运行 `ingest-bug-replay --game <game-id> --bundle <path>` 固化回归用例后跑 `run-gate --stage D` 并提交回归修复里程碑（`fix(<uuid8>): ...`）；待人工批准审批门 #3 后，工作流可自主推送非 `main` 分支、创建并合并 PR（`Closes #<N>`）、关闭关联主/子 Issue、快进同步 `main` 并清理 Worktree。

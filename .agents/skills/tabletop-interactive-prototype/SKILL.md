@@ -1,55 +1,57 @@
 ---
 name: tabletop-interactive-prototype
-description: 流水线阶段 C1 自动启用（遵循 AGENTS.md 与 ai-workflow-spec.md §1.2）。指导阶段 C1 构建挂载于 /prototype/:gameId 的极简灰盒交互原型、执行原型单测与阶段 C1 门禁，并移交人工审批门 #2。
+description: 流水线阶段 C1 自动启用（遵循 AGENTS.md 与 ai-workflow-spec.md §1.2）。指导阶段 C1 构建挂载于 /prototype/:gameId 的空间灰盒桌游原型、执行 Playwright 多态截图与独立多模态视觉复审、完成里程碑提交，并移交人工审批门 #2。
 ---
 
-# 阶段 C1：灰盒可交互原型与审批门 #2 移交（项目 Skill）
+# 阶段 C1：空间灰盒桌游原型与审批门 #2 移交（项目 Skill）
 
 > **治理与安全铁律**：
 > 1. 遵循 `AGENTS.md` 与 [ai-workflow-spec.md](../../../docs/standards/ai-workflow-spec.md) §1.2，本 Skill 在流水线阶段 C1 **由工作流自动启用**。
-> 2. 阶段 C1 原型仅用于验证规则手感与信息布局，**严禁在 `prototype/` 中私写或复写规则裁决逻辑**，且**严禁自行签核审批门 #2**。
+> 2. 阶段 C1 虽无需正式美术插画与特效，但**必须是可直观游玩的空间灰盒桌游桌面（Spatial Greybox Tabletop）**，**严禁退化为白底纯文本表单、无样式裸按钮或暴露内部实例 ID**；**严禁在 `prototype/` 中私写规则裁决逻辑**，且**严禁自行签核审批门 #2**。
 > 3. 若需使用 `/browser` 进行实机点玩，必须额外获得用户在当前会话的显式授权。
 
 ## 核心依据
 
-- 子域与三层边界：[games/AGENTS.md](../../../games/AGENTS.md)、[three-layer-boundaries.md](../../../.agents/rules/three-layer-boundaries.md)
-- 流水线与原型验收范围：[ai-workflow-spec.md](../../../docs/standards/ai-workflow-spec.md) §3、[browser-playtest-spec.md](../../../docs/standards/browser-playtest-spec.md) §6
+- 子域、表现与三层边界：[games/AGENTS.md](../../../games/AGENTS.md)、[game-presentation-spec.md](../../../docs/standards/game-presentation-spec.md) §1、[three-layer-boundaries.md](../../../.agents/rules/three-layer-boundaries.md)
+- 流水线、并发与验收：[ai-workflow-spec.md](../../../docs/standards/ai-workflow-spec.md) §3、[phase_b_c_parallel_build.py](../../../pipeline/antigravity/workflows/phase_b_c_parallel_build.py)、[browser-playtest-spec.md](../../../docs/standards/browser-playtest-spec.md) §6
 
 ---
 
 ## 执行步骤
 
 ### Step 1：前置状态核查、原型脚手架与 Portal 接入
-- [ ] 运行状态命令确认 Gate #1 有效且 `halted === false`，生成 `prototype/` 与 `assets/`（自动含最小可编译 `src/index.ts` 与 `tests/slots.test.ts`，用于安全导出 `@game/<game-id>-assets/slots.json` 并避免 `TS6059`/`TS18003`）子包骨架：
+- [ ] 运行状态命令确认 Gate #1 有效且 `halted === false`，生成 `prototype/` 与 `assets/`（自动含最小可编译 `src/index.ts` 与 `tests/slots.test.ts`）子包骨架：
   ```bash
   uv run --project pipeline/cli tgf-pipeline status --game <game-id>
   uv run --project pipeline/cli tgf-pipeline scaffold-game --game <game-id> --layer prototype
   uv run --project pipeline/cli tgf-pipeline scaffold-game --game <game-id> --layer assets
   ```
-- [ ] 在 `packages/portal/package.json` 添加 `@game/<game-id>-{rules,assets,prototype}` 依赖并运行 `pnpm install --offline`；在 `packages/portal/src/game-registry.ts` 注册 C1 仅原型条目（通过 `validateSlotsManifest` 读取 `@game/<game-id>-assets/slots.json` 并仅提供 `mountPrototype`，**严禁**提前编写被 Gate #2 锁定的 `app/`）。
-- [ ] 核对 `games/<game-id>/rules/` 可正常构建，禁止在 `prototype/` 中导入 `node:fs`、`rules/kb/**` 或静态图片/模型文件。
+- [ ] 在 `packages/portal/package.json` 添加 `@game/<game-id>-{rules,assets,prototype}` 依赖并运行 `CI=true pnpm install --offline --no-frozen-lockfile`；在 `packages/portal/src/game-registry.ts` 注册 C1 仅原型条目（通过 `validateSlotsManifest` 读取 `slots.json` 并仅提供 `mountPrototype`，**严禁**提前编写被 Gate #2 锁定的 `app/`）。
+- [ ] 核对禁止在 `prototype/` 中导入 `node:fs`、`rules/kb/**` 或静态图片/模型文件。
 
-### Step 2：实现灰盒交互原型（`games/<game-id>/prototype/src/`）
-- [ ] 导出入口 `mount<Game>Prototype(container, ctx): MountedHandle`（`{ update, unmount }`），接入路由 `/prototype/:gameId`，全部手工源码文件 `≤ 500` 物理行。
-- [ ] 遵循简体中文（`zh-CN`）灰盒极简交互规范（允许线框分区与动作按钮列表，豁免正式视觉美化）：
-  - **零规则复写**：全部合法动作、状态推进与错误提示均只读调用 `rules/` 导出定义；
-  - **单机 Bot 与视角切换**：支持单机对弈 Bot 及快速切换观测视角（校验 `projectPlayerView` 隐藏信息不泄露）；
-  - **合法动作与负面提示**：清晰列出当前合法动作并允许触发，非法操作返回明确中文原因；
-  - **剧本快进与诊断导出**：接入 `?scenario=<scenarioId>`（通过 `fastForwardPlaytestScenario` 推进并显示 `data-testid="game-scenario-badge"`）及 `data-testid="export-diagnostics-btn"` 导出 `ReplaySnapshot` / `DiagnosticsBundle`。
+### Step 2：实现空间灰盒桌游原型（`games/<game-id>/prototype/src/`）
+- [ ] 导出入口 `mount<Game>Prototype(container, ctx): MountedHandle`（`{ update, unmount }`），接入路由 `/prototype/:gameId`，全部手工源码文件 `≤ 500` 物理行；交互模块 `>= 5` 或实体 `>= 30` 时优先调用 `run_workflow` 执行 [phase_b_c_parallel_build.py](../../../pipeline/antigravity/workflows/phase_b_c_parallel_build.py)（`stage="C1"`）。
+- [ ] 遵循简体中文（`zh-CN`）**空间灰盒桌游原型基线**（严禁表单化退化）：
+  - **零规则复写**：全部合法动作、同色/奖励判定、状态推进与错误提示只读调用 `rules/`；
+  - **真实牌桌空间分区**：深色桌布背景、中央主抽卡堆/陈列区/公共版图、对手缩略状态条、个人面板/阵地槽位（如棋盘格或卡牌附着区）与底部实体手牌区；核心卡牌容器采用 `flexWrap: 'wrap'` 避免横向硬裁隐藏卡牌；
+  - **实体卡牌与直接操纵**：卡牌清晰呈现名称、费用、色系/符号徽记、区段分隔与简明中文效果，**严禁向玩家界面暴露内部实例 ID（如 `c-*`）**；支持点选牌面 → 牌桌合法目标槽位亮起虚线框直接落位，显式声明按钮边框/底色与键盘焦点环（防止 Portal Tailwind Preflight 吞边）；
+  - **非核心工具收纳进折叠抽屉**：单机 Bot、视角切换、人数设置、规则总览、行动日志（对私有手牌/暗置牌脱敏）、`?scenario=` 快进（`data-testid="game-scenario-badge"`）及 `data-testid="export-diagnostics-btn"` 导出 `ReplaySnapshot`/`DiagnosticsBundle`，收纳于精简顶栏与默认折叠的「调试与规则」抽屉，不挤占主桌面。
 
-### Step 3：原型单测与基础可玩核查（`games/<game-id>/prototype/tests/`）
-- [ ] 编写单元测试覆盖：挂载与 `update`/`unmount`、开局到关键阶段推进、视角切换隐藏手牌隔离、`?scenario=` 快进与 Replay 导出校验。
-- [ ] 编写 C1 原型 Playwright 冒烟用例时固定命名为 `tests/e2e/<game-id>-prototype.spec.ts`（`run-gate --stage C1` 会自动先建 server/portal 并运行该用例，且不会与阶段 C2/D 的 `<game-id>.spec.ts` 冲突）；对照 [browser-playtest-spec.md](../../../docs/standards/browser-playtest-spec.md) §6 确认场景族 1–4 跑通且日志零报错。
+### Step 3：原型单测、Playwright 冒烟与多态实机截图
+- [ ] 编写单元测试（`games/<game-id>/prototype/tests/`）：覆盖挂载/卸载、兜底中文文案零 key 泄漏、视角切换隐私隔离、`?scenario=` 快进与 Replay 校验。
+- [ ] 编写 `tests/e2e/<game-id>-prototype.spec.ts`（不与 C2 `<game-id>.spec.ts` 冲突），覆盖场景族 1–4 且日志零报错，并**强制输出 4–5 张 Chromium `1440×900` 实机截图**至 `data/pipeline/<game-id>/c1-screenshots/`（至少覆盖：开局桌面、中盘空间盘面、选中高亮交互态、终局分项计分态）。
 
-### Step 4：执行阶段 C1 门禁
-- [ ] 运行确定性门禁（`prototype-build`、`typecheck`、`eslint`、`vitest` 与 `check-copyright`）：
+### Step 4：阶段 C1 门禁 + 多模态截图自审 + 独立只读 Verifier 复核
+- [ ] 执行阶段 C1 确定性门禁（`prototype-build`、`typecheck`、`eslint`、`vitest`、共享 `portal` 校验、`c1-playwright` 与 `check-copyright`）：
   ```bash
   uv run --project pipeline/cli tgf-pipeline run-gate --game <game-id> --stage C1
   ```
 - [ ] 若触发熔断（`halted: true`），**立即停止修改**并向用户呈报 `data/pipeline/<game-id>/circuit-breaker-report.md`。
+- [ ] **强制多模态看图自审 + 独立只读 Verifier 终审**：使用 `read_file` 逐张检视 `data/pipeline/<game-id>/c1-screenshots/*.png`（并派发独立只读 `research` Verifier 同步审码与逐张看图），确认无白边、无吞边按钮、无裁切溢出、无误导性高亮、终局分项算术严格可加总，直至 Verifier 返回 **`PASS`**。
 
-### Step 5：停步移交人工审批门 #2
-- [ ] C1 门禁全部通过后**立即停止**，向用户汇报 `/prototype/:gameId` 验证方式与支持快进的 `scenarioId` 清单，等待人工体验并确认后执行：
+### Step 5：Worktree 里程碑提交、更新追踪 Issue 与移交人工审批门 #2
+- [ ] 在独立 Worktree 显式暂存阶段 C1 文件并提交里程碑：`game(<uuid8>): build phase-c1 spatial greybox prototype (refs #<N>)`，同步更新主 Issue 进度并将阶段 C1 子 Issue 标为 `status:needs-human`。
+- [ ] **立即停止**，将验证后的多态截图嵌入预审报告，并给出正确的本机试玩命令（`pnpm --filter @factory/server start`，默认端口 **`http://127.0.0.1:3001/prototype/<game-id>`**，注意 `4174` 仅为 Playwright 测试端口）与 4 套 `?scenario=` 链接，等待人工验收后执行：
   ```bash
   uv run --project pipeline/cli tgf-pipeline approve-gate2 --game <game-id>
   ```

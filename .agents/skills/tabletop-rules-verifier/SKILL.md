@@ -26,7 +26,7 @@ description: 流水线阶段 B 自动启用（遵循 AGENTS.md 与 ai-workflow-s
   uv run --project pipeline/cli tgf-pipeline status --game <game-id>
   uv run --project pipeline/cli tgf-pipeline scaffold-game --game <game-id> --layer rules
   ```
-- [ ] 新增子包后运行一次 `pnpm install --offline` 建立 Workspace 链接。
+- [ ] 新增子包后运行一次 `CI=true pnpm install --offline --no-frozen-lockfile` 建立 Workspace 链接（避免非交互终端弹出确认挂起）。
 - [ ] 若 `canEditRulesSrc` 为 `false`，立即停止并说明缺失前提（禁止尝试直接写 `rules/src/` 触发 Hook 拦截）。
 
 ### Step 2：通过 FTS5 知识库按需检索条款
@@ -38,7 +38,7 @@ description: 流水线阶段 B 自动启用（遵循 AGENTS.md 与 ai-workflow-s
 ### Step 3：TDD 实现纯确定性规则引擎（`games/<game-id>/rules/src/`）
 - [ ] 严格遵守纯 TS 与三层边界：仅依赖 `@factory/core`，零 React/DOM/`node:fs`/`Math.random()`/`Date.now()`；全部随机性走 `createPrng(seed)`；单文件 `≤ 500` 物理行。
 - [ ] 实现完整 `GameDefinition<TState, TAction, TView>`：`createInitialState`、`validateAction`、`getLegalActions`、`applyAction`、`projectPlayerView`（严格裁剪隐藏信息）、`getOutcome`、`getActivePlayerId`（并发行动实现 `getActivePlayerIds`）及 `checkInvariant`。
-- [ ] 若阶段 A 评估 `entityCount >= 30` 或 `interactiveModuleCount >= 5`，可通过 `run_workflow` 执行 [phase_b_c_parallel_build.py](../../../pipeline/antigravity/workflows/phase_b_c_parallel_build.py) 按互不重叠的卡组/模块文件分片并行，再由只读 `verifier` 核对接口一致。
+- [ ] 若阶段 A 评估 `entityCount >= 30` 或 `interactiveModuleCount >= 5`，**应优先**通过 `run_workflow` 执行 [phase_b_c_parallel_build.py](../../../pipeline/antigravity/workflows/phase_b_c_parallel_build.py)（`stage="B"`，传入与 Worktree 一致的 `Cwd` 与 `repo_root`）按互不重叠的卡组/模块文件分片并行，再由独立只读 `verifier` 核对接口一致。
 
 ### Step 4：全条款 TDD 测试、千局 Fuzz 与标准剧本
 - [ ] **条款覆盖单测（`rules/tests/`）**：先写失败测试（RED）再写实现（GREEN）；用例标题必须包含 `[<clauseId>]`，100% 覆盖 `clauses.json` 中全部 `testable: true` 条款（含非法边界负面用例）。
@@ -52,3 +52,4 @@ description: 流水线阶段 B 自动启用（遵循 AGENTS.md 与 ai-workflow-s
   ```
 - [ ] 若未通过且未熔断：依据归一化失败输出修复缺陷后重跑 `run-gate --stage B`。
 - [ ] 若返回 `halted: true`（累计 `5` 轮或连续 `2` 轮 `failureHash` 相同）：**立即停止一切代码修改**，向用户呈报 `data/pipeline/<game-id>/circuit-breaker-report.md`，等待人工核查并决定是否执行 `reset-fix-loop`。
+- [ ] **阶段 B 门禁全绿后强制里程碑提交**：在独立 Worktree 显式暂存规则引擎、测试与 `.pipeline-state.json` 并提交 `game(<uuid8>): implement phase-b rules engine and clause tests (refs #<N>)`，同步勾选主追踪 Issue 并关闭阶段 B 子 Issue。

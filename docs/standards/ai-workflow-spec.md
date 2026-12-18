@@ -26,13 +26,16 @@
      - 专项增强（仅当该款桌游涉及对应需求时加载）：`audio-design`、`shader-programming`、`ai-behavior-trees-utility-ai`（及 `game-ai`）；
    - **核心工程、排障与并发编排白名单全局 Skill（7 项，可选优雅降级）**：若当前运行环境已安装，工作流可在 TDD 实现、门禁排障、独立审阅、并行拆派与动态 `run_workflow` 脚本编写时按需自动读取，优先级同样**严格低于**本仓状态机与审批门约束：
      - `test-driven-development`、`systematic-debugging`、`verification-before-completion`、`requesting-code-review`、`receiving-code-review`、`dispatching-parallel-agents`、`run-workflow`；
-   - **Worktree 开发态自治动作**：任务启动后，Agent 可在独立 `.worktrees/<slug>` 内自动执行依赖安装、构建、测试、Playwright、门禁校验、`run_workflow` 分片并行及分阶段本地 `git commit`（严禁触碰 `main` 或静默推送）。
-2. **严格默认禁用（仅在用户当前任务显式授权时启用）**：
+   - **Worktree 与 GitHub 协作自治动作（I-A+）**：
+     - **任务前置建单**：所有流水线任务启动前**必须**自主创建 1A 脱敏追踪 Issue（并可按阶段/模块拆建并关联子 Issue），随阶段推进自主更新进度与关闭已完成 Issue/子 Issue；
+     - **里程碑本地提交**：在独立 `.worktrees/<slug>` 内自动执行依赖安装（`CI=true pnpm install --offline --no-frozen-lockfile`）、构建、测试、Playwright、`run-gate`、`run_workflow` 分片并行，并在每道阶段门禁通过后**必须**执行原子里程碑 `git commit`（带 `refs #<N>`）；
+     - **PR 全闭环自主合入**：全量门禁全绿、独立只读审阅 `PASS` 且已越过全部适用人工审批门（新游戏须过 Gate #1/#2/#3）后，工作流可自主推送非 `main` 特性分支、创建 PR（带 `Closes #<N>`）、合并 PR、将本地 `main` 快进同步并清理已合并 Worktree。
+2. **严格默认禁用 / 严守人工边界（仅用户显式授权或绝对禁止）**：
    - `/browser`（内置浏览器子代理）与项目 Skill [browser-playtest](../../.agents/skills/browser-playtest/SKILL.md)；
    - 原生 `/swarm` 多代理群协作；
    - 阶段 A 可选联网检索补录（见 §3.3）；
    - 其余一切未列入上述白名单的全局/第三方 Skill（含 `router`、`create-game-assets`、`prototype-fast`、`game-docs`、`save-systems`、`game-jam`、非 Web 引擎技能，以及交互访谈/独立编排类 `using-superpowers`、`brainstorming`、`writing-plans`、`executing-plans`、`subagent-driven-development`、`using-git-worktrees`、`finishing-a-development-branch`），防止打断免打扰流水线、跨引擎误加载或与本仓状态机冲突；
-   - 3 道人工审批门（Gate #1/#2/#3）与 `git push` / 远端变更 / 破坏性 Git 操作。
+   - **3 道人工审批门（Gate #1/#2/#3）**、**版本打标与发布（`git tag` / `gh release create`）**，以及**绝对禁止的破坏性操作（`git push --force`、直推 `main`、改写已发布历史、`git reset --hard`）**。
 
 ---
 
@@ -56,7 +59,7 @@
 - **标准语言**：所有面向用户的界面文案与默认中性规则/槽位文本均以**简体中文（`zh-CN`）**为准，强制通过强类型 i18n 字典或 `StringResolver` 获取，暂不提供多语言切换 UI。
 - **代码规模**：手工维护的源代码文件不得超过 **500 物理行**（测试、文档、配置/数据、锁文件除外），按职责高内聚拆分，禁止无边界的机械拆分。
 - **TDD 与实证交付**：行为改动必须先写失败测试（RED）再实现最小代码（GREEN）；禁止未实际运行命令就宣称通过；任何启动过测试服务器或浏览器的任务必须在结束前核验零残留子进程。
-- **最小改动与 Git 纪律**：仅修改与当前任务直接相关的文件；流水线执行期间允许在独立 `.worktrees/<slug>` 内自动做分阶段本地提交，但合并回 `main` 后执行 `git push`、改写历史或破坏性重置均须用户明确授权。
+- **最小改动、前置追踪 Issue 与里程碑提交纪律**：仅修改与当前任务直接相关的文件；所有流水线任务执行前必须先落地 1A 脱敏追踪 Issue（支持子 Issue）；每通过一道阶段门禁必须在独立 `.worktrees/<slug>` 内完成里程碑 `git commit`（带 `refs #<N>`）；全量门禁、独立审阅与适用审批门（Gate #1/#2/#3）均通过后可自主推送非 `main` 分支、创建并合并 PR、关闭关联 Issue 并清理 Worktree；`git tag` / `gh release create` 须人工授权，严禁直推 `main` 或强推改写历史。
 
 ---
 
@@ -68,7 +71,7 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **阶段 A：多源解析与选型** | 私有输入目录（经 `data/pipeline/game-registry.local.json` 映射至 UUID `gameId`，兼容 `rulebook/components/reference` 与实机 `rule-book/assets` 目录布局） | 去主题化 `rules/kb/{clauses,ambiguities,public-summary}.json`、`assets/slots.json`、本地私有 `de-theme-map.local.json` / `index.local.sqlite` / `web-research.local.json`（可选）、`approval/phase-a-review.md`（含状态机图、缺失配件清单、歧义清单、联网补录核验清单、**渲染框架选型推荐**与复杂度评估） | `check-readiness` L0/L1/L2 预检、JSON Schema 校验、1A 去主题查重、配件完整性交叉核对 | **🚧 审批门 #1（必填）**：裁决歧义、复核联网补录（如有）、补录缺失配件、确认渲染框架选型，CLI 写 `gate1Hash` 锁 |
 | **阶段 B：规则引擎与全量验证** | 审批锁 #1 + `rules/kb/` | `games/<id>/rules/src/` + `rules/tests/` | `build` + `typecheck` + `lint` + 条款 100% 覆盖 + 1,000 局 Fuzz 零失败 + Replay 确定性 + 版权/文本相似度查重 | 全自动闭环（仅熔断时升级人工） |
-| **阶段 C1：灰盒可交互原型** | 已过门禁的 `rules/` | `games/<id>/prototype/`（挂载 `/prototype/:gameId`，单机 Bot、视角切换、合法动作列表、`playtest-scenarios` 接入、Replay/诊断包导出） | 原型组件单测 + 基础 Playwright 可玩冒烟（依 `browser-playtest-spec.md` 覆核场景族 1–4 与 `data/logs/` 零报错） | **🚧 审批门 #2（必填）**：人工实操或显式授权 `/browser` 验证规则手感与操作流，CLI 写 `gate2Hash` 锁 |
+| **阶段 C1：空间灰盒桌游原型** | 已过门禁的 `rules/` | `games/<id>/prototype/`（挂载 `/prototype/:gameId`；**必须是可直观游玩的空间灰盒桌游桌面**，禁止退化为网页表单或无样式裸按钮，支持单机 Bot、视角切换、点选高亮空间落位、`playtest-scenarios`、折叠调试抽屉与 Replay/诊断包导出） | 原型组件单测 + Playwright 冒烟与多态实机截图（`data/pipeline/<id>/c1-screenshots/`，覆盖开局/中盘/交互高亮/终局与日志零报错）+ **原生多模态截图自审与独立只读 Verifier `PASS`** + 里程碑提交 | **🚧 审批门 #2（必填）**：人工在 `http://127.0.0.1:3001/prototype/:gameId` 实操（或查阅 5 态截图 / 显式授权 `/browser`）确认规则手感与空间布局，CLI 写 `gate2Hash` 锁 |
 | **阶段 C2：1B 独立正式游戏** | 审批锁 #2 + `rules/` + `assets/slots.json` | 占位渲染器 + 3 套合成 Mock `.tgp` + 独立全视口 `games/<id>/app/`（按选定渲染栈实现 `mountApp` 返回 `{ update, unmount }` 并支持 `playtest-scenarios` 与 `diagnostics-bundle.json` 导出） | 全仓 `build` + `typecheck` + `lint` + 版权查重 + Playwright 全链路（依 `browser-playtest-spec.md` 6 大场景族覆盖 `?scenario=` 快进、全视口零滚动、双模式/残缺/篡改/卸载、联机隐藏信息隔离与重连、前后端 `data/logs/` 零报错）+ **Antigravity 原生多模态反网页表单视觉验收**（CLI 绑定 `appHash` 与截图校验 `visual-review.json`） | 全自动闭环（仅熔断时升级人工） |
 | **阶段 D：人工实机与回流** | 正式运行态 + 用户本机目录 `.tgp` 包 | `bug-replay.json` / `diagnostics-bundle.json` → `scripts/collect-ai-logs.mjs` 聚合 `data/logs/` 脱敏上下文 → 最小失败回归单测 / 剧本 → 修复补丁 | 回归用例由 RED 转 GREEN + 全量门禁与 `browser-playtest-spec.md` 复测绿灯 | **🚧 审批门 #3**：依 `browser-playtest-spec.md` 完成最终实机测试与体验验收（含显式授权 `/browser` 复核） |
 
@@ -128,7 +131,7 @@
 1. **Antigravity 原生多模态驱动 + Python CLI 确定性 `prepare/ingest/validate` 契约（零外部 API Key）**：`pipeline/cli/`（Python 3.13 + `uv`）负责确定性预处理与强门禁（`prepare-inputs` PDF 拆页与文本提取、SQLite FTS5 索引构建、Pydantic 契约校验、1A 版权与 n-gram 文本查重、`prepare-visual-review` / `validate-visual-review` 截图绑定校验、统一 `run-gate` 与熔断器）；规则书多模态页图解析与 C2 截图视觉评审由 Antigravity 会话 / `run_workflow` 子代理按专属 Skill 直接读图产出强类型 JSON 交由 CLI 入库验收，同时保留未来零重构外接 `google-genai` / `google-adk` 的无状态扩展口。
 2. **标准编码与动态并发（默认无人值守引擎）**：
    - 平台建设与有序强耦合任务：采用 `Subagent-driven`（每任务独立实现子代理 + 独立审阅子代理 + 终审单波修复）；
-   - M2 桌游生产：CLI 根据规则与槽位规模自动判别——轻中体量顺序执行；中大型复杂桌游（如卡牌/实体 ≥ 30 或独立交互模块 ≥ 5）自动使用 Antigravity `run_workflow`（`parallel()` + `pipeline()`）按卡组/子模块分片并发，再汇总验收。
+   - M2 桌游生产：CLI 根据规则与槽位规模自动判别——轻中体量顺序执行；中大型复杂桌游（如页数 ≥ 16、含卡表图集、卡牌/实体 ≥ 30 或独立交互模块 ≥ 5）在阶段 A/B/C1/C2 自动使用 Antigravity `run_workflow`（`parallel()` + `pipeline()`）按卡组/子模块分片并发，并由独立只读 `research` Verifier（C1/C2 同步看图复审）收口验收。
 3. **重火力协作模式（原生 `/swarm` — 仅人工显式授权启用）**：
    - 阶段 A CLI 在 `approval/phase-a-review.md` 中对超大型复杂桌游给出启用建议；
    - 严禁模型静默自启 `/swarm`，仅在用户显式输入 `/swarm` 或点名授权专属调度 Skill 时启用；

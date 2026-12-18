@@ -9,7 +9,7 @@
 | 适用阶段 | 触发阈值（满足其一即建议并发） | 编排模板 | 模型分层策略 |
 | :--- | :--- | :--- | :--- |
 | **阶段 A（多模态解析）** | `totalPages >= 16` 或存在 `spriteSheets` 卡表图集 | [phase_a_parallel_extract.py](./phase_a_parallel_extract.py) | 规则页分片 + 卡表图集分片用 `flash`（`await parallel(items, fn)`）；汇总去主题合并用 `pro` |
-| **阶段 B / C2（代码构建）** | `entityCount >= 30` 或 `interactiveModuleCount >= 5` | [phase_b_c_parallel_build.py](./phase_b_c_parallel_build.py) | 互不重叠分片实现用 `flash`；专职只读 `research` Verifier 核验用 `pro` |
+| **阶段 B / C1 / C2（代码构建）** | `entityCount >= 30` 或 `interactiveModuleCount >= 5` | [phase_b_c_parallel_build.py](./phase_b_c_parallel_build.py) | 互不重叠分片实现用 `flash`；专职只读 `research` Verifier 核验用 `pro`（阶段 C1 同步对 `c1-screenshots/` 做多模态视觉复审） |
 | **轻中体量（低于阈值）** | `totalPages < 16` 且无多张卡表图集且 `entityCount < 30` 且 `interactiveModuleCount < 5` | 无需 `run_workflow` | 直接按对应领域 Skill 顺序执行 |
 
 ## 2. 严禁静默自启 `/swarm` 铁律
@@ -35,7 +35,7 @@
 }
 ```
 
-### 阶段 B / C2 分片并行构建（`phase_b_c_parallel_build.py`）
+### 阶段 B / C1 / C2 分片并行构建（`phase_b_c_parallel_build.py`）
 ```json
 {
   "game_id": "sample-skirmish",
