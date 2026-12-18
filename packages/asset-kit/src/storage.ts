@@ -1,6 +1,12 @@
-import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
-import type { RenderMode } from './schema.js';
-import { decodeAndVerifyTgpPack, type TgpImageAsset, type TgpPackData } from './tgp.js';
+import type { RenderMode, TgpManifest } from './schema.js';
+import {
+  decodeAndVerifyTgpPack,
+  type TgpImageAsset,
+  type TgpPackData,
+  type TgpSlotAsset,
+} from './tgp.js';
+
+export type PackStorageKind = 'memory' | 'local-dir' | 'opfs';
 
 export interface StoredPackSummary {
   packId: string;
@@ -14,11 +20,20 @@ export interface StoredPackSummary {
   active: boolean;
 }
 
+export interface StoredPackMetadata {
+  packId: string;
+  gameId: string;
+  schemaVersion: number;
+  manifest: TgpManifest;
+  strings: Record<string, string>;
+}
+
 export interface ImportPackOptions {
   activate?: boolean;
 }
 
 export interface PackStorage {
+  readonly kind?: PackStorageKind;
   importPack(
     bytes: Uint8Array,
     expectedGameId: string,
@@ -30,6 +45,10 @@ export interface PackStorage {
   getActivePackId(gameId: string): Promise<string | null>;
   setActivePack(gameId: string, packId: string | null): Promise<void>;
   deletePack(gameId: string, packId: string): Promise<void>;
+  /** Optional lightweight metadata query (manifest + strings, zero binary image transfer). */
+  getActivePackMeta?(gameId: string): Promise<StoredPackMetadata | null>;
+  /** Optional on-demand single-slot asset read avoiding full-pack deserialization. */
+  getSlotAsset?(gameId: string, packId: string, slotId: string): Promise<TgpSlotAsset | null>;
 }
 
 interface StoredPackRecord {
@@ -44,33 +63,20 @@ interface StoredPackRecord {
   pack: TgpPackData;
 }
 
-interface ActivePackRecord {
-  gameId: string;
-  packId: string;
-}
-
-interface AssetKitDbSchema extends DBSchema {
-  packs: {
-    key: [string, string];
-    value: StoredPackRecord;
-    indexes: { 'by-gameId': string };
-  };
-  activePacks: {
-    key: string;
-    value: ActivePackRecord;
+function cloneSlotAsset(asset: TgpSlotAsset): TgpSlotAsset {
+  const bytesCopy = new Uint8Array(asset.bytes.byteLength);
+  bytesCopy.set(asset.bytes);
+  return {
+    ...asset,
+    bytes: bytesCopy,
+    ...(asset.cropMeta ? { cropMeta: { ...asset.cropMeta } } : {}),
   };
 }
 
 function clonePackData(pack: TgpPackData): TgpPackData {
   const images: Record<string, TgpImageAsset> = {};
   for (const [slotId, asset] of Object.entries(pack.images)) {
-    const bytesCopy = new Uint8Array(asset.bytes.byteLength);
-    bytesCopy.set(asset.bytes);
-    images[slotId] = {
-      ...asset,
-      bytes: bytesCopy,
-      ...(asset.cropMeta ? { cropMeta: { ...asset.cropMeta } } : {}),
-    };
+    images[slotId] = cloneSlotAsset(asset);
   }
   return {
     manifest: structuredClone(pack.manifest),
@@ -124,6 +130,8 @@ export function createMemoryPackStorage(): PackStorage {
   }
 
   return {
+    kind: 'memory',
+
     async importPack(bytes, expectedGameId, expectedSchemaVersion, options) {
       // Full decode + SHA-256 verification completes before mutating any state.
       const verified = await decodeAndVerifyTgpPack(bytes, expectedGameId, expectedSchemaVersion);
@@ -152,6 +160,29 @@ export function createMemoryPackStorage(): PackStorage {
       return games.get(gameId)?.has(activeId) ? activeId : null;
     },
 
+    async getActivePackMeta(gameId) {
+      const activeId = activeByGame.get(gameId);
+      if (!activeId) return null;
+      const record = games.get(gameId)?.get(activeId);
+      if (!record) return null;
+      return {
+        packId: record.packId,
+        gameId: record.gameId,
+        schemaVersion: record.schemaVersion,
+        manifest: structuredClone(record.pack.manifest),
+        strings: { ...record.pack.strings },
+      };
+    },
+
+    async getSlotAsset(gameId, packId, slotId) {
+      const record = games.get(gameId)?.get(packId);
+      if (!record) return null;
+      const asset = Object.hasOwn(record.pack.images, slotId)
+        ? record.pack.images[slotId]
+        : undefined;
+      return asset ? cloneSlotAsset(asset) : null;
+    },
+
     async getActivePack(gameId) {
       const activeId = activeByGame.get(gameId);
       if (!activeId) return null;
@@ -176,129 +207,6 @@ export function createMemoryPackStorage(): PackStorage {
       if (activeByGame.get(gameId) === packId) {
         activeByGame.delete(gameId);
       }
-    },
-  };
-}
-
-/**
- * Browser IndexedDB PackStorage adapter namespaced by gameId.
- */
-export function createIdbPackStorage(dbName = 'factory-asset-packs'): PackStorage {
-  let dbPromise: Promise<IDBPDatabase<AssetKitDbSchema>> | null = null;
-
-  function getDb(): Promise<IDBPDatabase<AssetKitDbSchema>> {
-    if (typeof globalThis.indexedDB === 'undefined') {
-      return Promise.reject(new Error('IndexedDB is not available in this runtime'));
-    }
-    if (!dbPromise) {
-      dbPromise = openDB<AssetKitDbSchema>(dbName, 1, {
-        upgrade(db) {
-          if (!db.objectStoreNames.contains('packs')) {
-            const packStore = db.createObjectStore('packs', { keyPath: ['gameId', 'packId'] });
-            packStore.createIndex('by-gameId', 'gameId');
-          }
-          if (!db.objectStoreNames.contains('activePacks')) {
-            db.createObjectStore('activePacks', { keyPath: 'gameId' });
-          }
-        },
-      }).catch((err) => {
-        dbPromise = null;
-        throw err;
-      });
-    }
-    return dbPromise;
-  }
-
-  return {
-    async importPack(bytes, expectedGameId, expectedSchemaVersion, options) {
-      // Full decode + SHA-256 verification completes before opening a write transaction.
-      const verified = await decodeAndVerifyTgpPack(bytes, expectedGameId, expectedSchemaVersion);
-      const record = toRecord(verified, new Date().toISOString());
-      const db = await getDb();
-
-      const tx = db.transaction(['packs', 'activePacks'], 'readwrite');
-      const packsStore = tx.objectStore('packs');
-      const activeStore = tx.objectStore('activePacks');
-
-      await packsStore.put(record);
-      if (options?.activate) {
-        await activeStore.put({ gameId: expectedGameId, packId: record.packId });
-      }
-      const activeRecord = await activeStore.get(expectedGameId);
-      await tx.done;
-
-      return toSummary(record, activeRecord?.packId ?? null);
-    },
-
-    async listPacks(gameId) {
-      const db = await getDb();
-      const tx = db.transaction(['packs', 'activePacks'], 'readonly');
-      const [records, activeRecord] = await Promise.all([
-        tx.objectStore('packs').index('by-gameId').getAll(gameId),
-        tx.objectStore('activePacks').get(gameId),
-      ]);
-      await tx.done;
-      const activeId = activeRecord?.packId ?? null;
-      return records.map((record) => toSummary(record, activeId));
-    },
-
-    async getActivePackId(gameId) {
-      const db = await getDb();
-      const tx = db.transaction(['packs', 'activePacks'], 'readonly');
-      const activeRecord = await tx.objectStore('activePacks').get(gameId);
-      if (!activeRecord) {
-        await tx.done;
-        return null;
-      }
-      const existing = await tx.objectStore('packs').get([gameId, activeRecord.packId]);
-      await tx.done;
-      return existing ? activeRecord.packId : null;
-    },
-
-    async getActivePack(gameId) {
-      const db = await getDb();
-      const tx = db.transaction(['packs', 'activePacks'], 'readonly');
-      const activeRecord = await tx.objectStore('activePacks').get(gameId);
-      if (!activeRecord) {
-        await tx.done;
-        return null;
-      }
-      const record = await tx.objectStore('packs').get([gameId, activeRecord.packId]);
-      await tx.done;
-      return record ? clonePackData(record.pack) : null;
-    },
-
-    async setActivePack(gameId, packId) {
-      const db = await getDb();
-      const tx = db.transaction(['packs', 'activePacks'], 'readwrite');
-      const packsStore = tx.objectStore('packs');
-      const activeStore = tx.objectStore('activePacks');
-
-      if (packId === null) {
-        await activeStore.delete(gameId);
-        await tx.done;
-        return;
-      }
-
-      const existing = await packsStore.get([gameId, packId]);
-      if (!existing) {
-        await tx.done;
-        throw new Error(`Pack "${packId}" not found for game "${gameId}"`);
-      }
-
-      await activeStore.put({ gameId, packId });
-      await tx.done;
-    },
-
-    async deletePack(gameId, packId) {
-      const db = await getDb();
-      const tx = db.transaction(['packs', 'activePacks'], 'readwrite');
-      await tx.objectStore('packs').delete([gameId, packId]);
-      const activeRecord = await tx.objectStore('activePacks').get(gameId);
-      if (activeRecord?.packId === packId) {
-        await tx.objectStore('activePacks').delete(gameId);
-      }
-      await tx.done;
     },
   };
 }

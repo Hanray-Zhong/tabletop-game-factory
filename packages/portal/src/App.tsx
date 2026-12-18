@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { createLocalApiPackStorage, type PackStorage } from '@factory/asset-kit';
+import type { PackStorage } from '@factory/asset-kit';
 import {
   Link,
   MemoryRouter,
@@ -19,6 +19,7 @@ import { portalI18n } from './locales/zh-CN.js';
 import { PrototypeRoute } from './PrototypeRoute.js';
 import { RoomLobbyPage } from './RoomLobbyPage.js';
 import { ShelfPage } from './ShelfPage.js';
+import { resolvePortalPackStorage } from './storage-mode.js';
 import { PORTAL_GAMES, type PortalGameEntry } from './game-registry.js';
 
 export interface AppProps {
@@ -192,10 +193,9 @@ export const App: React.FC<AppProps> = ({
   playtestScenariosEnabled,
 }) => {
   const inRouter = useInRouterContext();
-  const usesRemoteLocalDirStorage = !storage;
-  const resolvedStorage = useMemo(
-    () => storage ?? createLocalApiPackStorage({ fetchImpl }),
-    [storage, fetchImpl],
+  const { storage: resolvedStorage, usesRemoteLocalDirStorage } = useMemo(
+    () => resolvePortalPackStorage({ storage, fetchImpl, hostname }),
+    [storage, fetchImpl, hostname],
   );
   const [packRefreshKey, setPackRefreshKey] = useState(0);
 

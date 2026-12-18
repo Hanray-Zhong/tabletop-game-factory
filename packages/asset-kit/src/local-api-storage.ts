@@ -1,5 +1,55 @@
-import type { PackStorage, StoredPackSummary } from './storage.js';
-import { decodeAndVerifyTgpPack, type TgpPackData } from './tgp.js';
+import { TgpManifestSchema, getMimeTypeFromPath, isSafeTgpAssetPath } from './schema.js';
+import type { PackStorage, StoredPackMetadata, StoredPackSummary } from './storage.js';
+import {
+  TgpValidationError,
+  computeSha256Hex,
+  decodeAndVerifyTgpPack,
+  type TgpPackData,
+  type TgpSlotAsset,
+} from './tgp.js';
+
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
+
+function parseVerifiedPackMetaPayload(raw: unknown, expectedGameId: string): StoredPackMetadata {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    throw new TgpValidationError('MANIFEST_INVALID', 'Active pack metadata payload must be an object');
+  }
+  const obj = raw as Record<string, unknown>;
+  const parsedManifest = TgpManifestSchema.safeParse(obj.manifest);
+  if (!parsedManifest.success) {
+    throw new TgpValidationError('MANIFEST_INVALID', parsedManifest.error.message);
+  }
+  const manifest = parsedManifest.data;
+  if (manifest.gameId !== expectedGameId) {
+    throw new TgpValidationError(
+      'GAME_ID_MISMATCH',
+      `Active pack metadata gameId "${manifest.gameId}" does not match "${expectedGameId}"`,
+    );
+  }
+  if (typeof obj.packId !== 'string' || obj.packId !== manifest.packId) {
+    throw new TgpValidationError('MANIFEST_INVALID', 'Active pack metadata packId mismatch');
+  }
+  if (typeof obj.strings !== 'object' || obj.strings === null || Array.isArray(obj.strings)) {
+    throw new TgpValidationError('MANIFEST_INVALID', 'Active pack metadata strings must be a map');
+  }
+  const strings: Record<string, string> = {};
+  for (const [key, val] of Object.entries(obj.strings as Record<string, unknown>)) {
+    if (typeof val !== 'string') {
+      throw new TgpValidationError(
+        'MANIFEST_INVALID',
+        `Active pack metadata string value for "${key}" must be a string`,
+      );
+    }
+    strings[key] = val;
+  }
+  return {
+    packId: manifest.packId,
+    gameId: manifest.gameId,
+    schemaVersion: manifest.schemaVersion,
+    manifest,
+    strings,
+  };
+}
 
 export interface LocalApiPackStorageOptions {
   baseUrl?: string;
@@ -95,6 +145,8 @@ export function createLocalApiPackStorage(options?: LocalApiPackStorageOptions):
   }
 
   return {
+    kind: 'local-dir',
+
     async importPack(bytes, expectedGameId, expectedSchemaVersion, importOptions) {
       // Client-side pre-validation rejects malformed or mismatched packs before sending bytes.
       await decodeAndVerifyTgpPack(bytes, expectedGameId, expectedSchemaVersion);
@@ -122,6 +174,71 @@ export function createLocalApiPackStorage(options?: LocalApiPackStorageOptions):
     async getActivePackId(gameId) {
       const data = await fetchPackList(gameId);
       return data.activePackId ?? null;
+    },
+
+    async getActivePackMeta(gameId): Promise<StoredPackMetadata | null> {
+      const url = `${base}/api/local-packs/${encodeURIComponent(gameId)}/active/meta`;
+      const response = await fetchFn(url, {
+        method: 'GET',
+        credentials: 'same-origin',
+      });
+      if (response.status === 204) {
+        return null;
+      }
+      if (!response.ok) {
+        throw await toLocalApiError(response);
+      }
+      return parseVerifiedPackMetaPayload(await response.json(), gameId);
+    },
+
+    async getSlotAsset(gameId, packId, slotId): Promise<TgpSlotAsset | null> {
+      const url = `${base}/api/local-packs/${encodeURIComponent(gameId)}/${encodeURIComponent(packId)}/slots/${encodeURIComponent(slotId)}`;
+      const response = await fetchFn(url, {
+        method: 'GET',
+        credentials: 'same-origin',
+      });
+      if (response.status === 404) {
+        return null;
+      }
+      if (!response.ok) {
+        throw await toLocalApiError(response);
+      }
+      const slotPath = (response.headers.get('X-Tgp-Slot-Path') ?? '').trim();
+      if (!slotPath || !isSafeTgpAssetPath(slotPath)) {
+        throw new TgpValidationError(
+          'MANIFEST_INVALID',
+          `Missing or unsafe X-Tgp-Slot-Path header for slot "${slotId}"`,
+        );
+      }
+      const mimeType = getMimeTypeFromPath(slotPath);
+      if (!mimeType) {
+        throw new TgpValidationError(
+          'MANIFEST_INVALID',
+          `Unsupported slot MIME path "${slotPath}" for slot "${slotId}"`,
+        );
+      }
+      const expectedSha = (response.headers.get('X-Tgp-Slot-Sha256') ?? '').trim().toLowerCase();
+      if (!SHA256_HEX_RE.test(expectedSha)) {
+        throw new TgpValidationError(
+          'CHECKSUM_MISMATCH',
+          `Missing or malformed X-Tgp-Slot-Sha256 header for slot "${slotId}"`,
+        );
+      }
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      const actualSha = await computeSha256Hex(bytes);
+      if (actualSha !== expectedSha) {
+        throw new TgpValidationError(
+          'CHECKSUM_MISMATCH',
+          `Slot "${slotId}" checksum mismatch (expected ${expectedSha}, got ${actualSha})`,
+        );
+      }
+      return {
+        slotId,
+        path: slotPath,
+        mimeType,
+        bytes,
+        sha256: actualSha,
+      };
     },
 
     async getActivePack(gameId): Promise<TgpPackData | null> {

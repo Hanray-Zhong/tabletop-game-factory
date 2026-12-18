@@ -5,6 +5,7 @@ import {
   getMimeTypeFromPath,
   isValidSlotId,
   type CropMeta,
+  type GameSlotsManifest,
   type RenderMode,
   type TgpAssetMimeType,
   type TgpManifest,
@@ -17,7 +18,16 @@ export type TgpValidationErrorCode =
   | 'GAME_ID_MISMATCH'
   | 'SCHEMA_MISMATCH'
   | 'CHECKSUM_MISMATCH'
-  | 'MISSING_IMAGE';
+  | 'MISSING_IMAGE'
+  | 'ZERO_SLOTS_MATCHED';
+
+export interface TgpMatchSummary {
+  totalDeclaredSlots: number;
+  packSlotCount: number;
+  matchedSlotIds: string[];
+  missingSlotIds: string[];
+  ignoredSlotIds: string[];
+}
 
 export class TgpValidationError extends Error {
   readonly code: TgpValidationErrorCode;
@@ -392,4 +402,47 @@ export async function decodeAndVerifyTgpPack(
   }
 
   return { manifest, strings, images };
+}
+
+/**
+ * Evaluates slot coverage of a verified .tgp pack against a game's declared slots.json manifest.
+ */
+export function evaluatePackSlotMatch(
+  pack: TgpPackData,
+  slots: GameSlotsManifest,
+): TgpMatchSummary {
+  const declaredIds = slots.slots.map((slot) => slot.slotId);
+  const declaredSet = new Set(declaredIds);
+  const packSlotIds = Object.keys(pack.manifest.slotMappings);
+  const packSlotSet = new Set(packSlotIds);
+
+  const matchedSlotIds = packSlotIds.filter((slotId) => declaredSet.has(slotId));
+  const ignoredSlotIds = packSlotIds.filter((slotId) => !declaredSet.has(slotId));
+  const missingSlotIds = declaredIds.filter((slotId) => !packSlotSet.has(slotId));
+
+  return {
+    totalDeclaredSlots: declaredIds.length,
+    packSlotCount: packSlotIds.length,
+    matchedSlotIds,
+    missingSlotIds,
+    ignoredSlotIds,
+  };
+}
+
+/**
+ * Verifies a decoded .tgp pack matches at least one declared game slot whenever the pack
+ * carries slot assets (text-only override packs with 0 slot assets remain valid).
+ */
+export function assertPackSlotsMatch(
+  pack: TgpPackData,
+  slots: GameSlotsManifest,
+): TgpMatchSummary {
+  const summary = evaluatePackSlotMatch(pack, slots);
+  if (summary.packSlotCount > 0 && summary.matchedSlotIds.length === 0) {
+    throw new TgpValidationError(
+      'ZERO_SLOTS_MATCHED',
+      `Pack "${pack.manifest.packId}" contains ${summary.packSlotCount} slot(s), but 0 matched game "${slots.gameId}" declared slots`,
+    );
+  }
+  return summary;
 }

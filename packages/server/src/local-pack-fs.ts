@@ -5,6 +5,16 @@ import {
   isValidSlotId,
   type StoredPackSummary,
 } from '@factory/asset-kit';
+import {
+  buildIndexEntry,
+  readPacksIndex,
+  removePackSlotsDirOnly,
+  withPathLock,
+  writePacksIndex,
+  type PackIndexEntry,
+} from './local-pack-index.js';
+
+export const SLOTS_CACHE_DIRNAME = '.slots';
 
 export class LocalPacksHttpError extends Error {
   readonly status: number;
@@ -24,6 +34,10 @@ export function isInsideStrictSubtree(rootDir: string, targetPath: string): bool
 }
 
 const RESERVED_PACK_IDS = new Set(['active', 'import']);
+
+export function isReservedPackId(value: string): boolean {
+  return RESERVED_PACK_IDS.has(value.toLowerCase());
+}
 
 export function assertValidPathId(value: string, kind: 'gameId' | 'packId'): void {
   if (
@@ -153,6 +167,94 @@ export async function resolvePackTarget(
   }
 }
 
+export async function resolveSafeSlotsRoot(
+  realBaseDir: string,
+  realGameDir: string,
+  createIfMissing: boolean,
+): Promise<{ exists: boolean; realSlotsRoot: string }> {
+  const candidate = path.join(realGameDir, SLOTS_CACHE_DIRNAME);
+  if (!isInsideStrictSubtree(realBaseDir, candidate) || !isInsideStrictSubtree(realGameDir, candidate)) {
+    throw new LocalPacksHttpError(403, 'FORBIDDEN_PATH', 'Slots cache directory escapes localPacksDir');
+  }
+  try {
+    const lst = await fs.lstat(candidate);
+    if (lst.isSymbolicLink()) {
+      throw new LocalPacksHttpError(403, 'FORBIDDEN_PATH', 'Slots cache directory cannot be a symlink');
+    }
+    if (!lst.isDirectory()) {
+      throw new LocalPacksHttpError(403, 'FORBIDDEN_PATH', 'Slots cache path is not a directory');
+    }
+    const realSlotsRoot = await fs.realpath(candidate);
+    if (
+      !isInsideStrictSubtree(realBaseDir, realSlotsRoot) ||
+      !isInsideStrictSubtree(realGameDir, realSlotsRoot)
+    ) {
+      throw new LocalPacksHttpError(403, 'FORBIDDEN_PATH', 'Slots cache directory escapes localPacksDir');
+    }
+    return { exists: true, realSlotsRoot };
+  } catch (err) {
+    if (err instanceof LocalPacksHttpError) throw err;
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    if (!createIfMissing) {
+      return { exists: false, realSlotsRoot: candidate };
+    }
+    await fs.mkdir(candidate);
+    const lst = await fs.lstat(candidate);
+    if (lst.isSymbolicLink() || !lst.isDirectory()) {
+      throw new LocalPacksHttpError(403, 'FORBIDDEN_PATH', 'Slots cache path is invalid');
+    }
+    const realSlotsRoot = await fs.realpath(candidate);
+    if (
+      !isInsideStrictSubtree(realBaseDir, realSlotsRoot) ||
+      !isInsideStrictSubtree(realGameDir, realSlotsRoot)
+    ) {
+      throw new LocalPacksHttpError(403, 'FORBIDDEN_PATH', 'Slots cache directory escapes localPacksDir');
+    }
+    return { exists: true, realSlotsRoot };
+  }
+}
+
+export async function assertSafePackSlotsPath(
+  realBaseDir: string,
+  realGameDir: string,
+  realSlotsRoot: string,
+  packId: string,
+): Promise<{ exists: boolean; dirPath: string }> {
+  assertValidPathId(packId, 'packId');
+  const candidate = path.join(realSlotsRoot, packId);
+  if (
+    !isInsideStrictSubtree(realBaseDir, candidate) ||
+    !isInsideStrictSubtree(realGameDir, candidate) ||
+    !isInsideStrictSubtree(realSlotsRoot, candidate)
+  ) {
+    throw new LocalPacksHttpError(403, 'FORBIDDEN_PATH', 'Pack slots cache escapes localPacksDir');
+  }
+  try {
+    const lst = await fs.lstat(candidate);
+    if (lst.isSymbolicLink()) {
+      throw new LocalPacksHttpError(403, 'FORBIDDEN_PATH', 'Pack slots cache cannot be a symlink');
+    }
+    if (!lst.isDirectory()) {
+      throw new LocalPacksHttpError(403, 'FORBIDDEN_PATH', 'Pack slots cache path is not a directory');
+    }
+    const realDir = await fs.realpath(candidate);
+    if (
+      !isInsideStrictSubtree(realBaseDir, realDir) ||
+      !isInsideStrictSubtree(realGameDir, realDir) ||
+      !isInsideStrictSubtree(realSlotsRoot, realDir)
+    ) {
+      throw new LocalPacksHttpError(403, 'FORBIDDEN_PATH', 'Pack slots cache escapes localPacksDir');
+    }
+    return { exists: true, dirPath: realDir };
+  } catch (err) {
+    if (err instanceof LocalPacksHttpError) throw err;
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+      return { exists: false, dirPath: candidate };
+    }
+    throw err;
+  }
+}
+
 export async function listVerifiedGamePacks(
   realBaseDir: string,
   realGameDir: string,
@@ -160,6 +262,9 @@ export async function listVerifiedGamePacks(
   activePackId: string | null,
 ): Promise<StoredPackSummary[]> {
   const entries = await fs.readdir(realGameDir, { withFileTypes: true });
+  const index = await readPacksIndex(realBaseDir, realGameDir);
+  const seenPackIds = new Set<string>();
+  const freshEntries = new Map<string, PackIndexEntry>();
   const packs: StoredPackSummary[] = [];
 
   for (const entry of entries) {
@@ -183,23 +288,77 @@ export async function listVerifiedGamePacks(
     try {
       const stat = await fs.stat(realFile);
       if (!stat.isFile()) continue;
+
+      const cached = Object.hasOwn(index.entries, stem) ? index.entries[stem] : undefined;
+      if (
+        cached &&
+        cached.gameId === gameId &&
+        cached.packId === stem &&
+        cached.mtimeMs === stat.mtimeMs &&
+        cached.size === stat.size
+      ) {
+        seenPackIds.add(stem);
+        packs.push({
+          ...cached.summary,
+          active: activePackId === cached.packId,
+        });
+        continue;
+      }
+
       const bytes = new Uint8Array(await fs.readFile(realFile));
       const verified = await decodeAndVerifyTgpPack(bytes, gameId);
       if (verified.manifest.packId !== stem) continue;
+      const fresh = buildIndexEntry(verified, stat.mtimeMs, stat.size, stat.mtime.toISOString());
+      freshEntries.set(stem, fresh);
+      seenPackIds.add(stem);
       packs.push({
-        packId: verified.manifest.packId,
-        gameId: verified.manifest.gameId,
-        schemaVersion: verified.manifest.schemaVersion,
-        name: verified.manifest.name,
-        version: verified.manifest.version,
-        defaultRenderMode: verified.manifest.defaultRenderMode,
-        slotCount: Object.keys(verified.manifest.slotMappings).length,
-        importedAt: stat.mtime.toISOString(),
-        active: activePackId === verified.manifest.packId,
+        ...fresh.summary,
+        active: activePackId === fresh.packId,
       });
     } catch {
       // Ignore unreadable or mismatched entries when listing directory.
     }
+  }
+
+  const hasPotentialStale = Object.keys(index.entries).some((cachedId) => !seenPackIds.has(cachedId));
+  const confirmedStalePackIds: string[] = [];
+
+  if (freshEntries.size > 0 || hasPotentialStale) {
+    await withPathLock(`index:${realGameDir}`, async () => {
+      const latest = await readPacksIndex(realBaseDir, realGameDir);
+      let dirty = false;
+      for (const [packId, fresh] of freshEntries) {
+        latest.entries[packId] = fresh;
+        dirty = true;
+      }
+      for (const cachedId of Object.keys(latest.entries)) {
+        if (seenPackIds.has(cachedId)) continue;
+        const tgpCandidate = path.join(realGameDir, `${cachedId}.tgp`);
+        let stillExists = false;
+        if (isValidSlotId(cachedId) && !RESERVED_PACK_IDS.has(cachedId.toLowerCase())) {
+          try {
+            await fs.lstat(tgpCandidate);
+            stillExists = true;
+          } catch {
+            stillExists = false;
+          }
+        }
+        if (!stillExists) {
+          delete latest.entries[cachedId];
+          dirty = true;
+          if (isValidSlotId(cachedId) && !RESERVED_PACK_IDS.has(cachedId.toLowerCase())) {
+            confirmedStalePackIds.push(cachedId);
+          }
+        }
+      }
+      if (dirty) {
+        await writePacksIndex(realBaseDir, realGameDir, latest).catch(() => {});
+      }
+    });
+  }
+
+  for (const staleId of confirmedStalePackIds) {
+    await removePackSlotsDirOnly(realBaseDir, realGameDir, staleId).catch(() => {});
   }
 
   packs.sort((a, b) => a.packId.localeCompare(b.packId));

@@ -20,6 +20,7 @@ export interface PackToolbarProps {
   draftPackName: string;
   draftRenderMode: RenderMode;
   errorMessage: string | null;
+  statusMessage?: string | null;
   onSelectGame: (gameId: string) => void;
   onChangePackName: (name: string) => void;
   onChangeRenderMode: (mode: RenderMode) => void;
@@ -48,6 +49,7 @@ export const PackToolbar: React.FC<PackToolbarProps> = ({
   draftPackName,
   draftRenderMode,
   errorMessage,
+  statusMessage,
   onSelectGame,
   onChangePackName,
   onChangeRenderMode,
@@ -151,6 +153,23 @@ export const PackToolbar: React.FC<PackToolbarProps> = ({
         />
       </label>
     </div>
+
+    {statusMessage ? (
+      <div
+        role="status"
+        data-testid="am-import-summary-banner"
+        style={{
+          padding: '8px 10px',
+          borderRadius: '6px',
+          backgroundColor: '#052e16',
+          border: '1px solid #22c55e',
+          color: '#bbf7d0',
+          fontSize: '12px',
+        }}
+      >
+        {statusMessage}
+      </div>
+    ) : null}
 
     {errorMessage ? (
       <div

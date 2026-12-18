@@ -119,6 +119,7 @@ export const portalI18n = createI18n('zh-CN', {
   roomStartSelectHint: '请先选定一款桌游并确认席位人数满足要求后开局。',
 
   amBarTitle: '顶层统一资源中心（S2 本地磁盘直读）',
+  amBarTitleOpfs: '顶层统一资源中心（浏览器 OPFS 私有存储）',
   amBackShelfBtn: '← 返回货架',
   amPlaySoloBtn: '单人开玩 {title}',
   amCreateRoomBtn: '建房游玩',

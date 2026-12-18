@@ -51,10 +51,12 @@ export function useAssetManagerState(params: {
     localPacksDir,
     hasLocalDirConfig,
   } = params;
+  const isBrowserOpfs = storage.kind === 'opfs';
   const skipInitialFetch =
-    isAuthenticated === false ||
-    (isAuthenticated === true && Boolean(hasLocalDirConfig) && !localPacksDir);
-  const storageScopeKey = skipInitialFetch ? '' : (localPacksDir ?? '');
+    !isBrowserOpfs &&
+    (isAuthenticated === false ||
+      (isAuthenticated === true && Boolean(hasLocalDirConfig) && !localPacksDir));
+  const storageScopeKey = isBrowserOpfs ? 'opfs' : skipInitialFetch ? '' : (localPacksDir ?? '');
   const defaultGameId = useMemo(() => {
     if (initialGameId && games.some((g) => g.gameId === initialGameId)) return initialGameId;
     return games[0]?.gameId ?? '';
@@ -78,6 +80,7 @@ export function useAssetManagerState(params: {
   const [draftStrings, setDraftStrings] = useState<Record<string, string>>({});
   const [draftDirty, setDraftDirty] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   const currentGameRef = useRef(currentGame);
   currentGameRef.current = currentGame;
@@ -203,13 +206,16 @@ export function useAssetManagerState(params: {
     draftDirtyRef.current = false;
     setDraftDirty(false);
     setErrorMessage(null);
+    setStatusMessage(null);
   };
 
   const runPackAction = async (fn: () => Promise<void>, fallbackMsg: string): Promise<void> => {
     try {
+      setStatusMessage(null);
       await fn();
       setErrorMessage(null);
     } catch (err) {
+      setStatusMessage(null);
       setErrorMessage(formatAssetManagerError(err, fallbackMsg));
     }
   };
@@ -241,6 +247,7 @@ export function useAssetManagerState(params: {
         draftEntriesRef.current,
       );
       if (activeGameIdRef.current !== targetGameId) return;
+      setStatusMessage(null);
       if (Object.keys(boundEntries).length > 0) {
         for (const slotId of Object.keys(boundEntries)) {
           bumpCropRevision(slotId);
@@ -271,6 +278,7 @@ export function useAssetManagerState(params: {
       const target = prev[slotId];
       return target ? { ...prev, [slotId]: { ...target, crop, cropMeta, needsCropFlush: true } } : prev;
     });
+    setStatusMessage(null);
     setDraftDirty(true);
     const nextRev = bumpCropRevision(slotId);
     void normalizeImageForSlot(current.sourceBytes, current.sourceMimeType, slot.aspectRatio, crop).then((res) => {
@@ -293,6 +301,7 @@ export function useAssetManagerState(params: {
       else delete updated.renderMode;
       return { ...prev, [slotId]: updated };
     });
+    setStatusMessage(null);
     setDraftDirty(true);
   };
 
@@ -303,6 +312,7 @@ export function useAssetManagerState(params: {
       delete next[slotId];
       return next;
     });
+    setStatusMessage(null);
     setDraftDirty(true);
   };
 
@@ -313,6 +323,7 @@ export function useAssetManagerState(params: {
       else next[key] = value;
       return next;
     });
+    setStatusMessage(null);
     setDraftDirty(true);
   };
 
@@ -363,11 +374,40 @@ export function useAssetManagerState(params: {
     runPackAction(async () => {
       const game = currentGameRef.current;
       if (!game) return;
+      const targetGameId = game.gameId;
       const bytes = await readFileAsBytes(file);
-      await verifyImportedPackForGame(bytes, game);
+      const { pack, matchSummary } = await verifyImportedPackForGame(bytes, game);
       const summary = await storage.importPack(bytes, game.gameId, game.slots.schemaVersion, { activate: true });
       await reloadStorageState(game, true);
       onPackActivated?.(game.gameId, summary.packId);
+      if (activeGameIdRef.current !== targetGameId) return;
+      if (matchSummary.packSlotCount === 0) {
+        setStatusMessage(
+          assetManagerI18n.t('importMatchTextOnly', {
+            name: summary.name,
+            stringCount: Object.keys(pack.strings).length,
+            total: matchSummary.totalDeclaredSlots,
+          }),
+        );
+      } else if (matchSummary.missingSlotIds.length === 0 && matchSummary.ignoredSlotIds.length === 0) {
+        setStatusMessage(
+          assetManagerI18n.t('importMatchAll', {
+            name: summary.name,
+            matched: matchSummary.matchedSlotIds.length,
+            total: matchSummary.totalDeclaredSlots,
+          }),
+        );
+      } else {
+        setStatusMessage(
+          assetManagerI18n.t('importMatchPartial', {
+            name: summary.name,
+            matched: matchSummary.matchedSlotIds.length,
+            total: matchSummary.totalDeclaredSlots,
+            missing: matchSummary.missingSlotIds.length,
+            ignored: matchSummary.ignoredSlotIds.length,
+          }),
+        );
+      }
     }, assetManagerI18n.t('errImportPack'));
 
   const handleSelectPack = (packId: string): Promise<void> =>
@@ -392,7 +432,8 @@ export function useAssetManagerState(params: {
   return {
     currentGame, selectedSlotId, setSelectedSlotId, handleSelectGame, installedPacks, activePack,
     draftPackName, setDraftPackName, draftRenderMode, setDraftRenderMode, draftEntries, draftStrings,
-    setDraftStrings, draftDirty, setDraftDirty, errorMessage, setErrorMessage, draftStringResolver,
+    setDraftStrings, draftDirty, setDraftDirty, errorMessage, setErrorMessage, statusMessage, setStatusMessage,
+    draftStringResolver,
     boundSlotIds, slotRenderModes, previewPack, handleUploadSlotAsset, handleBatchUpload,
     handleChangeCrop, handleChangeSlotRenderMode, handleClearSlotAsset, handleChangeStringOverride,
     handleActivatePack, handleExportTgp, handleImportTgp, handleSelectPack, handleUninstallActivePack,

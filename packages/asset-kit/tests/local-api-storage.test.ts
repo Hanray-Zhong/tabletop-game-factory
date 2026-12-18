@@ -211,4 +211,121 @@ describe('createLocalApiPackStorage', () => {
 
     await expect(storage.getActivePack('reference-duel')).rejects.toThrow(/CHECKSUM_MISMATCH/);
   });
+
+  it('fetches lightweight active metadata and verifies SHA-256 on per-slot reads', async () => {
+    const slots = createTestSlots('reference-duel');
+    const mocks = await generateMockPacks(slots);
+    const decoded = await decodeAndVerifyTgpPack(mocks.artworkOnly, 'reference-duel', 1);
+    const cardAsset = decoded.images.CARD_01!;
+
+    let tamperSlot = false;
+    const storage = createLocalApiPackStorage({
+      fetchImpl: async (input) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url.endsWith('/api/local-packs/reference-duel/active/meta')) {
+          return jsonResponse(200, {
+            packId: decoded.manifest.packId,
+            gameId: 'reference-duel',
+            schemaVersion: 1,
+            manifest: decoded.manifest,
+            strings: decoded.strings,
+          });
+        }
+        if (url.endsWith(`/api/local-packs/reference-duel/${decoded.manifest.packId}/slots/CARD_01`)) {
+          const body = tamperSlot
+            ? new TextEncoder().encode('<svg>corrupted</svg>')
+            : new Uint8Array(cardAsset.bytes);
+          return new Response(body, {
+            status: 200,
+            headers: {
+              'Content-Type': cardAsset.mimeType,
+              'X-Tgp-Slot-Path': cardAsset.path,
+              'X-Tgp-Slot-Sha256': cardAsset.sha256,
+            },
+          });
+        }
+        return new Response(null, { status: 404 });
+      },
+    });
+
+    expect(storage.kind).toBe('local-dir');
+    const meta = await storage.getActivePackMeta?.('reference-duel');
+    expect(meta?.packId).toBe(decoded.manifest.packId);
+
+    const slot = await storage.getSlotAsset?.('reference-duel', decoded.manifest.packId, 'CARD_01');
+    expect(slot?.bytes).toEqual(cardAsset.bytes);
+    expect(slot?.sha256).toBe(cardAsset.sha256);
+
+    expect(
+      await storage.getSlotAsset?.('reference-duel', decoded.manifest.packId, 'UNKNOWN_SLOT'),
+    ).toBeNull();
+
+    tamperSlot = true;
+    await expect(
+      storage.getSlotAsset?.('reference-duel', decoded.manifest.packId, 'CARD_01'),
+    ).rejects.toThrow(/CHECKSUM_MISMATCH/);
+  });
+
+  it('strictly rejects missing/unsafe slot headers and malformed /active/meta payloads', async () => {
+    const slots = createTestSlots('reference-duel');
+    const mocks = await generateMockPacks(slots);
+    const decoded = await decodeAndVerifyTgpPack(mocks.artworkOnly, 'reference-duel', 1);
+    const cardAsset = decoded.images.CARD_01!;
+
+    // Missing X-Tgp-Slot-Sha256 must fail closed (never skip checksum verification)
+    const missingShaStorage = createLocalApiPackStorage({
+      fetchImpl: async () =>
+        new Response(new Uint8Array(cardAsset.bytes), {
+          status: 200,
+          headers: { 'X-Tgp-Slot-Path': cardAsset.path },
+        }),
+    });
+    await expect(
+      missingShaStorage.getSlotAsset?.('reference-duel', decoded.manifest.packId, 'CARD_01'),
+    ).rejects.toThrow(/CHECKSUM_MISMATCH/);
+
+    // Unsafe traversal X-Tgp-Slot-Path must fail closed (never synthesize .png fallback)
+    const badPathStorage = createLocalApiPackStorage({
+      fetchImpl: async () =>
+        new Response(new Uint8Array(cardAsset.bytes), {
+          status: 200,
+          headers: {
+            'X-Tgp-Slot-Path': '../escape.png',
+            'X-Tgp-Slot-Sha256': cardAsset.sha256,
+          },
+        }),
+    });
+    await expect(
+      badPathStorage.getSlotAsset?.('reference-duel', decoded.manifest.packId, 'CARD_01'),
+    ).rejects.toThrow(/MANIFEST_INVALID/);
+
+    // Malformed /active/meta manifest or mismatched gameId must throw TgpValidationError
+    const badMetaStorage = createLocalApiPackStorage({
+      fetchImpl: async () =>
+        jsonResponse(200, {
+          packId: decoded.manifest.packId,
+          gameId: 'other-game',
+          schemaVersion: 1,
+          manifest: { ...decoded.manifest, gameId: 'other-game' },
+          strings: decoded.strings,
+        }),
+    });
+    await expect(badMetaStorage.getActivePackMeta?.('reference-duel')).rejects.toThrow(
+      /GAME_ID_MISMATCH/,
+    );
+
+    const invalidManifestStorage = createLocalApiPackStorage({
+      fetchImpl: async () =>
+        jsonResponse(200, {
+          packId: decoded.manifest.packId,
+          gameId: 'reference-duel',
+          schemaVersion: 1,
+          manifest: { broken: true },
+          strings: {},
+        }),
+    });
+    await expect(invalidManifestStorage.getActivePackMeta?.('reference-duel')).rejects.toThrow(
+      /MANIFEST_INVALID/,
+    );
+  });
 });
