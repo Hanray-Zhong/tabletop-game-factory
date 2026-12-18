@@ -69,6 +69,7 @@ export const AssetManagerPage: React.FC<AssetManagerPageProps> = ({
       }}
     >
       <LocalDirectoryBar
+        storageKind={storage.kind}
         localPacksDir={localPacksDir}
         isAuthenticated={isAuthenticated}
         onSaveLocalPacksDir={onSaveLocalPacksDir}
@@ -84,12 +85,15 @@ export const AssetManagerPage: React.FC<AssetManagerPageProps> = ({
         draftPackName={state.draftPackName}
         draftRenderMode={state.draftRenderMode}
         errorMessage={state.errorMessage}
+        statusMessage={state.statusMessage}
         onSelectGame={state.handleSelectGame}
         onChangePackName={(name) => {
+          state.setStatusMessage(null);
           state.setDraftPackName(name);
           state.setDraftDirty(true);
         }}
         onChangeRenderMode={(mode) => {
+          state.setStatusMessage(null);
           state.setDraftRenderMode(mode);
           state.setDraftDirty(true);
         }}
@@ -151,6 +155,7 @@ export const AssetManagerPage: React.FC<AssetManagerPageProps> = ({
             overrides={state.draftStrings}
             onChangeOverride={state.handleChangeStringOverride}
             onResetAll={() => {
+              state.setStatusMessage(null);
               state.setDraftStrings({});
               state.setDraftDirty(true);
             }}

@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { isOpfsStorageSupported, type PackStorageKind } from '@factory/asset-kit';
 import { AM_TEXT_INPUT_STYLE, amPrimaryButtonStyle } from './control-styles.js';
 import { assetManagerI18n, formatAssetManagerError } from './locales/zh-CN.js';
 
 export interface LocalDirectoryBarProps {
+  storageKind?: PackStorageKind;
   localPacksDir?: string | null;
   isAuthenticated?: boolean;
   onSaveLocalPacksDir?: (dirPath: string) => Promise<void>;
@@ -23,6 +25,7 @@ const barStyle: React.CSSProperties = {
 };
 
 export const LocalDirectoryBar: React.FC<LocalDirectoryBarProps> = ({
+  storageKind,
   localPacksDir,
   isAuthenticated,
   onSaveLocalPacksDir,
@@ -43,6 +46,41 @@ export const LocalDirectoryBar: React.FC<LocalDirectoryBarProps> = ({
   useEffect(() => {
     setDraftDir(isAuthenticated === false ? '' : (localPacksDir ?? ''));
   }, [localPacksDir, isAuthenticated]);
+
+  if (storageKind === 'opfs') {
+    const supported = isOpfsStorageSupported();
+    return (
+      <section
+        data-testid="am-opfs-storage-bar"
+        style={{
+          ...barStyle,
+          border: supported ? '1px solid #0284c7' : '1px solid #f59e0b',
+          backgroundColor: supported ? '#082f49' : '#451a03',
+        }}
+        aria-label={assetManagerI18n.t('opfsStorageTitle')}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+          <span
+            style={{
+              fontSize: '12px',
+              fontWeight: 700,
+              color: supported ? '#7dd3fc' : '#fcd34d',
+            }}
+          >
+            {assetManagerI18n.t('opfsStorageTitle')}
+          </span>
+          <span
+            data-testid="am-opfs-storage-status"
+            style={{ fontSize: '12px', color: supported ? '#e0f2fe' : '#fef3c7' }}
+          >
+            {supported
+              ? assetManagerI18n.t('opfsStorageActiveStatus')
+              : assetManagerI18n.t('opfsStorageUnsupportedStatus')}
+          </span>
+        </div>
+      </section>
+    );
+  }
 
   const unauthenticated = isAuthenticated === false;
   const statusText = unauthenticated

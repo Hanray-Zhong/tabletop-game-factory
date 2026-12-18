@@ -5,6 +5,7 @@ import path from 'node:path';
 import {
   TgpValidationError,
   decodeAndVerifyTgpPack,
+  isValidSlotId,
   type StoredPackSummary,
 } from '@factory/asset-kit';
 import type { AuthService } from './auth/auth-service.js';
@@ -27,6 +28,13 @@ import {
   resolvePackTarget,
   resolveVerifiedBaseDir,
 } from './local-pack-fs.js';
+import {
+  getVerifiedPackMetadata,
+  readVerifiedPackSlotAsset,
+  removePackIndexAndSlots,
+  toStoredPackMetadata,
+  upsertPackIndexAndSlots,
+} from './local-pack-index.js';
 import type { JsonlLogger } from './logging/jsonl-logger.js';
 import { logLocalPacksEvent } from './logging/server-log-helpers.js';
 
@@ -126,18 +134,87 @@ export async function handleLocalPacksRoutes(
     if (tail.length === 0) {
       return sendPackError(404, 'NOT_FOUND', 'Missing gameId');
     }
-    if (tail.length > 2) {
-      const hasTraversal = tail.some((seg) => seg === '.' || seg === '..' || seg.includes('..'));
-      return sendPackError(
-        hasTraversal ? 403 : 404,
-        hasTraversal ? 'FORBIDDEN_PATH' : 'NOT_FOUND',
-        hasTraversal ? 'Path traversal rejected' : 'Not Found',
-      );
+    if (tail.some((seg) => seg === '.' || seg === '..' || seg.includes('..'))) {
+      return sendPackError(403, 'FORBIDDEN_PATH', 'Path traversal rejected');
+    }
+    if (tail.length > 4) {
+      return sendPackError(404, 'NOT_FOUND', 'Not Found');
     }
 
     const realBaseDir = await resolveVerifiedBaseDir(user.localPacksDir);
     const gameId = tail[0] ?? '';
     resolvedGameId = gameId;
+
+    // GET /api/local-packs/:gameId/active/meta — lightweight metadata only (zero binary transfer)
+    if (tail.length === 3) {
+      if (tail[1] !== 'active' || tail[2] !== 'meta') {
+        return sendPackError(404, 'NOT_FOUND', 'Not Found');
+      }
+      if (method !== 'GET') {
+        sendJsonError(res, 405, 'METHOD_NOT_ALLOWED', 'Method Not Allowed');
+        return true;
+      }
+      const activePackId = ctx.authService.getActivePackId(user.id, gameId);
+      const gameDirInfo = await resolveGameDir(realBaseDir, gameId, false);
+      if (!activePackId || !gameDirInfo.exists) {
+        res.writeHead(204);
+        res.end();
+        return true;
+      }
+      const metaInfo = await getVerifiedPackMetadata(
+        realBaseDir,
+        gameDirInfo.realGameDir,
+        gameId,
+        activePackId,
+      );
+      if (!metaInfo) {
+        res.writeHead(204);
+        res.end();
+        return true;
+      }
+      sendJson(res, 200, toStoredPackMetadata(metaInfo.entry));
+      return true;
+    }
+
+    // GET /api/local-packs/:gameId/:packId/slots/:slotId — on-demand single-slot binary read
+    if (tail.length === 4) {
+      if (tail[2] !== 'slots') {
+        return sendPackError(404, 'NOT_FOUND', 'Not Found');
+      }
+      if (method !== 'GET') {
+        sendJsonError(res, 405, 'METHOD_NOT_ALLOWED', 'Method Not Allowed');
+        return true;
+      }
+      const packId = tail[1] ?? '';
+      const slotId = tail[3] ?? '';
+      assertValidPathId(packId, 'packId');
+      if (!isValidSlotId(slotId)) {
+        throw new LocalPacksHttpError(400, 'INVALID_SLOT_ID', `Invalid slotId "${slotId}"`);
+      }
+      const gameDirInfo = await resolveGameDir(realBaseDir, gameId, false);
+      if (!gameDirInfo.exists) {
+        return sendPackError(404, 'SLOT_NOT_FOUND', `Slot "${slotId}" not found`);
+      }
+      const slotAsset = await readVerifiedPackSlotAsset(
+        realBaseDir,
+        gameDirInfo.realGameDir,
+        gameId,
+        packId,
+        slotId,
+      );
+      if (!slotAsset) {
+        return sendPackError(404, 'SLOT_NOT_FOUND', `Slot "${slotId}" not found`);
+      }
+      res.writeHead(200, {
+        'Content-Type': slotAsset.mimeType,
+        'Content-Length': slotAsset.bytes.byteLength,
+        'Cache-Control': 'no-store',
+        'X-Tgp-Slot-Path': slotAsset.path,
+        'X-Tgp-Slot-Sha256': slotAsset.sha256,
+      });
+      res.end(slotAsset.bytes);
+      return true;
+    }
 
     if (tail.length === 1) {
       if (method !== 'GET') {
@@ -291,6 +368,32 @@ export async function handleLocalPacksRoutes(
         throw err;
       }
 
+      let importedAt: string;
+      try {
+        const indexedEntry = await upsertPackIndexAndSlots(
+          realBaseDir,
+          gameDirInfo.realGameDir,
+          target.targetPath,
+          verified,
+        );
+        importedAt = indexedEntry.summary.importedAt;
+      } catch (indexErr) {
+        if (indexErr instanceof LocalPacksHttpError) {
+          throw indexErr;
+        }
+        const detail = indexErr instanceof Error ? indexErr.message : String(indexErr);
+        logLocalPacksEvent(ctx.logger, {
+          event: 'local_packs.error',
+          requestId,
+          level: 'warn',
+          gameId,
+          errorCode: 'INDEX_CACHE_WARN',
+          message: `Failed to update S2 index/slot cache for ${verified.manifest.packId}: ${detail}`,
+          meta: { userId: user.id, packId: verified.manifest.packId },
+        });
+        importedAt = (await fs.stat(target.targetPath)).mtime.toISOString();
+      }
+
       if (activate) {
         ctx.authService.setActivePackId(user.id, gameId, verified.manifest.packId);
       }
@@ -303,7 +406,7 @@ export async function handleLocalPacksRoutes(
         version: verified.manifest.version,
         defaultRenderMode: verified.manifest.defaultRenderMode,
         slotCount: Object.keys(verified.manifest.slotMappings).length,
-        importedAt: new Date().toISOString(),
+        importedAt,
         active: activePackId === verified.manifest.packId,
       };
       logLocalPacksEvent(ctx.logger, {
@@ -333,6 +436,7 @@ export async function handleLocalPacksRoutes(
       if (target.exists) {
         await fs.rm(target.targetPath, { force: true });
       }
+      await removePackIndexAndSlots(realBaseDir, gameDirInfo.realGameDir, second);
     }
     if (ctx.authService.getActivePackId(user.id, gameId) === second) {
       ctx.authService.setActivePackId(user.id, gameId, null);

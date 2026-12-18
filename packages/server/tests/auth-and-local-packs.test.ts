@@ -564,4 +564,146 @@ describe('S2 Local Packs API security & atomic disk storage (Review Focus #1)', 
     expect(await storage.listPacks('reference-duel')).toEqual([]);
     expect(await storage.getActivePackId('reference-duel')).toBeNull();
   });
+
+  it('maintains lightweight .packs-index.json and serves on-demand /active/meta and /slots/:slotId endpoints', async () => {
+    const server = await createFactoryServer({
+      registry: createDefaultGameRegistry(),
+      dbPath: ':memory:',
+      port: 0,
+      host: '127.0.0.1',
+    });
+    activeServers.push(server);
+    const baseUrl = `http://127.0.0.1:${server.port}`;
+
+    const packsDir = await makeTempDir('factory-s2-slots-');
+    const regRes = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 's2_slot_user', password: 'password123' }),
+    });
+    expect(regRes.status).toBe(201);
+    const cookie = extractSessionCookie(regRes);
+
+    const patchRes = await fetch(`${baseUrl}/api/profile`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ localPacksDir: packsDir }),
+    });
+    expect(patchRes.status).toBe(200);
+
+    const mocks = await generateMockPacks(createTestSlots('reference-duel'));
+    const decoded = await decodeAndVerifyTgpPack(mocks.artworkOnly, 'reference-duel', 1);
+    const packId = decoded.manifest.packId;
+
+    const storage = createLocalApiPackStorage({
+      baseUrl,
+      fetchImpl: (input, init) => {
+        const headers = new Headers(init?.headers);
+        headers.set('Cookie', cookie);
+        return fetch(input, { ...init, headers });
+      },
+    });
+
+    // No active pack -> /active/meta returns null (204)
+    expect(await storage.getActivePackMeta?.('reference-duel')).toBeNull();
+
+    // Import & activate pack -> creates .packs-index.json & .slots/<packId>/
+    await storage.importPack(mocks.artworkOnly, 'reference-duel', 1, { activate: true });
+    const gameDir = path.join(packsDir, 'reference-duel');
+    const indexRaw = await fs.readFile(path.join(gameDir, '.packs-index.json'), 'utf8');
+    const parsedIndex = JSON.parse(indexRaw) as { entries: Record<string, unknown> };
+    expect(Object.hasOwn(parsedIndex.entries, packId)).toBe(true);
+
+    // Lightweight metadata endpoint returns manifest + strings without full pack binary
+    const meta = await storage.getActivePackMeta?.('reference-duel');
+    expect(meta?.packId).toBe(packId);
+    expect(meta?.manifest.gameId).toBe('reference-duel');
+
+    // On-demand single slot read returns exact verified asset bytes
+    const card01 = await storage.getSlotAsset?.('reference-duel', packId, 'CARD_01');
+    expect(card01?.slotId).toBe('CARD_01');
+    expect(card01?.bytes).toEqual(decoded.images.CARD_01?.bytes);
+
+    // Unknown slot -> null (404); traversal segment -> 403 FORBIDDEN_PATH
+    expect(await storage.getSlotAsset?.('reference-duel', packId, 'NON_EXISTENT')).toBeNull();
+    const travRes = await fetch(
+      `${baseUrl}/api/local-packs/reference-duel/${encodeURIComponent(packId)}/slots/bad..slot`,
+      { headers: { Cookie: cookie } },
+    );
+    expect(travRes.status).toBe(403);
+    expect(await travRes.json()).toMatchObject({ code: 'FORBIDDEN_PATH' });
+
+    // Deleting .slots cache on disk auto-rebuilds cleanly under concurrent cold-cache reads
+    await fs.rm(path.join(gameDir, '.slots', packId), { recursive: true, force: true });
+    const concurrentSlots = await Promise.all([
+      storage.getSlotAsset?.('reference-duel', packId, 'CARD_01'),
+      storage.getSlotAsset?.('reference-duel', packId, 'DIE_1_FACE_1'),
+      storage.getSlotAsset?.('reference-duel', packId, 'ICON_ATK'),
+      storage.getSlotAsset?.('reference-duel', packId, 'CARD_01'),
+      storage.getSlotAsset?.('reference-duel', packId, 'DIE_1_FACE_1'),
+    ]);
+    expect(concurrentSlots[0]?.bytes).toEqual(decoded.images.CARD_01?.bytes);
+    expect(concurrentSlots[1]?.bytes).toEqual(decoded.images.DIE_1_FACE_1?.bytes);
+    expect(concurrentSlots[2]?.bytes).toEqual(decoded.images.ICON_ATK?.bytes);
+
+    // Tampered .packs-index.json (bad HMAC + malicious traversal key + broken manifest) safely rebuilds
+    // without deleting any .tgp file or crashing with 500
+    await fs.writeFile(
+      path.join(gameDir, '.packs-index.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        hmac: '0'.repeat(64),
+        entries: {
+          [`../${packId}.tgp`]: { packId: `../${packId}.tgp`, gameId: 'reference-duel' },
+          [packId]: {
+            packId,
+            gameId: 'reference-duel',
+            mtimeMs: 1,
+            size: 1,
+            manifest: { slotMappings: null },
+          },
+        },
+      }),
+      'utf8',
+    );
+    const listedAfterTamper = await storage.listPacks('reference-duel');
+    expect(listedAfterTamper.map((p) => p.packId)).toEqual([packId]);
+    await expect(fs.access(path.join(gameDir, `${packId}.tgp`))).resolves.toBeUndefined();
+    const metaAfterTamper = await storage.getActivePackMeta?.('reference-duel');
+    expect(metaAfterTamper?.packId).toBe(packId);
+
+    // Symlinked .slots escaping localPacksDir must be rejected with 403 without writing outside
+    const outsideDir = await fs.mkdtemp(path.join(os.tmpdir(), 'factory-s2-outside-'));
+    tempDirs.push(outsideDir);
+    await fs.rm(path.join(gameDir, '.slots'), { recursive: true, force: true });
+    await fs.symlink(outsideDir, path.join(gameDir, '.slots'));
+    const symlinkRes = await fetch(
+      `${baseUrl}/api/local-packs/reference-duel/${encodeURIComponent(packId)}/slots/CARD_01`,
+      { headers: { Cookie: cookie } },
+    );
+    expect(symlinkRes.status).toBe(403);
+    expect(await fs.readdir(outsideDir)).toEqual([]);
+    await fs.rm(path.join(gameDir, '.slots'), { force: true });
+
+    // Invalid packId / slotId return 400 even when gameDir does not exist
+    const invalidPackRes = await fetch(
+      `${baseUrl}/api/local-packs/nonexistent-game/active/slots/CARD_01`,
+      { headers: { Cookie: cookie } },
+    );
+    expect(invalidPackRes.status).toBe(400);
+    const invalidSlotRes = await fetch(
+      `${baseUrl}/api/local-packs/nonexistent-game/valid-pack/slots/bad$slot`,
+      { headers: { Cookie: cookie } },
+    );
+    expect(invalidSlotRes.status).toBe(400);
+
+    // Deleting pack cleans up .slots/<packId> and prunes .packs-index.json
+    await storage.getSlotAsset?.('reference-duel', packId, 'CARD_01');
+    await storage.deletePack('reference-duel', packId);
+    await expect(fs.access(path.join(gameDir, '.slots', packId))).rejects.toThrow();
+    const afterDeleteIndex = JSON.parse(
+      await fs.readFile(path.join(gameDir, '.packs-index.json'), 'utf8'),
+    ) as { entries: Record<string, unknown> };
+    expect(Object.hasOwn(afterDeleteIndex.entries, packId)).toBe(false);
+  });
 });

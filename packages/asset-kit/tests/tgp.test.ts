@@ -3,9 +3,12 @@ import { strToU8, zipSync } from 'fflate';
 import {
   ASSET_TYPES,
   TgpValidationError,
+  assertPackSlotsMatch,
   computeSha256Hex,
+  createTgpPackData,
   decodeAndVerifyTgpPack,
   encodeTgpPack,
+  evaluatePackSlotMatch,
   validateSlotsManifest,
   type GameSlotsManifest,
   type TgpPackData,
@@ -306,5 +309,64 @@ describe('Slot schema & .tgp codec/verification (Review Focus #1)', () => {
       'strings.json': strToU8('{"CARD_01": 123}'),
     });
     await expect(decodeAndVerifyTgpPack(badStringsZip, 'ref', 1)).rejects.toThrow(/MANIFEST_INVALID/);
+  });
+
+  it('evaluates slot match summary, allows text-only packs, and rejects ZERO_SLOTS_MATCHED', async () => {
+    const slots = buildAllTenTypeManifest();
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+    // 1. Partial pack with 2 matched + 1 obsolete/unknown slot -> valid summary
+    const partialWithExtra = await createTgpPackData({
+      packId: 'partial-extra',
+      gameId: 'ref',
+      schemaVersion: 1,
+      name: 'Partial Extra',
+      version: '1.0.0',
+      defaultRenderMode: 'artwork-only',
+      entries: [
+        { slotId: 'CARD_01', mimeType: 'image/png', bytes: pngBytes },
+        { slotId: 'TOKEN_HP', mimeType: 'image/png', bytes: pngBytes },
+        { slotId: 'DEPRECATED_SLOT_99', mimeType: 'image/png', bytes: pngBytes },
+      ],
+    });
+    const summary = assertPackSlotsMatch(partialWithExtra, slots);
+    expect(summary.totalDeclaredSlots).toBe(10);
+    expect(summary.packSlotCount).toBe(3);
+    expect(summary.matchedSlotIds).toEqual(['CARD_01', 'TOKEN_HP']);
+    expect(summary.ignoredSlotIds).toEqual(['DEPRECATED_SLOT_99']);
+    expect(summary.missingSlotIds.length).toBe(8);
+
+    // 2. Text-only pack (0 slot assets, only strings.json) -> allowed
+    const textOnly = await createTgpPackData({
+      packId: 'strings-only',
+      gameId: 'ref',
+      schemaVersion: 1,
+      name: 'Strings Only',
+      version: '1.0.0',
+      defaultRenderMode: 'artwork-only',
+      strings: { CARD_01: '自定义卡名' },
+      entries: [],
+    });
+    const textSummary = assertPackSlotsMatch(textOnly, slots);
+    expect(textSummary.packSlotCount).toBe(0);
+    expect(textSummary.matchedSlotIds).toEqual([]);
+
+    // 3. Pack has slots but 0 match declared slots -> ZERO_SLOTS_MATCHED error
+    const zeroMatchPack = await createTgpPackData({
+      packId: 'zero-match',
+      gameId: 'ref',
+      schemaVersion: 1,
+      name: 'Zero Match',
+      version: '1.0.0',
+      defaultRenderMode: 'artwork-only',
+      entries: [
+        { slotId: 'UNKNOWN_A', mimeType: 'image/png', bytes: pngBytes },
+        { slotId: 'UNKNOWN_B', mimeType: 'image/png', bytes: pngBytes },
+      ],
+    });
+    const evalZero = evaluatePackSlotMatch(zeroMatchPack, slots);
+    expect(evalZero.matchedSlotIds).toEqual([]);
+    expect(evalZero.ignoredSlotIds).toEqual(['UNKNOWN_A', 'UNKNOWN_B']);
+    expect(() => assertPackSlotsMatch(zeroMatchPack, slots)).toThrow(/ZERO_SLOTS_MATCHED/);
   });
 });

@@ -3,15 +3,18 @@ import { deleteDB, openDB } from 'idb';
 import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  OpfsStorageUnsupportedError,
   createAssetResolver,
-  createIdbPackStorage,
   createMemoryPackStorage,
+  createOpfsPackStorage,
   createStringResolver,
   decodeAndVerifyTgpPack,
   encodeTgpPack,
   generateMockPacks,
   validateSlotsManifest,
   type GameSlotsManifest,
+  type OpfsDirectoryLike,
+  type OpfsFileHandleLike,
   type PackStorage,
 } from '../src/index.js';
 import {
@@ -125,28 +128,212 @@ async function runStorageContractSuite(createStorage: () => PackStorage): Promis
   expect(await storage.getActivePackId('other-game')).toBe(otherSummary.packId);
 }
 
+function createMemoryOpfsRoot(): {
+  root: OpfsDirectoryLike;
+  stats: { reads: number; writes: number; removes: number };
+  corruptFile: (segments: string[], replacement: Uint8Array) => void;
+} {
+  type Node =
+    | { kind: 'dir'; children: Map<string, Node> }
+    | { kind: 'file'; bytes: Uint8Array };
+  const rootNode: { kind: 'dir'; children: Map<string, Node> } = {
+    kind: 'dir',
+    children: new Map(),
+  };
+  const stats = { reads: 0, writes: 0, removes: 0 };
+
+  function makeFileHandle(fileNode: { kind: 'file'; bytes: Uint8Array }): OpfsFileHandleLike {
+    return {
+      async getFile() {
+        return {
+          async arrayBuffer() {
+            stats.reads += 1;
+            const copy = new Uint8Array(new ArrayBuffer(fileNode.bytes.byteLength));
+            copy.set(fileNode.bytes);
+            return copy.buffer;
+          },
+        };
+      },
+      async createWritable() {
+        let pending = new Uint8Array(0);
+        return {
+          async write(data) {
+            stats.writes += 1;
+            pending = new Uint8Array(data.byteLength);
+            pending.set(data);
+          },
+          async close() {
+            fileNode.bytes = pending;
+          },
+        };
+      },
+    };
+  }
+
+  function makeDirHandle(dirNode: { kind: 'dir'; children: Map<string, Node> }): OpfsDirectoryLike {
+    return {
+      async getDirectoryHandle(name, options) {
+        const existing = dirNode.children.get(name);
+        if (existing) {
+          if (existing.kind !== 'dir') throw new Error(`Not a directory: ${name}`);
+          return makeDirHandle(existing);
+        }
+        if (!options?.create) throw new Error(`Directory not found: ${name}`);
+        const created: { kind: 'dir'; children: Map<string, Node> } = {
+          kind: 'dir',
+          children: new Map(),
+        };
+        dirNode.children.set(name, created);
+        return makeDirHandle(created);
+      },
+      async getFileHandle(name, options) {
+        const existing = dirNode.children.get(name);
+        if (existing) {
+          if (existing.kind !== 'file') throw new Error(`Not a file: ${name}`);
+          return makeFileHandle(existing);
+        }
+        if (!options?.create) throw new Error(`File not found: ${name}`);
+        const created: { kind: 'file'; bytes: Uint8Array } = {
+          kind: 'file',
+          bytes: new Uint8Array(0),
+        };
+        dirNode.children.set(name, created);
+        return makeFileHandle(created);
+      },
+      async removeEntry(name) {
+        stats.removes += 1;
+        dirNode.children.delete(name);
+      },
+    };
+  }
+
+  return {
+    root: makeDirHandle(rootNode),
+    stats,
+    corruptFile(segments, replacement) {
+      let cur: Node = rootNode;
+      for (const seg of segments) {
+        if (cur.kind !== 'dir') throw new Error(`Path segment not dir: ${seg}`);
+        const next = cur.children.get(seg);
+        if (!next) throw new Error(`Path segment missing: ${seg}`);
+        cur = next;
+      }
+      if (cur.kind !== 'file') throw new Error('Target is not a file');
+      cur.bytes = replacement;
+    },
+  };
+}
+
 describe('PackStorage & AssetResolver (Review Focus #1)', () => {
   it('preserves active pack on invalid import and isolates namespaces in memory storage', async () => {
     await runStorageContractSuite(() => createMemoryPackStorage());
   });
 
-  it('preserves active pack on invalid import and isolates namespaces in IndexedDB storage', async () => {
-    const dbName = `test-asset-kit-${Math.random().toString(36).slice(2)}`;
-    await runStorageContractSuite(() => createIdbPackStorage(dbName));
+  it('stores metadata only in IndexedDB and lazy-reads single slot binaries from OPFS', async () => {
+    const dbName = `test-opfs-asset-kit-${Math.random().toString(36).slice(2)}`;
+    const opfs = createMemoryOpfsRoot();
+    await runStorageContractSuite(() =>
+      createOpfsPackStorage({
+        dbName,
+        getRootDirectory: async () => opfs.root,
+        persistStorage: async () => true,
+      }),
+    );
+
+    // Verify metadata-only IDB & zero OPFS reads during listPacks/getActivePackMeta/getActivePackId
+    const storage = createOpfsPackStorage({
+      dbName,
+      getRootDirectory: async () => opfs.root,
+      persistStorage: async () => true,
+    });
+    const slots = createTestSlots('reference-duel');
+    const mocks = await generateMockPacks(slots);
+    const imported = await storage.importPack(mocks.artworkOnly, 'reference-duel', 1, {
+      activate: true,
+    });
+
+    // Inspect raw IDB record directly to guarantee zero binary images in IndexedDB
+    const rawDb = await openDB(dbName, 1);
+    const rawRecord = (await rawDb.get('packMetas', [
+      'reference-duel',
+      imported.packId,
+    ])) as Record<string, unknown>;
+    rawDb.close();
+    expect(rawRecord).toBeDefined();
+    expect(rawRecord.images).toBeUndefined();
+    expect(typeof rawRecord.opfsRevision).toBe('string');
+
+    opfs.stats.reads = 0;
+    const listed = await storage.listPacks('reference-duel');
+    const activeId = await storage.getActivePackId('reference-duel');
+    const meta = await storage.getActivePackMeta?.('reference-duel');
+    expect(listed.length).toBe(1);
+    expect(activeId).toBe(imported.packId);
+    expect(meta?.packId).toBe(imported.packId);
+    // Critical M3.1 invariant: listing & metadata lookup perform ZERO OPFS binary reads
+    expect(opfs.stats.reads).toBe(0);
+
+    // On-demand single slot read touches ONLY 1 OPFS file and verifies SHA-256
+    const card01 = await storage.getSlotAsset?.('reference-duel', imported.packId, 'CARD_01');
+    expect(card01?.slotId).toBe('CARD_01');
+    expect(card01?.bytes.byteLength).toBeGreaterThan(0);
+    expect(opfs.stats.reads).toBe(1);
+
+    // Tampering with stored OPFS binary triggers CHECKSUM_MISMATCH
+    opfs.corruptFile(
+      ['tgp-packs', 'reference-duel', imported.packId, String(rawRecord.opfsRevision), 'CARD_01.svg'],
+      new TextEncoder().encode('<svg>tampered</svg>'),
+    );
+    await expect(
+      storage.getSlotAsset?.('reference-duel', imported.packId, 'CARD_01'),
+    ).rejects.toThrow(/CHECKSUM_MISMATCH/);
+
+    // Re-importing same packId writes a fresh immutable revision and cleans up superseded revision
+    const removesBefore = opfs.stats.removes;
+    await storage.importPack(mocks.artworkOnly, 'reference-duel', 1, { activate: true });
+    expect(opfs.stats.removes).toBeGreaterThan(removesBefore);
+    const restored = await storage.getSlotAsset?.('reference-duel', imported.packId, 'CARD_01');
+    expect(restored?.slotId).toBe('CARD_01');
+
+    // Concurrent re-imports of same (gameId, packId) serialize cleanly with zero orphan revisions
+    const removesBeforeConcurrent = opfs.stats.removes;
+    await Promise.all([
+      storage.importPack(mocks.artworkOnly, 'reference-duel', 1, { activate: true }),
+      storage.importPack(mocks.artworkOnly, 'reference-duel', 1, { activate: true }),
+    ]);
+    expect(opfs.stats.removes).toBeGreaterThanOrEqual(removesBeforeConcurrent + 2);
+
+    // Unsafe OPFS path segments are rejected on read/delete paths
+    await expect(
+      storage.getSlotAsset?.('reference-duel', '../escape', 'CARD_01'),
+    ).rejects.toThrow(/MANIFEST_INVALID/);
+    await expect(storage.deletePack('reference-duel', '../escape')).rejects.toThrow(
+      /MANIFEST_INVALID/,
+    );
+  });
+
+  it('throws OpfsStorageUnsupportedError when modern OPFS API is unavailable', async () => {
+    const storage = createOpfsPackStorage({
+      dbName: `test-opfs-unsupported-${Math.random().toString(36).slice(2)}`,
+    });
+    await expect(storage.listPacks('reference-duel')).rejects.toBeInstanceOf(
+      OpfsStorageUnsupportedError,
+    );
   });
 
   it('recovers and retries IndexedDB openDB after a transient open rejection', async () => {
-    const dbName = `test-asset-kit-retry-${Math.random().toString(36).slice(2)}`;
+    const dbName = `test-opfs-retry-${Math.random().toString(36).slice(2)}`;
+    const opfs = createMemoryOpfsRoot();
     const higherVersionDb = await openDB(dbName, 2);
     higherVersionDb.close();
 
-    const storage = createIdbPackStorage(dbName);
+    const storage = createOpfsPackStorage({
+      dbName,
+      getRootDirectory: async () => opfs.root,
+    });
     await expect(storage.listPacks('reference-duel')).rejects.toThrow(/version/i);
 
-    // Clear the conflicting v2 database so the next openDB(dbName, 1) attempt can succeed
     await deleteDB(dbName);
-
-    // Must retry openDB rather than staying permanently bricked on the cached rejection
     await expect(storage.listPacks('reference-duel')).resolves.toEqual([]);
   });
 

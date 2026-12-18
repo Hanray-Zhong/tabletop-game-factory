@@ -1,4 +1,5 @@
 import {
+  assertPackSlotsMatch,
   createTgpPackData,
   decodeAndVerifyTgpPack,
   encodeTgpPack,
@@ -6,6 +7,7 @@ import {
   type AssetSlotSpec,
   type AssetType,
   type TgpAssetMimeType,
+  type TgpMatchSummary,
   type TgpPackData,
 } from '@factory/asset-kit';
 import { assetManagerI18n, getAssetTypeLabel } from './locales/zh-CN.js';
@@ -132,11 +134,17 @@ export async function assertValidModel3dContent(
   }
 }
 
+export interface VerifiedImportResult {
+  pack: TgpPackData;
+  matchSummary: TgpMatchSummary;
+}
+
 export async function verifyImportedPackForGame(
   bytes: Uint8Array,
   game: AssetManagerGameEntry,
-): Promise<TgpPackData> {
+): Promise<VerifiedImportResult> {
   const verified = await decodeAndVerifyTgpPack(bytes, game.gameId, game.slots.schemaVersion);
+  const matchSummary = assertPackSlotsMatch(verified, game.slots);
   const slotById = new Map(game.slots.slots.map((slot) => [slot.slotId, slot]));
 
   for (const [slotId, asset] of Object.entries(verified.images)) {
@@ -171,5 +179,5 @@ export async function verifyImportedPackForGame(
     }
   }
 
-  return verified;
+  return { pack: verified, matchSummary };
 }

@@ -50,24 +50,38 @@ export {
 
 export {
   TgpValidationError,
+  assertPackSlotsMatch,
   computeSha256Hex,
   createTgpPackData,
   decodeAndVerifyTgpPack,
   encodeTgpPack,
+  evaluatePackSlotMatch,
   type CreateTgpPackInput,
   type TgpImageAsset,
+  type TgpMatchSummary,
   type TgpPackData,
   type TgpSlotAsset,
   type TgpValidationErrorCode,
 } from './tgp.js';
 
 export {
-  createIdbPackStorage,
   createMemoryPackStorage,
   type ImportPackOptions,
   type PackStorage,
+  type PackStorageKind,
+  type StoredPackMetadata,
   type StoredPackSummary,
 } from './storage.js';
+
+export {
+  OpfsStorageUnsupportedError,
+  createOpfsPackStorage,
+  isOpfsStorageSupported,
+  type OpfsDirectoryLike,
+  type OpfsFileHandleLike,
+  type OpfsPackStorageOptions,
+  type OpfsWritableLike,
+} from './opfs-storage.js';
 
 export {
   LocalApiStorageError,

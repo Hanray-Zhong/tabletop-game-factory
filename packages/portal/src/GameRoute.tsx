@@ -124,6 +124,7 @@ export const GameRoute: React.FC<GameRouteProps> = ({
 
   const targetGameId = game?.gameId ?? '';
   const targetSchemaVersion = game?.slots.schemaVersion ?? 0;
+  const isBrowserOpfs = storage.kind === 'opfs';
   const skipRemotePackFetch =
     !game?.mountApp || (usesRemoteLocalDirStorage && (authLoading || !user || !user.localPacksDir));
   const remoteScopeKey = usesRemoteLocalDirStorage
@@ -470,15 +471,15 @@ export const GameRoute: React.FC<GameRouteProps> = ({
             </div>
 
             <AssetManagerPage
-              key={`${user?.id ?? 'guest'}:${user?.localPacksDir ?? ''}:${game.gameId}`}
+              key={isBrowserOpfs ? `opfs:${game.gameId}` : `${user?.id ?? 'guest'}:${user?.localPacksDir ?? ''}:${game.gameId}`}
               games={assetManagerGames}
               initialGameId={game.gameId}
               storage={storage}
               onPackActivated={handleModalPackActivated}
-              localPacksDir={user?.localPacksDir ?? null}
-              isAuthenticated={Boolean(user)}
-              onSaveLocalPacksDir={handleSaveLocalDir}
-              onRequestLogin={openAuthModal}
+              localPacksDir={isBrowserOpfs ? null : (user?.localPacksDir ?? null)}
+              isAuthenticated={isBrowserOpfs ? undefined : Boolean(user)}
+              onSaveLocalPacksDir={isBrowserOpfs ? undefined : handleSaveLocalDir}
+              onRequestLogin={isBrowserOpfs ? undefined : openAuthModal}
             />
           </div>
         </div>

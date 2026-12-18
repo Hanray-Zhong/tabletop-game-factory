@@ -24,6 +24,7 @@ export const AssetManagerRoute: React.FC<AssetManagerRouteProps> = ({
 }) => {
   const { gameId } = useParams<{ gameId?: string }>();
   const { user, openAuthModal, updateProfile } = useAuth();
+  const isBrowserOpfs = storage.kind === 'opfs';
   const assetManagerGames = useMemo(() => toAssetManagerGames(games), [games]);
   const resolvedGame = getPortalGame(gameId, games) ?? games[0] ?? null;
 
@@ -39,7 +40,9 @@ export const AssetManagerRoute: React.FC<AssetManagerRouteProps> = ({
           <Link to="/" className="font-semibold text-sky-400 hover:underline">
             {portalI18n.t('amBackShelfBtn')}
           </Link>
-          <span className="text-slate-300">{portalI18n.t('amBarTitle')}</span>
+          <span className="text-slate-300">
+            {portalI18n.t(isBrowserOpfs ? 'amBarTitleOpfs' : 'amBarTitle')}
+          </span>
         </div>
         {resolvedGame ? (
           <div className="flex items-center gap-2">
@@ -71,15 +74,15 @@ export const AssetManagerRoute: React.FC<AssetManagerRouteProps> = ({
       </div>
 
       <AssetManagerPage
-        key={`${user?.id ?? 'guest'}:${user?.localPacksDir ?? ''}`}
+        key={isBrowserOpfs ? 'opfs' : `${user?.id ?? 'guest'}:${user?.localPacksDir ?? ''}`}
         games={assetManagerGames}
         initialGameId={gameId}
         storage={storage}
         onPackActivated={onPackChanged}
-        localPacksDir={user?.localPacksDir ?? null}
-        isAuthenticated={Boolean(user)}
-        onSaveLocalPacksDir={handleSaveLocalDir}
-        onRequestLogin={openAuthModal}
+        localPacksDir={isBrowserOpfs ? null : (user?.localPacksDir ?? null)}
+        isAuthenticated={isBrowserOpfs ? undefined : Boolean(user)}
+        onSaveLocalPacksDir={isBrowserOpfs ? undefined : handleSaveLocalDir}
+        onRequestLogin={isBrowserOpfs ? undefined : openAuthModal}
       />
     </div>
   );

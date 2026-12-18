@@ -71,6 +71,16 @@ export const assetManagerI18n = createI18n('zh-CN', {
   localDirEmptyError: '请输入有效的本地资源目录路径',
   localDirSaveError: '保存本地资源目录失败',
   localDirLoginBtn: '登录账号',
+  opfsStorageTitle: '浏览器本地私有存储（OPFS + 轻量索引）',
+  opfsStorageActiveStatus:
+    '资源包仅保存在当前浏览器的私有文件空间内，零上传公网服务器，支持随时导出 .tgp 备份。',
+  opfsStorageUnsupportedStatus:
+    '当前浏览器不支持 OPFS（或处于非安全 HTTP 环境），请升级至新版 Chrome、Edge、Safari 或 Firefox 后重试。',
+  importMatchAll: '已导入资源包「{name}」：全部 {matched} / {total} 个槽位匹配成功。',
+  importMatchPartial:
+    '已导入资源包「{name}」：已匹配 {matched} / {total} 个槽位；{missing} 个缺失槽位自动使用占位；已安全忽略 {ignored} 个过期/未声明槽位。',
+  importMatchTextOnly:
+    '已导入纯文案资源包「{name}」（含 {stringCount} 条文案覆盖），全部 {total} 个资源槽位保持占位。',
 
   slotsHeading: '资源槽位（已绑定 {bound} / {total}）',
   batchUploadLabel: '批量上传（按文件名匹配槽位 ID，支持 2D 图片与 3D/贴图/环境资源）',
@@ -147,6 +157,10 @@ export const assetManagerI18n = createI18n('zh-CN', {
   errApiForbiddenOrigin: '同源安全校验未通过，请求已被拒绝。',
   errApiLocalDirNotAccessible: '配置的本地资源目录不可访问，请检查磁盘路径与权限。',
   errApiInvalidPackId: '资源包标识无效或使用了保留名称，请更换名称后重试。',
+  errZeroSlotsMatched:
+    '导入失败：该资源包不包含任何与当前游戏声明槽位匹配的资源（0 命中），请确认资源包是否对应当前游戏版本。',
+  errOpfsUnsupported:
+    '当前浏览器不支持 OPFS 私有文件系统（或未处于安全上下文），请升级至新版 Chrome、Edge、Safari 或 Firefox。',
 });
 
 export function translateLocalApiErrorCode(code: string): string | null {
@@ -163,6 +177,10 @@ export function translateLocalApiErrorCode(code: string): string | null {
       return assetManagerI18n.t('errApiLocalDirNotAccessible');
     case 'INVALID_PACK_ID':
       return assetManagerI18n.t('errApiInvalidPackId');
+    case 'ZERO_SLOTS_MATCHED':
+      return assetManagerI18n.t('errZeroSlotsMatched');
+    case 'OPFS_UNSUPPORTED':
+      return assetManagerI18n.t('errOpfsUnsupported');
     default:
       return null;
   }
