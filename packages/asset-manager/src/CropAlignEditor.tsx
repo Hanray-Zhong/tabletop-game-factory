@@ -192,10 +192,11 @@ export const CropAlignEditor: React.FC<CropAlignEditorProps> = ({
       </div>
 
       <div
+        data-testid="am-crop-stage"
         style={{
           position: 'relative',
           width: '100%',
-          maxWidth: '360px',
+          maxWidth: slot.aspectRatio > 2.2 ? '100%' : '360px',
           aspectRatio: String(slot.aspectRatio),
           backgroundColor: '#1e293b',
           border: '1px solid #475569',
@@ -218,11 +219,11 @@ export const CropAlignEditor: React.FC<CropAlignEditorProps> = ({
               transformOrigin: 'center center',
             }}
           />
-        ) : (
+        ) : !hasHotspots ? (
           <span style={{ fontSize: '12px', color: '#94a3b8' }}>
             {assetManagerI18n.t('cropNoArtwork')}
           </span>
-        )}
+        ) : null}
 
         {slot.safeArea ? (
           <div
@@ -242,6 +243,7 @@ export const CropAlignEditor: React.FC<CropAlignEditorProps> = ({
               return (
                 <div
                   key={spot.id}
+                  title={spotLabel}
                   style={{
                     position: 'absolute',
                     left: `${spot.x * 100}%`,
@@ -249,23 +251,40 @@ export const CropAlignEditor: React.FC<CropAlignEditorProps> = ({
                     width: `${spot.width * 100}%`,
                     height: `${spot.height * 100}%`,
                     border: '2px dashed #fbbf24',
-                    backgroundColor: 'rgba(251, 191, 36, 0.12)',
+                    backgroundColor: 'rgba(251, 191, 36, 0.14)',
                     color: '#fef08a',
-                    fontSize: '11px',
+                    fontSize: '10px',
                     fontWeight: 700,
+                    lineHeight: 1.15,
+                    padding: '2px 4px',
+                    overflow: 'hidden',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
                     boxSizing: 'border-box',
                   }}
                 >
-                  {spotLabel}
+                  <span
+                    style={{
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                      maxWidth: '100%',
+                    }}
+                  >
+                    {spotLabel}
+                  </span>
                 </div>
               );
             })}
           </div>
         ) : null}
       </div>
+      {!safePreviewUrl && hasHotspots ? (
+        <div data-testid="am-crop-no-artwork-caption" style={{ fontSize: '11px', color: '#94a3b8' }}>
+          {assetManagerI18n.t('cropNoArtwork')}
+        </div>
+      ) : null}
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '8px' }}>
         <label style={{ fontSize: '12px', display: 'flex', flexDirection: 'column', gap: '2px' }}>
