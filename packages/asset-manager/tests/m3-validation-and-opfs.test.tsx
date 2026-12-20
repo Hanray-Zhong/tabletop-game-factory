@@ -165,4 +165,44 @@ describe('M3.1 .tgp mismatch protection, import match summary, and OPFS storage 
     expect(screen.queryByTestId('am-local-dir-input')).not.toBeInTheDocument();
     expect(screen.queryByTestId('am-request-login-btn')).not.toBeInTheDocument();
   });
+
+  it('expands wide board crop stage and moves empty-artwork caption outside hotspot overlay', async () => {
+    const wideGames: AssetManagerGameEntry[] = [
+      {
+        gameId: 'wide-board-demo',
+        title: '宽版棋盘测试',
+        slots: {
+          gameId: 'wide-board-demo',
+          schemaVersion: 1,
+          defaultStrings: { BOARD_WIDE: '宽版棋盘' },
+          slots: [
+            {
+              slotId: 'BOARD_WIDE',
+              assetType: 'board',
+              aspectRatio: 5.3,
+              allowedRenderModes: ['artwork-only'],
+              placeholder: { label: '宽版棋盘', colorGroup: 'stone', symbol: 'BW' },
+              hotspots: [
+                { id: 'HS_MAIN', label: '林间空地', x: 0.14, y: 0.08, width: 0.72, height: 0.84 },
+                { id: 'HS_LEFT', label: '打树翻牌提示', x: 0.02, y: 0.65, width: 0.1, height: 0.3 },
+              ],
+            },
+          ],
+        },
+      },
+    ];
+    render(
+      <AssetManagerPage
+        games={wideGames}
+        initialGameId="wide-board-demo"
+        storage={createMemoryPackStorage()}
+      />,
+    );
+
+    const stage = screen.getByTestId('am-crop-stage');
+    expect(stage.style.maxWidth).toBe('100%');
+    expect(screen.getByTestId('am-crop-no-artwork-caption')).toBeInTheDocument();
+    const overlay = screen.getByTestId('am-hotspot-overlay');
+    expect(overlay.querySelector('[title="打树翻牌提示"]')).not.toBeNull();
+  });
 });

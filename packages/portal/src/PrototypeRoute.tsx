@@ -212,7 +212,8 @@ export const PrototypeRoute: React.FC<PrototypeRouteProps> = ({
 
       <div
         ref={hostContainerRef}
-        className="rounded-2xl border border-slate-800 bg-slate-100 p-2 text-slate-900"
+        data-testid="prototype-host-container"
+        className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-100 text-slate-900"
       />
     </div>
   );

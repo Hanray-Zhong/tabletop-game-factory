@@ -148,6 +148,39 @@ describe('Portal C1 prototype-only game support (P0-1)', () => {
     expect(screen.getByTestId('c1-proto-mounted')).toHaveTextContent('scenario=c1-opening');
     expect(captured.some((c) => c.playtestScenarioId === 'c1-opening')).toBe(true);
     expect(screen.queryByRole('link', { name: '打开正式游戏' })).toBeNull();
+    const hostEl = screen.getByTestId('prototype-host-container');
+    expect(hostEl.className).toContain('overflow-hidden');
+    expect(hostEl.className).not.toMatch(/\bp-2\b/);
+  });
+
+  it('omits browser-local-solo badge on server-hosted C1 prototype mods while keeping it on OPFS mods', () => {
+    const captured: PrototypeHostContext[] = [];
+    const serverC1Mod: PortalGameEntry = {
+      ...makePrototypeOnlyGame(captured),
+      gameId: 'server-c1-mod',
+      isMod: true,
+      modVersion: '0.1.0',
+      modSource: 'server',
+      onlineCapable: false,
+    };
+    const opfsC1Mod: PortalGameEntry = {
+      ...makePrototypeOnlyGame(captured),
+      gameId: 'opfs-c1-mod',
+      isMod: true,
+      modVersion: '0.1.0',
+      modSource: 'opfs',
+      onlineCapable: false,
+    };
+    render(
+      <App
+        games={[serverC1Mod, opfsC1Mod]}
+        storage={createMemoryPackStorage()}
+        initialEntries={['/']}
+        hostname="127.0.0.1"
+      />,
+    );
+    expect(screen.getByTestId('shelf-game-server-c1-mod').textContent).not.toContain('浏览器本地单人');
+    expect(screen.getByTestId('shelf-game-opfs-c1-mod').textContent).toContain('浏览器本地单人');
   });
 
   it('excludes prototype-only games from room lobby selector and renders fallback slot preview in AssetManager', () => {
