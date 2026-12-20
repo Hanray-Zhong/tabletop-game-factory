@@ -316,7 +316,7 @@ export const ShelfPage: React.FC<ShelfPageProps> = ({
                           {portalI18n.t('shelfModBadge', { version: game.modVersion })}
                         </span>
                       ) : null}
-                      {game.isMod && game.onlineCapable === false ? (
+                      {game.isMod && game.modSource !== 'server' && game.onlineCapable === false ? (
                         <span className="rounded-full border border-sky-500/40 bg-sky-950/60 px-2 py-0.5 text-xs font-semibold text-sky-200">
                           {portalI18n.t('shelfModLocalSoloBadge')}
                         </span>
