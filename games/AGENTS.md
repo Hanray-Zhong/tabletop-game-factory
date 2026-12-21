@@ -12,9 +12,9 @@
   - `slots.json` 覆盖槽位、`zh-CN` 中性 `defaultStrings`、`allowedRenderModes`、归一化 `[0,1]` `hotspots` 及 `model-3d` 的 `model3dMeta`。
   - `src/` 导出强类型槽位常量、占位组件与 `mount*SlotPreview(container, ctx): MountedHandle`（支持 `update` 热刷新）。
 - `prototype/`（`@game/<id>-prototype`）：阶段 C1 **空间灰盒桌游原型**，挂载至 `/prototype/:gameId`。
-  - 仅消费 `rules/` 导出定义，全简体中文 UI，导出 `mount*Prototype(container, ctx): MountedHandle`（零规则复写、零网页表单退化、零内部实例 ID 泄漏，具备真实桌面分区/实体卡牌/点选高亮空间落位/折叠调试抽屉，支持视角切换、Replay 导出与 Playwright 多态实机截图复审）。
+  - 仅消费 `rules/` 导出定义，全简体中文 UI，导出 `mount*Prototype(container, ctx): MountedHandle`（零规则复写、零网页表单退化、零内部实例 ID 泄漏，具备真实桌面分区、实体卡牌、**顶栏独立详尽规则弹窗**、**卡牌拖拽出牌为主＋点选兜底及核心卡牌动效**、折叠调试抽屉，支持视角切换、Replay 导出与 Playwright 多态实机截图复审）。
 - `app/`（`@game/<id>-app`）：阶段 C2 正式桌面客户端，挂载至 `/games/:gameId`（支持自由选型 Canvas 2D / WebGL 2D / WebGL 3D / 空间 DOM）。
-  - 导出 `mount*App(container, ctx): MountedHandle`，严格遵守 1B 全视口接管（`100vw × 100vh`，隐藏平台顶栏，无滚动条）及 `docs/standards/game-presentation-spec.md`。
+  - 导出 `mount*App(container, ctx): MountedHandle`，严格遵守 1B 全视口接管（`100vw × 100vh`，隐藏平台顶栏，无滚动条）及 `docs/standards/game-presentation-spec.md`（含**独立详尽规则弹窗**、卡牌类**拖拽出牌＋完整卡牌动效体系**）。
   - `handle.update(nextCtx)` 必须原地热更新资源包与房码，严禁重置牌局或断开 WebSocket；全中文界面（`zh-CN` i18n），Canvas/WebGL 舞台须配极薄透明语义交互层，支持 `full-card`（主卡面零叠字）与 `artwork-only` 双模式。
 
 ## 2. 严格边界与双轨合规（公开仓 `public-1a` vs 私有 Mod 仓 `private-mod`）
