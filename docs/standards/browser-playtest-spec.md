@@ -38,7 +38,7 @@
    - 每次关键状态切换记录观察事实、截图路径、关联 `roomCode` 与 `scenarioId`。
 4. **Step 4：多视口视觉与桌游质感审查（Multi-Viewport Aesthetic Audit）**
    - 至少在 **`1280×720`** 与 **`1440×900`** 两个桌面视口下实机截屏与逐项核验；
-   - 逐条对照 [game-presentation-spec.md](./game-presentation-spec.md) 的 **6 大电子桌游本质特征**（全视口沉浸舞台、空间化桌面与实体隐喻、直接操纵交互、游戏反馈与动效基线、零版权高可读占位、3D 立体演进就绪）与 **8 条“反网页表单”一票拒收红线**。
+   - 逐条对照 [game-presentation-spec.md](./game-presentation-spec.md) 的 **6 大电子桌游本质特征**（全视口沉浸舞台、空间化桌面与实体隐喻、直接操纵交互、游戏反馈与动效基线、零版权高可读占位、3D 立体演进就绪）与 **9 条“反网页表单”一票拒收红线**。
 5. **Step 5：控制台、网络、诊断包与服务端日志核查（Telemetry & Log Audit）**
    - 确认浏览器控制台零未预期 `console.error` / `pageerror` / `unhandledrejection`；
    - 确认网络零未预期 `4xx/5xx`（负面测试中按设计触发的拒绝响应，例如直接调用 `POST /api/local-packs/<gameId>/import` 导入篡改 `.tgp` 返回 `400`，必须在报告中**显式标注为“预期拦截”并核实错误码与中文提示**；常规 UI 上传则由前端预校验拦截并展示 `am-error-banner`，不发出该请求），且 WebSocket 无异常断连；
@@ -83,7 +83,7 @@
 1. **① 规则遵从**：核心数值、阶段与回合流转、合法动作边界、胜负/平局裁定、联机隐藏信息隔离及 Replay 确定性。
 2. **② 页面功能与布局错误**：平台导航与房间流转、桌面直接操纵、热更新不断局、元素遮挡/溢出/截断、残缺/篡改包回退、断线重连。
 3. **③ 控制台 / 网络 / 服务端日志零未预期报错**：浏览器 Console `error` / `pageerror`、HTTP 非预期 `4xx/5xx`、WS 异常断连、`diagnostics-bundle.json` 脱敏合规、`data/logs/{server,client}-*.jsonl` 零未预期 `ERROR` 与零隐私泄露。
-4. **④ 美观度与桌游质感**：严格对照 `game-presentation-spec.md` 第 1 节 6 大特征与第 6 节 8 条反网页表单红线（仅适用于阶段 C2/D；阶段 C1 灰盒原型豁免视觉美观阻断）。
+4. **④ 美观度与桌游质感**：严格对照 `game-presentation-spec.md` 第 1 节 6 大特征与第 6 节 9 条反网页表单红线（仅适用于阶段 C2/D；阶段 C1 灰盒原型豁免视觉美观阻断）。
 5. **⑤ 优化项（与阻断缺陷清晰分离）**：非阻断体验润色、操作提示强化、视觉层级微调等锦上添花建议，**不计入缺陷总数，不阻断验收**。
 
 ### 4.2 四级严重程度（`P0` – `P3`）判定矩阵
@@ -138,7 +138,7 @@
 | ① 规则遵从 | 实机数值/状态、`verifyReplay` | PASS / FAIL | - |
 | ② 页面功能与布局 | 平台壳、游戏舞台、热切换、重连 | PASS / FAIL | - |
 | ③ 控制台/网络/服务端日志 | Console、Network、`diagnostics-bundle.json`、`collect-ai-logs.mjs` | PASS / FAIL | - |
-| ④ 美观度与桌游质感 | `1280×720` & `1440×900` 截图对照 6 特征 & 8 红线 | PASS / PASS_WITH_SUGGESTIONS / FAIL | - |
+| ④ 美观度与桌游质感 | `1280×720` & `1440×900` 截图对照 6 特征 & 9 红线 | PASS / PASS_WITH_SUGGESTIONS / FAIL | - |
 | ⑤ 优化项 | 体验改进建议（非阻断） | 记录 N 条 | - |
 
 ## 3. 问题与建议清单（P0 / P1 / P2 / P3）
