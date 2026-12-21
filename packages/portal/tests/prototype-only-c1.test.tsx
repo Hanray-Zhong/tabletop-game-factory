@@ -148,9 +148,15 @@ describe('Portal C1 prototype-only game support (P0-1)', () => {
     expect(screen.getByTestId('c1-proto-mounted')).toHaveTextContent('scenario=c1-opening');
     expect(captured.some((c) => c.playtestScenarioId === 'c1-opening')).toBe(true);
     expect(screen.queryByRole('link', { name: '打开正式游戏' })).toBeNull();
+    const shellEl = screen.getByTestId('prototype-viewport-shell');
+    expect(shellEl.className).toContain('h-full');
+    expect(shellEl.className).toContain('overflow-hidden');
     const hostEl = screen.getByTestId('prototype-host-container');
     expect(hostEl.className).toContain('overflow-hidden');
+    expect(hostEl.className).toContain('flex-1');
+    expect(hostEl.className).toContain('min-h-0');
     expect(hostEl.className).not.toMatch(/\bp-2\b/);
+    expect(hostEl.firstElementChild).toHaveStyle({ width: '100%', height: '100%' });
   });
 
   it('omits browser-local-solo badge on server-hosted C1 prototype mods while keeping it on OPFS mods', () => {
