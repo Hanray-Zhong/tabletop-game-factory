@@ -15,9 +15,10 @@ test('C1 prototype completes a full turn in zh-CN, switches viewer perspective, 
 
   await page.goto('/prototype/reference-duel');
 
-  // Prototype route keeps the top platform navbar visible
+  // Prototype route uses full-viewport single-screen shell with slim back-to-shelf bar
+  await expect(page.getByTestId('prototype-viewport-shell')).toBeVisible();
   await expect(page.getByTestId('nav-shelf')).toBeVisible();
-  await expect(page.getByTestId('nav-shelf')).toHaveText('游戏货架');
+  await expect(page.getByTestId('nav-shelf')).toHaveText('← 返回货架');
 
   await expect(page.getByTestId('prototype-phase')).toContainText('第 1 / 8 轮 · 阶段：掷骰阶段（ROLL）');
   await expect(page.getByTestId('prototype-active-player')).toHaveText('p1');

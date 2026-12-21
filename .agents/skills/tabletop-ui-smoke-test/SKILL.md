@@ -34,7 +34,7 @@ description: 流水线阶段 C2/D 自动启用（遵循 AGENTS.md 与 ai-workflo
 ### Step 2：实现 1B 全视口正式应用（`games/<game-id>/app/src/`）
 - [ ] 采用阶段 A 批准的 `renderingStack`（框架自由）导出 `mount<Game>App(container, ctx): MountedHandle`，单文件 `≤ 500` 物理行，严禁导入 `node:fs`、`rules/kb/**` 或静态图片/模型。
 - [ ] 严格满足 [game-presentation-spec.md](../../../docs/standards/game-presentation-spec.md) §1–§5：
-  - `100vw × 100vh` 锁定全视口，零滚动条，舞台占比 `>= 65%`，角落悬浮辅助入口（返回货架、**独立详尽规则弹窗** `open-rules-modal-btn`、资源管理、诊断导出）；
+  - `100vw × 100vh` 单屏锁定全视口（零整页滚动条，通过局部缩放、单行重叠扇形手牌与弹窗检视次级面板适配多人数与复杂牌面），舞台占比 `>= 65%`，清晰三层分区（顶部多人对手带 / 中部全体共享公共桌面 / 底部强阵营色个人区），角落悬浮辅助入口（返回货架、**独立详尽规则弹窗** `open-rules-modal-btn`、资源管理、诊断导出）；
   - 空间化桌面与直接操纵（**卡牌类游戏必须以指针拖拽出牌为主＋点选兜底**，配合骰盘/缩放等）+ **完整卡牌/桌面动效体系**（摸牌飞行、手牌抬起、拖拽微倾、落位弹入、弃牌流转、奖励金光与终局结算演出，非阻塞且尊重 `prefers-reduced-motion`）+ 极薄透明语义交互层（`aria-label`、`data-testid`）；
   - 全简体中文（`zh-CN`），支持 `artwork-only` 与 `full-card`（主卡面零叠字，信息保留于详情抽屉与 `aria-label`）及残缺包无缝回退；
   - `handle.update(nextCtx)` 原地热刷新包与房码，严禁重置对局或断开 WS；接入 `?scenario=` 与 `export-diagnostics-btn`。

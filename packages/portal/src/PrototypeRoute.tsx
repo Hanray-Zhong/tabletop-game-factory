@@ -100,6 +100,8 @@ export const PrototypeRoute: React.FC<PrototypeRouteProps> = ({
     if (!container || !mountPrototypeFn || !initialCtx) return undefined;
 
     const childHost = document.createElement('div');
+    childHost.style.width = '100%';
+    childHost.style.height = '100%';
     container.appendChild(childHost);
 
     const handle = mountPrototypeFn(childHost, initialCtx);
@@ -182,10 +184,17 @@ export const PrototypeRoute: React.FC<PrototypeRouteProps> = ({
   }
 
   return (
-    <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-5">
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/80 px-4 py-2.5 text-xs">
+    <div
+      data-testid="prototype-viewport-shell"
+      className="flex h-full w-full flex-col overflow-hidden bg-slate-950"
+    >
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/95 px-3 py-1 text-xs">
         <div className="flex items-center gap-3">
-          <Link to="/" className="font-semibold text-sky-400 hover:underline">
+          <Link
+            to="/"
+            data-testid="nav-shelf"
+            className="font-semibold text-sky-400 hover:underline"
+          >
             {portalI18n.t('amBackShelfBtn')}
           </Link>
           <span className="text-slate-400">
@@ -196,14 +205,15 @@ export const PrototypeRoute: React.FC<PrototypeRouteProps> = ({
           {game.mountApp ? (
             <Link
               to={`/games/${game.gameId}`}
-              className="rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-slate-200 hover:bg-slate-700"
+              className="rounded border border-slate-700 bg-slate-800 px-2.5 py-0.5 text-slate-200 hover:bg-slate-700"
             >
               {portalI18n.t('protoOpenGameBtn')}
             </Link>
           ) : null}
           <Link
             to={`/asset-manager/${game.gameId}`}
-            className="rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-slate-200 hover:bg-slate-700"
+            data-testid="nav-asset-manager"
+            className="rounded border border-slate-700 bg-slate-800 px-2.5 py-0.5 text-slate-200 hover:bg-slate-700"
           >
             {portalI18n.t('protoOpenAssetsBtn')}
           </Link>
@@ -213,7 +223,7 @@ export const PrototypeRoute: React.FC<PrototypeRouteProps> = ({
       <div
         ref={hostContainerRef}
         data-testid="prototype-host-container"
-        className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-100 text-slate-900"
+        className="min-h-0 flex-1 overflow-hidden bg-slate-950 text-slate-100"
       />
     </div>
   );

@@ -35,9 +35,9 @@ description: 流水线阶段 C1 自动启用（遵循 AGENTS.md 与 ai-workflow-
 - [ ] 导出入口 `mount<Game>Prototype(container, ctx): MountedHandle`（`{ update, unmount }`），接入路由 `/prototype/:gameId`，全部手工源码文件 `≤ 500` 物理行；交互模块 `>= 5` 或实体 `>= 30` 时优先调用 `run_workflow` 执行 [phase_b_c_parallel_build.py](../../../pipeline/antigravity/workflows/phase_b_c_parallel_build.py)（`stage="C1"`）。
 - [ ] 遵循简体中文（`zh-CN`）**空间灰盒桌游原型基线**（严禁表单化退化）：
   - **零规则复写**：全部合法动作、同色/奖励判定、状态推进与错误提示只读调用 `rules/`；
-  - **真实牌桌空间分区**：深色桌布背景、中央主抽卡堆/陈列区/公共版图、对手缩略状态条、个人面板/阵地槽位（如棋盘格或卡牌附着区）与底部实体手牌区；核心卡牌容器采用 `flexWrap: 'wrap'` 避免横向硬裁隐藏卡牌；
+  - **单屏锁定与三层清晰空间分区（零页面滚动条）**：必须占满挂载容器 `100% × 100%` 且 `overflow: hidden`（在 `1280×720` 与 `1440×900` 均严禁出现整页垂直/水平滚动条）；清晰拆分为「顶部 2–5+ 人单行等宽对手带（点击以弹窗查看对手阵地）」「中部显式标注“全体共享”的公共桌面（叠放公共牌库、单行防折行公共陈列区、公共弃牌堆）」「底部强阵营色标识的个人阵营区（醒目标明当前操控席位与行动方、内置阵地缩放与放大全览弹窗 + 单行重叠扇形手牌，悬停抬起置顶）」；
   - **实体卡牌、拖拽出牌与核心卡牌动效**：卡牌清晰呈现名称、费用、色系/符号徽记、区段分隔与简明中文效果，**严禁向玩家界面暴露内部实例 ID（如 `c-*`）**；卡牌类游戏须以**指针拖拽出牌（起手跟手预览 → 合法槽位脉动高亮 → 拖入吸附松手落位 / 拖出回弹）**为主交互路径并保留**点选 → 点击槽位**兜底；配齐摸牌入场、悬停抬起、落位弹入、奖励高亮与关键触发提示等非阻塞动效；显式声明按钮边框/底色与键盘焦点环（防止 Portal Tailwind Preflight 吞边）；
-  - **独立详尽规则弹窗与折叠调试抽屉分离**：顶栏常驻独立的 **「规则书」** 按钮（`data-testid="open-rules-modal-btn"`），点击打开分栏/可检索的**详尽规则弹窗**（覆盖玩法开局、回合出牌、终局计分、全实体图鉴与 FAQ，数据由 `rules/` 导出，严禁直接导入 `rules/kb/**`）；单机 Bot、视角切换、人数设置、行动日志（对私有手牌/暗置牌脱敏）、`?scenario=` 快进（`data-testid="game-scenario-badge"`）及 `data-testid="export-diagnostics-btn"` 导出 `ReplaySnapshot`/`DiagnosticsBundle`，收纳于精简顶栏与默认折叠的「调试工具」抽屉，不挤占主桌面。
+  - **独立详尽规则弹窗与浮层调试抽屉分离**：顶栏常驻独立的 **「规则书」** 按钮（`data-testid="open-rules-modal-btn"`），点击打开分栏/可检索的**详尽规则弹窗**（覆盖玩法开局、回合出牌、终局计分、全实体图鉴与 FAQ，数据由 `rules/` 导出，严禁直接导入 `rules/kb/**`）；单机 Bot、视角切换、人数设置、行动日志（对私有手牌/暗置牌脱敏）、`?scenario=` 快进（`data-testid="game-scenario-badge"`）及 `data-testid="export-diagnostics-btn"` 导出 `ReplaySnapshot`/`DiagnosticsBundle`，收纳于精简顶栏与**浮层/弹窗式「调试工具」面板**（打开绝不撑高页面）。
 
 ### Step 3：原型单测、Playwright 冒烟与多态实机截图
 - [ ] 编写单元测试（`games/<game-id>/prototype/tests/`）：覆盖挂载/卸载、兜底中文文案零 key 泄漏、视角切换隐私隔离、`?scenario=` 快进与 Replay 校验。
