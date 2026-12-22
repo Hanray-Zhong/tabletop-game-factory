@@ -815,7 +815,7 @@ describe('Antigravity native harness hooks', () => {
     }
   });
 
-  it('requires docs/standards/browser-playtest-spec.md to cover all 6 scenario families and P0-P3 levels', () => {
+  it('requires docs/standards/browser-playtest-spec.md to cover all 7 scenario families and P0-P3 levels', () => {
     const specPath = 'docs/standards/browser-playtest-spec.md';
     expect(fs.existsSync(specPath), `${specPath} must exist`).toBe(true);
     const specText = fs.readFileSync(specPath, 'utf8');
@@ -827,6 +827,7 @@ describe('Antigravity native harness hooks', () => {
       'seeded-fast-forward',
       'assets-and-viewports',
       'multiplayer-and-recovery',
+      'guided-tutorial',
     ]) {
       expect(specText, `${specPath} must define scenario family ${family}`).toContain(family);
     }

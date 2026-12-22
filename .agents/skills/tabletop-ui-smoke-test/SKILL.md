@@ -1,6 +1,6 @@
 ---
 name: tabletop-ui-smoke-test
-description: 流水线阶段 C2/D 自动启用（遵循 AGENTS.md 与 ai-workflow-spec.md §1.2）。指导阶段 C2 实现 1B 全视口游戏应用、Playwright 六场景族截图、原生多模态视觉评审、run-gate 门禁与阶段 D 缺陷回流。
+description: 流水线阶段 C2/D 自动启用（遵循 AGENTS.md 与 ai-workflow-spec.md §1.2）。指导阶段 C2 实现 1B 全视口游戏应用（含交互教程承接）、Playwright 七场景族截图、原生多模态视觉评审、run-gate 门禁与阶段 D 缺陷回流。
 ---
 
 # 阶段 C2 / 阶段 D：1B 全视口应用、Playwright 与视觉验收（项目 Skill）
@@ -34,14 +34,14 @@ description: 流水线阶段 C2/D 自动启用（遵循 AGENTS.md 与 ai-workflo
 ### Step 2：实现 1B 全视口正式应用（`games/<game-id>/app/src/`）
 - [ ] 采用阶段 A 批准的 `renderingStack`（框架自由）导出 `mount<Game>App(container, ctx): MountedHandle`，单文件 `≤ 500` 物理行，严禁导入 `node:fs`、`rules/kb/**` 或静态图片/模型。
 - [ ] 严格满足 [game-presentation-spec.md](../../../docs/standards/game-presentation-spec.md) §1–§5：
-  - `100vw × 100vh` 单屏锁定全视口（零整页滚动条，通过局部缩放、单行重叠扇形手牌与弹窗检视次级面板适配多人数与复杂牌面），舞台占比 `>= 65%`，清晰三层分区（顶部多人对手带 / 中部全体共享公共桌面 / 底部强阵营色个人区），角落悬浮辅助入口（返回货架、**独立详尽规则弹窗** `open-rules-modal-btn`、资源管理、诊断导出）；
+  - `100vw × 100vh` 单屏锁定全视口（零整页滚动条，通过局部缩放、单行重叠扇形手牌与弹窗检视次级面板适配多人数与复杂牌面），舞台占比 `>= 65%`，清晰三层分区（顶部多人对手带 / 中部全体共享公共桌面 / 底部强阵营色个人区），角落悬浮辅助入口（返回货架、**独立详尽规则弹窗** `open-rules-modal-btn`、**固定流程交互式教程** `open-tutorial-btn`、资源管理、诊断导出）；
   - 空间化桌面与直接操纵（**卡牌类游戏必须以指针拖拽出牌为主＋点选兜底**，配合骰盘/缩放等）+ **完整卡牌/桌面动效体系**（摸牌飞行、手牌抬起、拖拽微倾、落位弹入、弃牌流转、奖励金光与终局结算演出，非阻塞且尊重 `prefers-reduced-motion`）+ 极薄透明语义交互层（`aria-label`、`data-testid`）；
   - 全简体中文（`zh-CN`），支持 `artwork-only` 与 `full-card`（主卡面零叠字，信息保留于详情抽屉与 `aria-label`）及残缺包无缝回退；
   - `handle.update(nextCtx)` 原地热刷新包与房码，严禁重置对局或断开 WS；接入 `?scenario=` 与 `export-diagnostics-btn`。
 - [ ] 若交互模块 `>= 5` 或实体 `>= 30`，**应优先**用 `run_workflow` 执行 [phase_b_c_parallel_build.py](../../../pipeline/antigravity/workflows/phase_b_c_parallel_build.py)（`stage="C2"`，传入与 Worktree 一致的 `Cwd` 与 `repo_root`）分片并行并由只读 Verifier 复核。
 
 ### Step 3：Playwright 全链路与 4 张必采截图
-- [ ] 编写 `tests/e2e/<game-id>.spec.ts`（与 C1 的 `<game-id>-prototype.spec.ts` 独立隔离）覆盖 6 大场景族，并输出 4 张截图至 `data/pipeline/<game-id>/screenshots/`：
+- [ ] 编写 `tests/e2e/<game-id>.spec.ts`（与 C1 的 `<game-id>-prototype.spec.ts` 独立隔离）覆盖 7 大场景族（含 `guided-tutorial` 全流程教程闭环），并输出 4 张截图至 `data/pipeline/<game-id>/screenshots/`：
   `placeholder-1280x720.png`、`artwork-only.png`、`full-card.png`、`viewport-1440x900.png`。
 
 ### Step 4：原生多模态视觉评审闭环

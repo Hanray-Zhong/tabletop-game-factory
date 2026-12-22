@@ -68,7 +68,27 @@ export async function resolveSafeModArchivePath(
   gameId: string,
 ): Promise<{ exists: boolean; archivePath: string }> {
   assertValidModGameId(gameId);
-  const candidate = path.join(realModsDir, `${gameId}.tgm`);
+  return resolveSafeModFileByFilename(realModsDir, `${gameId}.tgm`);
+}
+
+export async function resolveSafeModFileByFilename(
+  realModsDir: string,
+  filename: string,
+): Promise<{ exists: boolean; archivePath: string }> {
+  if (
+    !filename ||
+    !filename.endsWith('.tgm') ||
+    filename.startsWith('.tmp-') ||
+    filename === '.' ||
+    filename === '..' ||
+    filename.includes('..') ||
+    filename.includes('/') ||
+    filename.includes('\\') ||
+    filename.includes('\0')
+  ) {
+    throw new ModsHttpError(403, 'FORBIDDEN_PATH', 'Invalid mod archive filename');
+  }
+  const candidate = path.join(realModsDir, filename);
   if (!isInsideStrictSubtree(realModsDir, candidate)) {
     throw new ModsHttpError(403, 'FORBIDDEN_PATH', 'Mod archive escapes modsDir');
   }
@@ -89,6 +109,60 @@ export async function resolveSafeModArchivePath(
     }
     throw err;
   }
+}
+
+function parseSemverParts(version: string): {
+  core: [number, number, number];
+  prerelease: string[];
+} | null {
+  const cleaned = version.trim().replace(/^v/i, '').split('+')[0] ?? '';
+  const match = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/.exec(cleaned);
+  if (!match) return null;
+  return {
+    core: [Number(match[1]), Number(match[2]), Number(match[3])],
+    prerelease: match[4] ? match[4].split('.') : [],
+  };
+}
+
+/**
+ * Deterministic semantic version comparator (`> 0` means `a` is newer than `b`).
+ * Falls back to lexicographical ordering when either version is non-semver.
+ */
+export function compareModVersions(a: string, b: string): number {
+  if (a === b) return 0;
+  const pa = parseSemverParts(a);
+  const pb = parseSemverParts(b);
+  if (!pa || !pb) {
+    return a.localeCompare(b);
+  }
+  for (let i = 0; i < 3; i += 1) {
+    if (pa.core[i]! !== pb.core[i]!) {
+      return pa.core[i]! - pb.core[i]!;
+    }
+  }
+  if (pa.prerelease.length === 0 && pb.prerelease.length === 0) return 0;
+  if (pa.prerelease.length === 0) return 1;
+  if (pb.prerelease.length === 0) return -1;
+  const maxLen = Math.max(pa.prerelease.length, pb.prerelease.length);
+  for (let i = 0; i < maxLen; i += 1) {
+    const segA = pa.prerelease[i];
+    const segB = pb.prerelease[i];
+    if (segA === undefined) return -1;
+    if (segB === undefined) return 1;
+    const numA = /^\d+$/.test(segA) ? Number(segA) : null;
+    const numB = /^\d+$/.test(segB) ? Number(segB) : null;
+    if (numA !== null && numB !== null) {
+      if (numA !== numB) return numA - numB;
+    } else if (numA !== null) {
+      return -1;
+    } else if (numB !== null) {
+      return 1;
+    } else {
+      const cmp = segA.localeCompare(segB);
+      if (cmp !== 0) return cmp;
+    }
+  }
+  return 0;
 }
 
 async function resolveSafeDirectoryChild(
