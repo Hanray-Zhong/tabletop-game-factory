@@ -9,6 +9,7 @@ Uses Antigravity `run_workflow` primitives (`phase`, `log`, `await agent(...)`,
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -208,8 +209,23 @@ def _parent_main_root(repo_root: Path) -> Path | None:
     return None
 
 
+def _read_local_platform(cfg_path: Path) -> Path | None:
+    if cfg_path.is_symlink() or cfg_path.parent.is_symlink() or not cfg_path.is_file():
+        return None
+    try:
+        parsed = json.loads(cfg_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    raw = parsed.get("platformRoot") if isinstance(parsed, dict) else None
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    p = Path(raw.strip()).expanduser()
+    cand = p.resolve() if p.is_absolute() else (cfg_path.parent / p).resolve()
+    return cand if _has_cli_project(cand) else None
+
+
 def _resolve_platform_root(repo_root: Path, explicit: str | Path | None = None) -> Path:
-    """Resolve `tabletop-game-factory` root from explicit arg, repo, `.tgf-repo.json`, or script."""
+    """Resolve platform root via arg > env > local config > .tgf-sdk > user config > legacy."""
     if explicit is not None and str(explicit).strip():
         cand = Path(str(explicit)).expanduser().resolve()
         if not _has_cli_project(cand):
@@ -217,11 +233,41 @@ def _resolve_platform_root(repo_root: Path, explicit: str | Path | None = None) 
                 f"Invalid platform_root {cand}: missing pipeline/cli/pyproject.toml"
             )
         return cand
+    env_val = os.environ.get("TGF_PLATFORM_ROOT", "").strip()
+    if env_val:
+        cand = Path(env_val).expanduser().resolve()
+        if not _has_cli_project(cand):
+            raise FileNotFoundError(
+                f"Invalid TGF_PLATFORM_ROOT {cand}: missing pipeline/cli/pyproject.toml"
+            )
+        return cand
     resolved = repo_root.expanduser().resolve()
     if _has_cli_project(resolved):
         return resolved
 
     main_root = _parent_main_root(resolved)
+    roots = (resolved, main_root) if main_root is not None else (resolved,)
+    for base in roots:
+        found = _read_local_platform(base / ".tgf-repo.local.json")
+        if found is not None:
+            return found
+    for base in roots:
+        sdk_dir = base / ".tgf-sdk"
+        if not sdk_dir.is_symlink() and sdk_dir.is_dir():
+            for pkg in ("core", "asset-kit"):
+                lp = sdk_dir / pkg
+                if lp.is_symlink() and lp.exists():
+                    for anc in (lp.resolve(), *lp.resolve().parents):
+                        if _has_cli_project(anc):
+                            return anc
+    u_override = os.environ.get("TGF_USER_CONFIG_PATH", "").strip()
+    u_cfg = Path(u_override).expanduser() if u_override else (
+        Path.home() / ".config" / "tabletop-game-factory" / "config.json"
+    )
+    user_found = _read_local_platform(u_cfg)
+    if user_found is not None:
+        return user_found
+
     base_dirs = (main_root, resolved) if main_root is not None else (resolved,)
     cfg_paths = [resolved / ".tgf-repo.json"]
     if main_root is not None:
@@ -261,9 +307,9 @@ def _resolve_platform_root(repo_root: Path, explicit: str | Path | None = None) 
 
     script_file = _RUNTIME.get("__file__")
     if isinstance(script_file, str) and script_file:
-        script_plat = Path(script_file).resolve().parents[3]
-        if _has_cli_project(script_plat):
-            return script_plat
+        parents = Path(script_file).resolve().parents
+        if len(parents) > 3 and _has_cli_project(parents[3]):
+            return parents[3]
     return resolved
 
 
@@ -331,6 +377,8 @@ async def main(workflow_args: dict[str, Any]) -> dict[str, Any]:
             "Pass Cwd=<abs-worktree-path> when invoking run_workflow inside a worktree so "
             "workspace='inherit' agents read and write the exact same workspace."
         )
+    explicit_plat = workflow_args.get("platform_root")
+    platform_root = _resolve_platform_root(repo_root, explicit_plat)
     manifest = _load_manifest(repo_root, game_id)
     chunk_plan: list[dict[str, Any]] = list(manifest.get("chunkPlan", []))
     if not chunk_plan:
@@ -395,8 +443,6 @@ async def main(workflow_args: dict[str, Any]) -> dict[str, Any]:
         model="pro",
     )
 
-    explicit_plat = workflow_args.get("platform_root")
-    platform_root = _resolve_platform_root(repo_root, explicit_plat)
     phase_fn("Phase A: Deterministic CLI Ingest & Compliance Gate")
     ingest_result = (
         _run_ingest_spec(repo_root, game_id, draft_rel, platform_root=platform_root)

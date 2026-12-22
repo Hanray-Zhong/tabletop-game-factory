@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 from pathlib import Path
 from typing import Any
 
 from tgf_pipeline.paths import PRIVATE_REPO_CONFIG_FILE, is_public_platform_repo
+from tgf_pipeline.platform_link import link_platform, validate_platform_root
 from tgf_pipeline.state.store import atomic_write_text
 
 REPO_NAME_RE = re.compile(r"\A[a-z0-9][a-z0-9._-]{0,62}\Z")
@@ -22,10 +22,11 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 
-# 私有原始素材、本机状态、打包产物与工作树（严禁提交至 Git）
+# 私有原始素材、本机状态、本机 SDK 链接、打包产物与工作树（严禁提交至 Git）
 inputs/
 data/
 .worktrees/
+.tgf-sdk/
 *.local.*
 *.sqlite
 *.tgp
@@ -36,8 +37,15 @@ data/
 ._*
 """
 
-_PRIVATE_PNPM_WORKSPACE = """packages:
+_PRIVATE_PNPM_WORKSPACE_REGISTRY = """packages:
   - 'games/*/*'
+"""
+
+_PRIVATE_PNPM_WORKSPACE_LOCAL = """packages:
+  - 'games/*/*'
+overrides:
+  '@factory/core': 'link:.tgf-sdk/core'
+  '@factory/asset-kit': 'link:.tgf-sdk/asset-kit'
 """
 
 _PRIVATE_TSCONFIG_BASE = """{
@@ -114,6 +122,7 @@ export default tseslint.config(
       '**/node_modules/**',
       '**/.venv/**',
       '.worktrees/**',
+      '.tgf-sdk/**',
       'data/**',
       'inputs/**',
     ],
@@ -177,29 +186,35 @@ _PRIVATE_README_MD = """# {repo_name}
 
 私有桌游 Mod 开发仓库（`private-mod` 模式），与公开平台仓配合通过 `.tgm` + `.tgp` 双包运行期装配。
 
-## 快速开始
+## 快速开始（支持任意目录分离存放，无需与平台仓共用父目录）
 
 1. 将私有规则书与参考素材放入已 `.gitignore` 的 `inputs/<game-id>/`（绝不提交至 Git）。
 2. 在平台仓执行一次 `pnpm --filter @factory/core --filter @factory/asset-kit build`。
-3. 在本仓执行 `pnpm install` 链接 SDK 与开发工具。
-4. 使用平台 `tgf-pipeline` 驱动开发与打包：
+3. 在本仓绑定本机任意位置的平台仓（可加 `--save-user-default`
+   写入 `~/.config/tabletop-game-factory/config.json`）并安装依赖：
+
+```bash
+export TGF_PLATFORM_ROOT=/path/to/your/tabletop-game-factory
+"$TGF_PLATFORM_ROOT/pipeline/cli/.venv/bin/tgf-pipeline" \\
+  --repo-root . link-platform --platform-root "$TGF_PLATFORM_ROOT" --save-user-default
+pnpm install
+```
+
+4. 使用平台 `tgf-pipeline` 驱动开发与打包（自动读取 `TGF_PLATFORM_ROOT` /
+   `.tgf-repo.local.json` / 用户默认配置）：
 
 ```bash
 # 初始化游戏（自动读取 .tgf-repo.json 默认 private-mod）
-uv run --project <platform>/pipeline/cli tgf-pipeline \\
-  --repo-root . init --game my-game --input-dir inputs/my-game
+tgf-pipeline --repo-root . init --game my-game --input-dir inputs/my-game
 
 # 阶段 C1 统一门禁（自动执行构建、单测、pack-mod --prototype-only 与货架实机 E2E）
-uv run --project <platform>/pipeline/cli tgf-pipeline \\
-  --repo-root . run-gate --game my-game --stage C1
+tgf-pipeline --repo-root . run-gate --game my-game --stage C1
 
-# 阶段 C2 打包完整游戏 .tgm
-uv run --project <platform>/pipeline/cli tgf-pipeline \\
-  --repo-root . pack-mod --game my-game --version 0.2.0 --platform-root <platform>
+# 阶段 C2 打包完整游戏 .tgm（自动沿用已绑定的平台仓路径）
+tgf-pipeline --repo-root . pack-mod --game my-game --version 0.2.0
 
 # 任务收口零残留验签（有未清理 Worktree/分支/Open PR 时返回非零退出码）
-uv run --project <platform>/pipeline/cli tgf-pipeline \\
-  --repo-root . check-closure --check-github
+tgf-pipeline --repo-root . check-closure --check-github
 ```
 """
 
@@ -265,9 +280,9 @@ def _read_pkg_caret_version(pkg_dir: Path, fallback: str = "^0.1.0") -> str:
 
 
 def _resolve_sdk_specifiers(
-    target_dir: Path,
     platform_root: Path | None,
 ) -> dict[str, str]:
+    """Return clean SemVer SDK specifiers (decoupled from any sibling filesystem layout)."""
     if platform_root is None:
         module_platform = Path(__file__).resolve().parents[4]
         return {
@@ -284,11 +299,9 @@ def _resolve_sdk_specifiers(
             f"Invalid --platform-root {resolved_platform}: expected packages/core and "
             "packages/asset-kit directories"
         )
-    rel_core = Path(os.path.relpath(core_dir, target_dir)).as_posix()
-    rel_kit = Path(os.path.relpath(kit_dir, target_dir)).as_posix()
     return {
-        "@factory/core": f"file:{rel_core}",
-        "@factory/asset-kit": f"file:{rel_kit}",
+        "@factory/core": _read_pkg_caret_version(core_dir),
+        "@factory/asset-kit": _read_pkg_caret_version(kit_dir),
     }
 
 
@@ -331,7 +344,10 @@ def init_private_repo(
             f"Invalid repo name {final_name!r}: must match ^[a-z0-9][a-z0-9._-]{{0,62}}$"
         )
 
-    sdk_specifiers = _resolve_sdk_specifiers(resolved_target, platform_root)
+    if platform_root is not None:
+        validate_platform_root(platform_root)
+    sdk_specifiers = _resolve_sdk_specifiers(platform_root)
+    sdk_mode = "local-link" if platform_root is not None else "registry"
     resolved_target.mkdir(parents=True, exist_ok=True)
 
     root_pkg: dict[str, Any] = {
@@ -359,25 +375,24 @@ def init_private_repo(
             "vitest": "^3.2.0",
         },
     }
-    if platform_root is not None:
-        root_pkg["pnpm"] = {"overrides": dict(sdk_specifiers)}
 
     tgf_repo_cfg: dict[str, Any] = {
         "schemaVersion": 1,
         "defaultProfile": "private-mod",
-        "sdkVersion": "^0.2.0",
+        "sdkMode": sdk_mode,
+        "sdkVersion": sdk_specifiers["@factory/core"],
         "sdkSpecifiers": dict(sdk_specifiers),
     }
-    if platform_root is not None:
-        rel_platform = Path(
-            os.path.relpath(platform_root.expanduser().resolve(), resolved_target)
-        ).as_posix()
-        tgf_repo_cfg["platformRoot"] = rel_platform
 
+    workspace_yaml = (
+        _PRIVATE_PNPM_WORKSPACE_LOCAL
+        if platform_root is not None
+        else _PRIVATE_PNPM_WORKSPACE_REGISTRY
+    )
     planned: dict[Path, str] = {
         resolved_target / ".gitignore": _PRIVATE_GITIGNORE,
         resolved_target / PRIVATE_REPO_CONFIG_FILE: _dump_json(tgf_repo_cfg),
-        resolved_target / "pnpm-workspace.yaml": _PRIVATE_PNPM_WORKSPACE,
+        resolved_target / "pnpm-workspace.yaml": workspace_yaml,
         resolved_target / "package.json": _dump_json(root_pkg),
         resolved_target / "tsconfig.base.json": _PRIVATE_TSCONFIG_BASE,
         resolved_target / "eslint.config.mjs": _PRIVATE_ESLINT_CONFIG,
@@ -399,12 +414,18 @@ def init_private_repo(
         atomic_write_text(file_path, content)
         created.append(rel)
 
+    platform_link_result: dict[str, Any] | None = None
+    if platform_root is not None:
+        platform_link_result = link_platform(resolved_target, platform_root=platform_root)
+
     return {
         "ok": True,
         "repoName": final_name,
         "targetDir": str(resolved_target),
         "defaultProfile": "private-mod",
+        "sdkMode": sdk_mode,
         "sdkSpecifiers": sdk_specifiers,
+        "platformLink": platform_link_result,
         "createdFiles": created,
         "skippedFiles": skipped,
     }

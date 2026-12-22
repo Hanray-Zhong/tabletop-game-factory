@@ -156,9 +156,9 @@ def _is_forbidden_tracked_path(rel_path: str) -> bool:
     posix = rel_path.replace("\\", "/")
     parts = posix.split("/")
     filename = parts[-1] if parts else posix
-    if posix.startswith(("inputs/", "data/", ".worktrees/", ".venv/")):
+    if posix.startswith(("inputs/", "data/", ".worktrees/", ".venv/", ".tgf-sdk/")):
         return True
-    if any(seg in (".venv", ".worktrees") for seg in parts[:-1]):
+    if any(seg in (".venv", ".worktrees", ".tgf-sdk") for seg in parts):
         return True
     lower_name = filename.lower()
     return (
