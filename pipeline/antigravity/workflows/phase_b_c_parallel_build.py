@@ -190,18 +190,25 @@ def _compliance_clause(profile: str) -> str:
     )
 
 
+def _fmt_repo_path(repo_root: Path | None, rel: str) -> str:
+    return (repo_root / rel).as_posix() if repo_root is not None else rel
+
+
 def _build_shard_prompt(
     game_id: str,
     stage: str,
     shard: dict[str, Any],
     *,
+    repo_root: Path | None = None,
     profile: str = "public-1a",
     mode: str = "build",
     feedback_summary: str = "",
     issue_number: int | str | None = None,
     cli_project: str = "pipeline/cli",
 ) -> str:
-    owned_lines = "\n".join(f"- `{p}`" for p in shard["ownedPaths"])
+    owned_lines = "\n".join(f"- `{_fmt_repo_path(repo_root, p)}`" for p in shard["ownedPaths"])
+    repo_line = f"目标仓库根目录：`{repo_root}`\n" if repo_root is not None else ""
+    repo_arg = shlex.quote(str(repo_root)) if repo_root is not None else "."
     if stage == "B":
         stage_rules = (
             "纯 TS 确定性规则模块：仅依赖 `@factory/core`，零 React/DOM/`Math.random()`/`Date.now()`，"
@@ -233,14 +240,14 @@ def _build_shard_prompt(
     return (
         f"你是阶段 {stage} 分片实现工程师（gameId=`{game_id}`, profile=`{profile}`, "
         f"mode=`{mode}`, shard=`{shard['name']}`）。\n"
-        f"任务范围：{shard['scope']}\n"
+        f"{repo_line}任务范围：{shard['scope']}\n"
         f"{iter_block}\n"
         f"**严格文件所有权（仅允许创建或修改下列文件）**：\n{owned_lines}\n\n"
         "红线约束：\n"
         f"1. {stage_rules}\n"
         f"2. {_compliance_clause(profile)}\n"
         f"3. 需查规则条款时运行 `uv run --offline --no-sync --project {shlex.quote(cli_project)} "
-        f"tgf-pipeline --repo-root . query-kb --game {game_id} --q <词>`，"
+        f"tgf-pipeline --repo-root {repo_arg} query-kb --game {game_id} --q <词>`，"
         "严禁读取 `inputs/` 或 `de-theme-map.local.json`。\n"
         "4. 禁止修改共享入口之外的其他分片文件，禁止修改 `.pipeline-state.json`。\n"
         "5. 完成后调用 `finish` 工具返回结构化摘要。"
@@ -252,13 +259,16 @@ def _build_verifier_prompt(
     stage: str,
     shards: list[dict[str, Any]],
     *,
+    repo_root: Path | None = None,
     profile: str = "public-1a",
     mode: str = "build",
     feedback_summary: str = "",
 ) -> str:
     shard_summary = "\n".join(
-        f"- `{s['name']}`: {', '.join(s['ownedPaths'])}" for s in shards
+        f"- `{s['name']}`: {', '.join(_fmt_repo_path(repo_root, p) for p in s['ownedPaths'])}"
+        for s in shards
     )
+    repo_line = f"目标仓库根目录：`{repo_root}`（跨仓审阅请直接使用下方完整路径调用 `read_file`）。\n" if repo_root is not None else ""
     compliance_line = (
         "3. 确认 `private-mod` 合规（零官方图片/PDF/3D/音频、零 `inputs/`/`*.local.*` 引用、零个人绝对路径）；\n"
         if profile == "private-mod"
@@ -279,7 +289,7 @@ def _build_verifier_prompt(
     )
     return (
         f"你是阶段 {stage} 专职只读质量把关 Verifier（gameId=`{game_id}`, profile=`{profile}`）。\n"
-        "请勿修改业务实现，仅执行只读审阅：\n"
+        f"{repo_line}请勿修改业务实现，仅执行只读审阅：\n"
         f"{shard_summary}\n"
         f"{iter_note}\n"
         "核查清单：\n"
@@ -310,11 +320,13 @@ def _build_c1_visual_verifier_prompt(
     game_id: str,
     screenshot_paths: list[str],
     *,
+    repo_root: Path | None = None,
     profile: str = "public-1a",
     mode: str = "build",
     feedback_summary: str = "",
 ) -> str:
-    shot_lines = "\n".join(f"- `{p}`" for p in screenshot_paths)
+    shot_lines = "\n".join(f"- `{_fmt_repo_path(repo_root, p)}`" for p in screenshot_paths)
+    repo_line = f"目标仓库根目录：`{repo_root}`\n" if repo_root is not None else ""
     iter_note = (
         f"\n本轮迭代重点复核（mode=iterate）：{feedback_summary}\n"
         if mode == "iterate" and feedback_summary
@@ -322,7 +334,7 @@ def _build_c1_visual_verifier_prompt(
     )
     return (
         f"你是阶段 C1 多模态实机视觉 Verifier（gameId=`{game_id}`, profile=`{profile}`）。\n"
-        f"{iter_note}"
+        f"{repo_line}{iter_note}"
         "请使用 `read_file` **逐张查看**以下全部真实 Chromium 实机截图（禁止跳过任何一张）：\n"
         f"{shot_lines}\n\n"
         "视觉红线核查清单（命中任一 P0/P1 即判 `FAIL`）：\n"
@@ -396,7 +408,7 @@ async def main(workflow_args: dict[str, Any]) -> dict[str, Any]:
         shards,
         lambda s: agent_fn(
             prompt=_build_shard_prompt(
-                game_id, stage, s,
+                game_id, stage, s, repo_root=repo_root,
                 profile=profile, mode=mode, feedback_summary=feedback_summary,
                 issue_number=issue_number, cli_project=cli_project,
             ),
@@ -408,7 +420,7 @@ async def main(workflow_args: dict[str, Any]) -> dict[str, Any]:
     phase_fn(f"Phase {stage} ({mode}): Read-Only Independent Verification")
     verifier_result = await agent_fn(
         prompt=_build_verifier_prompt(
-            game_id, stage, shards,
+            game_id, stage, shards, repo_root=repo_root,
             profile=profile, mode=mode, feedback_summary=feedback_summary,
         ),
         schema=VERIFIER_RESULT_SCHEMA, role=f"Phase{stage}-ReadOnly-Verifier",
@@ -455,6 +467,7 @@ async def main(workflow_args: dict[str, Any]) -> dict[str, Any]:
                 prompt=_build_c1_visual_verifier_prompt(
                     game_id,
                     c1_shots,
+                    repo_root=repo_root,
                     profile=profile,
                     mode=mode,
                     feedback_summary=feedback_summary,

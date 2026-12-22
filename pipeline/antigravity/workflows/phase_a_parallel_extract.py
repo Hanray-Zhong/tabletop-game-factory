@@ -75,23 +75,34 @@ def _build_sheet_batches(
     return batches
 
 
+def _fmt_repo_path(repo_root: Path | None, rel: str) -> str:
+    return (repo_root / rel).as_posix() if repo_root is not None else rel
+
+
 def _build_chunk_prompt(
     game_id: str,
     chunk: dict[str, Any],
     manifest: dict[str, Any],
     chunk_out_rel: str,
+    *,
+    repo_root: Path | None = None,
 ) -> str:
-    image_list = "\n".join(f"- `{p}`" for p in chunk.get("imagePaths", [])) or "- (无页图，仅文本)"
+    image_list = (
+        "\n".join(f"- `{_fmt_repo_path(repo_root, p)}`" for p in chunk.get("imagePaths", []))
+        or "- (无页图，仅文本)"
+    )
+    repo_line = f"目标仓库根目录：`{repo_root}`\n" if repo_root is not None else ""
     return (
         f"你是阶段 A 第 {chunk['chunkIndex']} 分片规则提取专员（gameId=`{game_id}`）。\n"
-        f"负责页码范围：全局第 {chunk['startPage']}–{chunk['endPage']} 页"
+        f"{repo_line}负责页码范围：全局第 {chunk['startPage']}–{chunk['endPage']} 页"
         f"（pages={chunk.get('pages', [])}）。\n\n"
         "请执行以下确定性操作：\n"
         f"1. 用 `read_file` 逐页阅读本分片页图：\n{image_list}\n"
-        f"2. 用 `read_file` 对照 `{manifest['pagesTextPath']}` 中对应 `globalPage` 的提取文本，"
-        f"并参考 `{manifest['componentsSummaryPath']}`。\n"
-        f"3. 将结构化分片 JSON 写入 `{chunk_out_rel}`，包含：\n"
-        "   - `clauses`: 1A 去主题化简体中文条款（全用 `{{KEY}}` 占位）；\n"
+        f"2. 用 `read_file` 对照 `{_fmt_repo_path(repo_root, manifest['pagesTextPath'])}` "
+        "中对应 `globalPage` 的提取文本，"
+        f"并参考 `{_fmt_repo_path(repo_root, manifest['componentsSummaryPath'])}`。\n"
+        f"3. 将结构化分片 JSON 写入 `{_fmt_repo_path(repo_root, chunk_out_rel)}`，包含：\n"
+        "   - `clauses`: 去主题化或符合仓库档位的简体中文条款（全用 `{{KEY}}` 占位）；\n"
         "   - `ambiguities`: 本分片发现的规则歧义（`status: 'open'`）；\n"
         "   - `candidateSlots`: 涉及的 13 类 2D/3D 槽位候选与归一化 `[0,1]` 热区；\n"
         "   - `deThemeMappings`: 本分片出现的商业原词 -> 中性 `{{KEY}}` 映射及禁词；\n"
@@ -106,27 +117,31 @@ def _build_sheet_batch_prompt(
     batch: dict[str, Any],
     manifest: dict[str, Any],
     batch_out_rel: str,
+    *,
+    repo_root: Path | None = None,
 ) -> str:
     sheet_lines: list[str] = []
     for item in batch["sheets"]:
         sheet_lines.append(
-            f"- 切卡目录 `{item['cellsDir']}`（网格 `{item['cols']}x{item['rows']}`，"
+            f"- 切卡目录 `{_fmt_repo_path(repo_root, item['cellsDir'])}`（网格 `{item['cols']}x{item['rows']}`，"
             f"非空卡面 `{item['nonBlankCells']}` 张，宽高比 `{item['cellAspectRatio']}`）"
         )
     sheets_block = "\n".join(sheet_lines)
+    repo_line = f"目标仓库根目录：`{repo_root}`\n" if repo_root is not None else ""
     return (
         f"你是阶段 A 第 {batch['batchIndex']} 分片卡表图集提取专员（gameId=`{game_id}`）。\n"
-        f"本分片共含 `{batch['totalCells']}` 张非空切卡：\n{sheets_block}\n\n"
+        f"{repo_line}本分片共含 `{batch['totalCells']}` 张非空切卡：\n{sheets_block}\n\n"
         "请执行以下确定性操作：\n"
         "1. 遍历上述 `cellsDir` 下的全部非空 `rXX_cYY.png` 卡面图，对照 "
-        f"`{manifest['pagesTextPath']}` 中的卡牌附录文本及 `{manifest['componentsSummaryPath']}`，"
+        f"`{_fmt_repo_path(repo_root, manifest['pagesTextPath'])}` 中的卡牌附录文本及 "
+        f"`{_fmt_repo_path(repo_root, manifest['componentsSummaryPath'])}`，"
         "提取每张卡的配对关系、费用、图标符号、张数、触发时机与计分机制；\n"
-        f"2. 将 1A 去主题化卡牌与槽位分片 JSON 写入 `{batch_out_rel}`，包含：\n"
-        "   - `cards`: 中性卡槽 ID、配对/分半属性、机制参数与关联条款；\n"
+        f"2. 将卡牌与槽位分片 JSON 写入 `{_fmt_repo_path(repo_root, batch_out_rel)}`，包含：\n"
+        "   - `cards`: 卡槽 ID、配对/分半属性、机制参数与关联条款；\n"
         "   - `candidateSlots`: 精确宽高比与 `allowedRenderModes`；\n"
         "   - `deThemeMappings` 与 `defaultStrings`。\n"
         "3. 完成后调用 `finish` 工具返回结构化摘要。\n"
-        "严禁在公共字段保留原版卡名或原书原句；严禁修改 `games/` 下任何文件。"
+        "严禁在公共字段照搬原书原句；严禁修改 `games/` 下任何文件。"
     )
 
 
@@ -136,11 +151,19 @@ def _build_merge_prompt(
     chunk_paths: list[str],
     sheet_paths: list[str],
     draft_rel: str,
+    *,
+    repo_root: Path | None = None,
 ) -> str:
-    chunk_list = "\n".join(f"- `{p}`" for p in chunk_paths)
-    sheet_list = "\n".join(f"- `{p}`" for p in sheet_paths) or "- (无卡表图集分片)"
+    chunk_list = "\n".join(f"- `{_fmt_repo_path(repo_root, p)}`" for p in chunk_paths)
+    sheet_list = (
+        "\n".join(f"- `{_fmt_repo_path(repo_root, p)}`" for p in sheet_paths)
+        or "- (无卡表图集分片)"
+    )
     ref_images = manifest.get("referenceImages", [])
-    ref_list = "\n".join(f"- `{item['path']}`" for item in ref_images) or "- (无独立参考图)"
+    ref_list = (
+        "\n".join(f"- `{_fmt_repo_path(repo_root, item['path'])}`" for item in ref_images)
+        or "- (无独立参考图)"
+    )
     models_3d = manifest.get("models3d", [])
     model_list = (
         "\n".join(
@@ -150,21 +173,24 @@ def _build_merge_prompt(
         )
         or "- (无 3D 模型)"
     )
+    repo_line = f"目标仓库根目录：`{repo_root}`\n" if repo_root is not None else ""
+    draft_target = _fmt_repo_path(repo_root, draft_rel)
     return (
-        f"你是阶段 A 总合与 1A 去主题终审架构师（gameId=`{game_id}`）。\n\n"
+        f"你是阶段 A 总合与合规终审架构师（gameId=`{game_id}`）。\n"
+        f"{repo_line}\n"
         f"请阅读全部 {len(chunk_paths)} 份规则页分片：\n{chunk_list}\n\n"
         f"以及 {len(sheet_paths)} 份卡表图集分片：\n{sheet_list}\n\n"
         f"独立视觉参考图：\n{ref_list}\n\n"
         f"3D 模型清单（如有）：\n{model_list}\n\n"
         "对照 `.agents/skills/rulebook-to-spec/references/phase-a-draft-schema.md` 契约，"
-        f"合并生成唯一强类型草案 `{draft_rel}`（`PhaseADraftBundle`）：\n"
+        f"合并生成唯一强类型草案 `{draft_target}`（`PhaseADraftBundle`）：\n"
         "1. 去重并统一 `clauseId`、`ambiguityId`、`slotId` 与 `{{KEY}}` 命名空间；\n"
         "2. 核验 `clauses`、`ambiguities`、`publicSummary`、`slots` 与 `webResearchNotes` "
         "内全部 `{{KEY}}` 均已在 `slots.defaultStrings` 声明；\n"
         "3. 补全 `stateMachineMermaid`、`missingComponents`、"
         "`renderingRecommendation`（依 `game-presentation-spec.md` §2）与 `complexity`；\n"
-        "4. 汇总全部原版专有名词与禁用词至 `deThemeMap`，复核公共字段零 1A 泄露与纯简体中文；\n"
-        f"5. 只写入 `{draft_rel}`，完成后调用 `finish` 工具返回摘要（禁止写 `games/` 或自启 `/swarm`）。"
+        "4. 汇总全部原版专有名词与禁用词至 `deThemeMap`，复核公共字段零合规泄露与纯简体中文；\n"
+        f"5. 只写入 `{draft_target}`，完成后调用 `finish` 工具返回摘要（禁止写 `games/` 或自启 `/swarm`）。"
     )
 
 
@@ -322,7 +348,7 @@ async def main(workflow_args: dict[str, Any]) -> dict[str, Any]:
     chunk_results = await parallel_fn(
         chunk_items,
         lambda item: agent_fn(
-            prompt=_build_chunk_prompt(game_id, item[0], manifest, item[1]),
+            prompt=_build_chunk_prompt(game_id, item[0], manifest, item[1], repo_root=repo_root),
             schema=CHUNK_RESULT_SCHEMA,
             role=f"PhaseA-Chunk-{int(item[0]['chunkIndex']):02d}",
             model="flash",
@@ -344,7 +370,9 @@ async def main(workflow_args: dict[str, Any]) -> dict[str, Any]:
         sheet_results = await parallel_fn(
             batch_items,
             lambda item: agent_fn(
-                prompt=_build_sheet_batch_prompt(game_id, item[0], manifest, item[1]),
+                prompt=_build_sheet_batch_prompt(
+                    game_id, item[0], manifest, item[1], repo_root=repo_root
+                ),
                 schema=CHUNK_RESULT_SCHEMA,
                 role=f"PhaseA-Sheets-{item[0]['batchIndex']:02d}",
                 model="flash",
@@ -357,7 +385,9 @@ async def main(workflow_args: dict[str, Any]) -> dict[str, Any]:
 
     phase_fn("Phase A: Synthesis & 1A De-theming")
     draft_rel = f"data/pipeline/{game_id}/phase-a-draft.json"
-    merge_prompt = _build_merge_prompt(game_id, manifest, chunk_outputs, sheet_outputs, draft_rel)
+    merge_prompt = _build_merge_prompt(
+        game_id, manifest, chunk_outputs, sheet_outputs, draft_rel, repo_root=repo_root
+    )
     merge_result = await agent_fn(
         prompt=merge_prompt,
         schema=MERGE_RESULT_SCHEMA,
