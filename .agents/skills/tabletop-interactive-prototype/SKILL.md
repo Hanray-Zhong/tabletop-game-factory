@@ -42,11 +42,11 @@ description: 流水线阶段 C1 自动启用（遵循 AGENTS.md 与 ai-workflow-
 
 ### Step 3：原型与教程单测、Playwright 冒烟、多态实机截图与 `/browser` 教程闭环
 - [ ] 编写单元测试（`rules/tests/` + `games/<game-id>/prototype/tests/`）：覆盖挂载/卸载、兜底中文文案零 key 泄漏、视角切换隐私隔离、`?scenario=` 快进、Replay 校验，以及**教程全步骤引擎确定性推进、非目标操作锁定与退出恢复**。
-- [ ] 编写 `tests/e2e/<game-id>-prototype.spec.ts`（不与 C2 `<game-id>.spec.ts` 冲突），覆盖场景族 1–4 与第 7 场景族 `guided-tutorial` 且日志零报错，并**强制输出 5+ 张 Chromium `1440×900` / `1280×720` 实机截图**至 `data/pipeline/<game-id>/c1-screenshots/`（至少覆盖：开局桌面、中盘空间盘面、选中/拖拽高亮交互态、教程高亮与完成态、终局分项计分态）。
-- [ ] **教程交互 `/browser` 实机检查与迭代闭环（若当前会话已授权 `/browser` 则强制执行；未获授权时在移交审批门 #2 前显式提示用户授权执行）**：启动本机服务并调用 `/browser` 逐步骤实机走通 `guided-tutorial`（含真实鼠标拖拽、高亮对齐、非遮挡、非目标点击锁定与双视口零滚屏），对发现的任一交互/布局缺陷立即修复、重新打包并复测，直至闭环零 `P0/P1`。
+- [ ] 编写 `tests/e2e/<game-id>-prototype.spec.ts`（`public-1a` 平台仓）或 `games/<game-id>/prototype/scripts/verify-c1-e2e.mjs`（`private-mod` 私有仓定制 E2E，接受 `--repo-root`/`--game`/`--platform-root` 参数；未提供时 `run-gate --stage C1` 自动回退至平台通用 `scripts/verify-mod-c1-e2e.mjs`），覆盖场景族 1–4 与第 7 场景族 `guided-tutorial` 且日志零报错，并**强制输出 4+ 张 Chromium `1440×900` / `1280×720` 实机截图**至 `data/pipeline/<game-id>/c1-screenshots/`。
+- [ ] **教程交互 `/browser` 实机检查与证据绑定（若当前会话已授权 `/browser` 则强制执行；未获授权时在移交审批门 #2 前显式提示用户授权）**：启动本机服务并调用 `/browser` 逐步骤实机走通 `guided-tutorial`（含真实鼠标拖拽、高亮对齐、非遮挡、非目标点击锁定与双视口零滚屏），对发现的缺陷通过 `run_workflow(phase_b_c_parallel_build.py, mode="iterate")` 闭环修复后，产出 `data/pipeline/<game-id>/c1-browser-playtest.json` 并运行 `tgf-pipeline validate-browser-playtest --game <game-id> --stage C1` 验签实时 `prototypeHash` 与截图 SHA-256。
 
 ### Step 4：阶段 C1 门禁 + 多模态截图自审 + 独立只读 Verifier 复核
-- [ ] 执行阶段 C1 确定性门禁（`prototype-build`、`typecheck`、`eslint`、`vitest`、共享 `portal` 校验、`c1-playwright` 与 `check-copyright`）：
+- [ ] 执行阶段 C1 确定性门禁（`prototype-build`、`typecheck`、`eslint`、`vitest`、共享 `portal` 校验、`c1-playwright` 或 `private-mod` 自动 `c1-pack-mod` + `c1-mod-e2e` + `c1-screenshots`、`check-copyright`）：
   ```bash
   uv run --project pipeline/cli tgf-pipeline run-gate --game <game-id> --stage C1
   ```
@@ -59,7 +59,7 @@ description: 流水线阶段 C1 自动启用（遵循 AGENTS.md 与 ai-workflow-
   ```bash
   uv run --project <platform>/pipeline/cli tgf-pipeline --repo-root . pack-mod --game <game-id> --prototype-only
   ```
-- [ ] **立即停止**，将验证后的多态截图嵌入预审报告，并给出正确的本机试玩命令（`pnpm --filter @factory/server start`，默认端口 **`http://127.0.0.1:3001/prototype/<game-id>`**，注意 `4174` 仅为 Playwright 测试端口）与 4 套 `?scenario=` 链接，等待人工验收后执行：
+- [ ] 里程碑提交后执行 `tgf-pipeline check-closure --allow-worktree .worktrees/<slug> --allow-branch <branch>` 确认除当前待审分支外无其他脏文件或陈旧残留；**立即停止**，将验证后的多态截图嵌入预审报告并给出本机试玩入口（默认端口 **`http://127.0.0.1:3001/prototype/<game-id>`**），等待人工验收后执行：
   ```bash
-  uv run --project pipeline/cli tgf-pipeline approve-gate2 --game <game-id>
+  uv run --project pipeline/cli tgf-pipeline approve-gate2 --game <game-id> --require-browser-playtest
   ```

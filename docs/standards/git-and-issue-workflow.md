@@ -1,6 +1,6 @@
 # Git、Worktree、Issue/PR 与版本发布规范（Git & Release Standard）
 
-- **版本**：v1.0（已批准）
+- **版本**：v1.1（已批准）
 - **适用范围**：本仓库内所有人工与 AI Agent 的本地开发、分支协作、Issue/PR 流转、未来定时自动修单及版本发布流程。
 
 ---
@@ -80,6 +80,21 @@ M1.1 随仓库落地 3 类模板：
 3. **远端协作自治边界（I-A+）**：
    - **工作流自主执行（无需逐次审批）**：创建/更新/评论/关联/关闭 1A 脱敏追踪 Issue 与子 Issue；向远端推送非 `main` Worktree 分支（`git push -u origin <branch>`）；在满足第 2 条全部合并前置条件后自主执行 `gh pr create` 与 `gh pr merge` 并清理已合并分支与 Worktree；
    - **仍须人工明确授权或绝对禁止**：3 道人工审批门（Gate #1/#2/#3）、创建/推送 Annotated Tag（`git tag -a`）与发布 GitHub Release（`gh release create`）须用户明确授权；**严禁**直接推送 `main`、执行 `git push --force`/`-f`、改写已发布历史或 `git reset --hard`。
+4. **任务验收后零残留收口门禁（Definition of Done，强制）**：
+   - **任何任务（平台升级、缺陷修复、文档治理或单款桌游完整交付）在未同步清理以下 4 项前一律视为「未完成」**：
+     1. **本地 Worktree**：已合入的 `.worktrees/<slug>` 必须执行 `git worktree remove`（必要时 `git worktree prune`），主工作区保持干净 `main`；
+     2. **本地与远端特性分支**：已合入分支必须删除（`git branch -d <branch>` + PR 合并删除远端分支），禁止遗留陈旧废弃分支；
+     3. **PR 状态**：对应 PR 已合入（或废弃关闭），无无人认领的滞留 Open PR；
+     4. **Issue / 子 Issue 状态**：主 Issue 经 `Closes #<N>` 自动关闭或显式带结论关单，已完成/被替代的子 Issue 同步关闭（若处于等待人工审批门 Gate #1/#2/#3 阶段，对应活跃分支与子 Issue 须明确标注 `status:needs-human`）。
+   - **强制 CLI 机审验签**：收口完毕后必须运行确定性零残留检查并返回 `passed: true`：
+     ```bash
+     # 已完结收口的仓库（要求 0 脏文件、0 残留 Worktree、0 残留非 main 分支、0 意外 Open PR）
+     uv run --project pipeline/cli tgf-pipeline --repo-root . check-closure --check-github --expect-closed-issue <N>
+
+     # 仅当某阶段正等待人工审批门 #1/#2/#3 时，必须显式白名单放行对应活跃分支/Worktree
+     uv run --project <platform>/pipeline/cli tgf-pipeline --repo-root . check-closure \
+       --allow-worktree .worktrees/<slug> --allow-branch <branch>
+     ```
 
 ---
 

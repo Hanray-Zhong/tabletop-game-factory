@@ -19,6 +19,103 @@ def _dir_is_platform_repo(candidate: Path) -> bool:
     ).is_file()
 
 
+def parent_main_repo_root(repo_root: Path) -> Path | None:
+    """If `repo_root` sits at `<main>/.worktrees/<slug>`, return `<main>`, else None."""
+    resolved = repo_root.expanduser().resolve()
+    if resolved.parent.name != ".worktrees":
+        return None
+    candidate = resolved.parent.parent
+    if all((candidate / marker).is_file() for marker in REPO_MARKERS):
+        return candidate
+    return None
+
+
+def _platform_candidates_from_tgf_repo_config(
+    cfg_path: Path,
+    base_dirs: tuple[Path, ...],
+) -> list[Path]:
+    if not cfg_path.is_file():
+        return []
+    try:
+        parsed = json.loads(cfg_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(parsed, dict):
+        return []
+
+    found: list[Path] = []
+    raw_platform = parsed.get("platformRoot")
+    if isinstance(raw_platform, str) and raw_platform.strip():
+        raw_path = Path(raw_platform.strip()).expanduser()
+        if raw_path.is_absolute():
+            found.append(raw_path.resolve())
+        else:
+            for base in base_dirs:
+                found.append((base / raw_path).resolve())
+
+    sdk_specs = parsed.get("sdkSpecifiers")
+    if isinstance(sdk_specs, dict):
+        for spec_val in sdk_specs.values():
+            if not isinstance(spec_val, str) or not spec_val.startswith("file:"):
+                continue
+            rel_str = spec_val[len("file:") :].strip()
+            if not rel_str:
+                continue
+            rel_path = Path(rel_str).expanduser()
+            bases = (Path("/"),) if rel_path.is_absolute() else base_dirs
+            for base in bases:
+                resolved_pkg = (
+                    rel_path.resolve() if rel_path.is_absolute() else (base / rel_path).resolve()
+                )
+                for anc in (resolved_pkg, *resolved_pkg.parents):
+                    if _dir_is_platform_repo(anc):
+                        found.append(anc)
+                        break
+    return found
+
+
+def resolve_platform_root_from_repo(
+    repo_root: Path,
+    explicit: Path | None = None,
+) -> Path | None:
+    """Resolve the `tabletop-game-factory` platform repository root from a repo or worktree."""
+    resolved_root = repo_root.expanduser().resolve()
+    if explicit is not None:
+        cand = explicit.expanduser().resolve()
+        if _dir_is_platform_repo(cand) or (cand / "scripts" / "pack-mod.mjs").is_file():
+            return cand
+        return None
+
+    if _dir_is_platform_repo(resolved_root):
+        return resolved_root
+
+    main_root = parent_main_repo_root(resolved_root)
+    cfg_pairs: list[tuple[Path, tuple[Path, ...]]] = []
+    if main_root is not None:
+        cfg_pairs.append((resolved_root / PRIVATE_REPO_CONFIG_FILE, (main_root, resolved_root)))
+        cfg_pairs.append((main_root / PRIVATE_REPO_CONFIG_FILE, (main_root,)))
+    else:
+        cfg_pairs.append((resolved_root / PRIVATE_REPO_CONFIG_FILE, (resolved_root,)))
+
+    candidates: list[Path] = []
+    for cfg_path, base_dirs in cfg_pairs:
+        for cand in _platform_candidates_from_tgf_repo_config(cfg_path, base_dirs):
+            if cand not in candidates:
+                candidates.append(cand)
+
+    # Editable CLI install under `<platform>/pipeline/cli/src/tgf_pipeline/paths.py`
+    module_parents = Path(__file__).resolve().parents
+    if len(module_parents) > 4:
+        module_platform = module_parents[4]
+        if module_platform not in candidates:
+            candidates.append(module_platform)
+
+    for cand in candidates:
+        if _dir_is_platform_repo(cand) or (cand / "scripts" / "pack-mod.mjs").is_file():
+            return cand
+    return None
+
+
 def is_public_platform_repo(repo_root: Path) -> bool:
     """Return True if repo_root is at or inside a public platform repo hosting portal + server."""
     resolved = repo_root.expanduser().resolve()

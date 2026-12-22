@@ -201,7 +201,12 @@ def register_workflow_subparsers(
     p_gate.add_argument(
         "--skip-visual",
         action="store_true",
-        help="Skip C2 visual-review validation (for non-visual smoke runs only)",
+        help="Skip visual/screenshot validation (for non-visual smoke runs only)",
+    )
+    p_gate.add_argument(
+        "--skip-e2e",
+        action="store_true",
+        help="Skip Playwright / real-shelf Mod E2E checks (for offline unit runs only)",
     )
 
     p_repro = subparsers.add_parser(
@@ -413,7 +418,12 @@ def dispatch_workflow_command(
         return 0 if result["passed"] else 1
 
     if args.command == "run-gate":
-        result = run_stage_gate(paths, stage=args.stage, skip_visual=args.skip_visual)
+        result = run_stage_gate(
+            paths,
+            stage=args.stage,
+            skip_visual=bool(args.skip_visual),
+            skip_e2e=bool(args.skip_e2e),
+        )
         lines = [
             f"run-gate game={paths.game_id} stage={args.stage} passed={result['passed']} "
             f"halted={result.get('halted', False)}"

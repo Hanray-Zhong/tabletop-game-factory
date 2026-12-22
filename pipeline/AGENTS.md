@@ -20,5 +20,5 @@
 
 ## 3. Antigravity 编排与高权限边界
 
-- 常规与中大型桌游由工作流自动按阶段调用 5 个本仓流水线 Skill、白名单全局 Skill（13 个 Web/桌游 + 7 个工程/编排，见 `docs/standards/ai-workflow-spec.md` §1.2）、`tgf-pipeline scaffold-game` 脚手架及 `pipeline/antigravity/workflows/` 并发模板（页数 ≥ 16、含卡表图集、实体 ≥ 30 或交互模块 ≥ 5 时在阶段 A/B/C1/C2 分片并行并由独立只读 Verifier 收口）。
-- 任务启动前必须落地 1A 脱敏追踪 Issue（可拆建子 Issue）；独立 Worktree 每通过一道阶段门禁必须完成原子里程碑 `git commit`（带 `refs #<N>`）；全量门禁、独立审阅与适用审批门（Gate #1/#2/#3）均通过后，工作流可自主推送非 `main` 分支、创建并合并 PR 与关闭关联 Issue；**严禁静默自启 `/browser`（含 `browser-playtest`）、`/swarm`、阶段 A 联网查询，严禁未经授权打 Tag/发 Release 或执行直推 `main`/强推等破坏性 Git 操作**。
+- 常规与中大型桌游由工作流自动按阶段调用 5 个本仓流水线 Skill、白名单全局 Skill（13 个 Web/桌游 + 7 个工程/编排，见 `docs/standards/ai-workflow-spec.md` §1.2）、`tgf-pipeline scaffold-game` 脚手架及 `pipeline/antigravity/workflows/` 并发模板（自动读取 `.tgf-repo.json` 原生兼容 `private-mod` 仓，支持 `mode="build"|"iterate"` 分片并行与独立只读 Verifier 收口）；C1/C2 交互实机证据通过 `validate-browser-playtest` 绑定实时源码哈希与截图 SHA-256。
+- 任务启动前必须落地 1A 脱敏追踪 Issue（可拆建子 Issue）；独立 Worktree 每通过一道阶段门禁必须完成原子里程碑 `git commit`（带 `refs #<N>`）；全量门禁、独立审阅与适用审批门（Gate #1/#2/#3）均通过后，工作流可自主推送非 `main` 分支、创建并合并 PR、关闭关联 Issue、清理已合并 Worktree/分支并运行 `tgf-pipeline check-closure --check-github` 验签零残留；**严禁静默自启 `/browser`（含 `browser-playtest`）、`/swarm`、阶段 A 联网查询，严禁未经授权打 Tag/发 Release 或执行直推 `main`/强推等破坏性 Git 操作**。
