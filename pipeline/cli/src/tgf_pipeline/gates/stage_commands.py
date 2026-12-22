@@ -141,6 +141,7 @@ def _append_private_mod_c1_e2e(
     root = paths.repo_root
     gid = paths.game_id
     platform_root = resolve_platform_root_from_repo(root)
+    gate_tgm = paths.work_dir / "c1-gate-prototype.tgm"
 
     pack_cmd = [
         sys.executable,
@@ -152,6 +153,8 @@ def _append_private_mod_c1_e2e(
         "--game",
         gid,
         "--prototype-only",
+        "--out",
+        str(gate_tgm),
     ]
     if platform_root is not None:
         pack_cmd.extend(["--platform-root", str(platform_root)])
@@ -174,6 +177,8 @@ def _append_private_mod_c1_e2e(
             str(root),
             "--game",
             gid,
+            "--tgm",
+            str(gate_tgm),
         ]
         if platform_root is not None:
             e2e_cmd.extend(["--platform-root", str(platform_root)])
@@ -196,6 +201,8 @@ def _append_private_mod_c1_e2e(
         str(root),
         "--game",
         gid,
+        "--tgm",
+        str(gate_tgm),
         "--platform-root",
         str(platform_root),
     ]

@@ -379,7 +379,11 @@ def test_private_mod_c1_gate_resolves_platform_root_and_wires_pack_e2e_and_scree
     names_generic = [s.name for s in specs_generic]
     assert "c1-pack-mod" in names_generic
     assert "c1-mod-e2e" in names_generic
+    pack_cmd_generic = next(s.command for s in specs_generic if s.name == "c1-pack-mod")
     e2e_cmd_generic = next(s.command for s in specs_generic if s.name == "c1-mod-e2e")
+    expected_gate_tgm = str(paths.work_dir / "c1-gate-prototype.tgm")
+    assert "--out" in pack_cmd_generic and expected_gate_tgm in pack_cmd_generic
+    assert "--tgm" in e2e_cmd_generic and expected_gate_tgm in e2e_cmd_generic
     assert any("verify-mod-c1-e2e.mjs" in arg for arg in e2e_cmd_generic)
 
     # 2. Game-specific prototype/scripts/verify-c1-e2e.mjs takes precedence when present

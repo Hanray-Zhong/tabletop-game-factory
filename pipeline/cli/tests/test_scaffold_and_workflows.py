@@ -941,3 +941,16 @@ def test_run_workflow_templates_match_real_antigravity_primitives(
     assert "flexWrap: 'wrap'" not in iter_shard["prompt"]
     assert "open-tutorial-btn" in iter_shard["prompt"]
     assert "open-rules-modal-btn" in iter_shard["prompt"]
+    assert str(priv_wt.resolve()) in iter_shard["prompt"]
+    iter_verifier = next(a for a in recorded_agents if a["role"] == "PhaseC1-ReadOnly-Verifier")
+    assert str(priv_wt.resolve()) in iter_verifier["prompt"]
+    expected_script = (
+        priv_wt.resolve() / "games/demo-mod/prototype/scripts/verify-c1-e2e.mjs"
+    ).as_posix()
+    assert expected_script in iter_verifier["prompt"]
+    iter_visual = next(a for a in recorded_agents if a["role"] == "PhaseC1-Visual-Verifier")
+    assert str(priv_wt.resolve()) in iter_visual["prompt"]
+    expected_shot = (
+        priv_wt.resolve() / "data/pipeline/demo-mod/c1-screenshots/01-open.png"
+    ).as_posix()
+    assert expected_shot in iter_visual["prompt"]
