@@ -435,13 +435,19 @@ def test_init_private_repo_scaffold_and_end_to_end_pack_mod_c1_and_c2(
     assert infer_renderer_kind("html-spatial-dom") == "spatial-dom"
     assert infer_renderer_kind("html5-canvas-2d") == "canvas-2d"
 
-    # scaffold-game inside private repo resolves relative file: SDK paths from layer depth
+    # Option C: scaffold-game writes clean SemVer (no ../tabletop-game-factory relative paths),
+    # while pnpm-workspace.yaml overrides + gitignored .tgf-sdk/ bind the local platform checkout!
     scaf_rules = scaffold_game_layer(paths, "rules")
     rules_pkg = json.loads((paths.rules_dir / "package.json").read_text(encoding="utf-8"))
     core_spec = rules_pkg["dependencies"]["@factory/core"]
-    assert core_spec.startswith("file:")
-    resolved_core = (paths.rules_dir / core_spec[len("file:") :]).resolve()
-    assert resolved_core == (WORKTREE_ROOT / "packages" / "core").resolve()
+    assert core_spec == "^0.1.0"
+    assert "file:" not in core_spec
+    expected_core = (WORKTREE_ROOT / "packages" / "core").resolve()
+    assert (priv_repo / ".tgf-sdk" / "core").resolve() == expected_core
+    assert "link:.tgf-sdk/core" in (priv_repo / "pnpm-workspace.yaml").read_text(encoding="utf-8")
+    assert (priv_repo / ".tgf-repo.local.json").is_file()
+    tracked_cfg = (priv_repo / ".tgf-repo.json").read_text(encoding="utf-8")
+    assert "file:" not in tracked_cfg and "platformRoot" not in tracked_cfg
     assert scaf_rules["packageName"] == "@game/canopy-clash-rules"
 
     # Ensure platform @factory/core & @factory/asset-kit dist exist before real bundling

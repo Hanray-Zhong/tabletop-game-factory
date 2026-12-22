@@ -20,6 +20,7 @@ SKIPPED_SCAN_DIRS: frozenset[str] = frozenset(
         "node_modules",
         "dist",
         ".venv",
+        ".tgf-sdk",
         "__pycache__",
         ".git",
         ".vite",

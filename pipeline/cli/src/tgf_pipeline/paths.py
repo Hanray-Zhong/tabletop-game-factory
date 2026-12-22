@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,6 +12,18 @@ from typing import Literal
 GAME_ID_RE = re.compile(r"\A[a-z0-9][a-z0-9-]{1,62}\Z")
 REPO_MARKERS = ("pnpm-workspace.yaml", "AGENTS.md")
 PRIVATE_REPO_CONFIG_FILE = ".tgf-repo.json"
+LOCAL_REPO_CONFIG_FILE = ".tgf-repo.local.json"
+SDK_LINK_DIR_NAME = ".tgf-sdk"
+PLATFORM_ROOT_ENV_VAR = "TGF_PLATFORM_ROOT"
+USER_CONFIG_ENV_VAR = "TGF_USER_CONFIG_PATH"
+
+
+def user_config_file_path() -> Path:
+    """Return user-level platform config path (`~/.config/tabletop-game-factory/config.json`)."""
+    override = os.environ.get(USER_CONFIG_ENV_VAR, "").strip()
+    if override:
+        return Path(override).expanduser()
+    return Path.home() / ".config" / "tabletop-game-factory" / "config.json"
 
 
 def _dir_is_platform_repo(candidate: Path) -> bool:
@@ -74,22 +87,87 @@ def _platform_candidates_from_tgf_repo_config(
     return found
 
 
+def _is_valid_platform_candidate(candidate: Path) -> bool:
+    return _dir_is_platform_repo(candidate) or (candidate / "scripts" / "pack-mod.mjs").is_file()
+
+
+def _platform_from_local_config(cfg_path: Path) -> Path | None:
+    if cfg_path.is_symlink() or cfg_path.parent.is_symlink() or not cfg_path.is_file():
+        return None
+    try:
+        parsed = json.loads(cfg_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    raw = parsed.get("platformRoot")
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    p = Path(raw.strip()).expanduser()
+    cand = p.resolve() if p.is_absolute() else (cfg_path.parent / p).resolve()
+    return cand if _is_valid_platform_candidate(cand) else None
+
+
+def _platform_from_sdk_link(base_dir: Path) -> Path | None:
+    sdk_dir = base_dir / SDK_LINK_DIR_NAME
+    if sdk_dir.is_symlink() or not sdk_dir.is_dir():
+        return None
+    for pkg_name in ("core", "asset-kit"):
+        link_path = sdk_dir / pkg_name
+        if not (link_path.is_symlink() and link_path.exists()):
+            continue
+        resolved = link_path.resolve()
+        for anc in (resolved, *resolved.parents):
+            if _is_valid_platform_candidate(anc):
+                return anc
+    return None
+
+
 def resolve_platform_root_from_repo(
     repo_root: Path,
     explicit: Path | None = None,
 ) -> Path | None:
-    """Resolve the `tabletop-game-factory` platform repository root from a repo or worktree."""
+    """Resolve `tabletop-game-factory` root using the 7-tier decoupled lookup chain.
+
+    Priority:
+    1. explicit `--platform-root`
+    2. `TGF_PLATFORM_ROOT` env var
+    3. `repo_root` itself if it is the platform repo
+    4. untracked `.tgf-repo.local.json` in `repo_root` or parent main repo (worktree)
+    5. `.tgf-sdk/{core,asset-kit}` symlink realpath in `repo_root` or parent main repo
+    6. user-level `~/.config/tabletop-game-factory/config.json` (or `TGF_USER_CONFIG_PATH`)
+    7. legacy `.tgf-repo.json` (`platformRoot` / `sdkSpecifiers`) & editable CLI install root
+    """
     resolved_root = repo_root.expanduser().resolve()
     if explicit is not None:
         cand = explicit.expanduser().resolve()
-        if _dir_is_platform_repo(cand) or (cand / "scripts" / "pack-mod.mjs").is_file():
-            return cand
-        return None
+        return cand if _is_valid_platform_candidate(cand) else None
+
+    env_val = os.environ.get(PLATFORM_ROOT_ENV_VAR, "").strip()
+    if env_val:
+        cand = Path(env_val).expanduser().resolve()
+        return cand if _is_valid_platform_candidate(cand) else None
 
     if _dir_is_platform_repo(resolved_root):
         return resolved_root
 
     main_root = parent_main_repo_root(resolved_root)
+    search_roots = (resolved_root, main_root) if main_root is not None else (resolved_root,)
+
+    for base in search_roots:
+        found = _platform_from_local_config(base / LOCAL_REPO_CONFIG_FILE)
+        if found is not None:
+            return found
+
+    for base in search_roots:
+        found = _platform_from_sdk_link(base)
+        if found is not None:
+            return found
+
+    user_found = _platform_from_local_config(user_config_file_path())
+    if user_found is not None:
+        return user_found
+
     cfg_pairs: list[tuple[Path, tuple[Path, ...]]] = []
     if main_root is not None:
         cfg_pairs.append((resolved_root / PRIVATE_REPO_CONFIG_FILE, (main_root, resolved_root)))
@@ -103,7 +181,6 @@ def resolve_platform_root_from_repo(
             if cand not in candidates:
                 candidates.append(cand)
 
-    # Editable CLI install under `<platform>/pipeline/cli/src/tgf_pipeline/paths.py`
     module_parents = Path(__file__).resolve().parents
     if len(module_parents) > 4:
         module_platform = module_parents[4]
@@ -111,7 +188,7 @@ def resolve_platform_root_from_repo(
             candidates.append(module_platform)
 
     for cand in candidates:
-        if _dir_is_platform_repo(cand) or (cand / "scripts" / "pack-mod.mjs").is_file():
+        if _is_valid_platform_candidate(cand):
             return cand
     return None
 

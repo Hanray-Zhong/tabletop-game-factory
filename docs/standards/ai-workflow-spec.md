@@ -116,7 +116,7 @@
 | 交付与加载方式 | 基准样板内置于平台仓 | `tgf-pipeline pack-mod --game <id>` 产出 `.tgm` 热导入平台货架 |
 
 - **防降级与公开仓保护**：`profile` 持久化于 `games/<id>/.pipeline-state.json`（禁止直接手改）。在含 `packages/portal` + `packages/server` 的公开平台仓中，CLI 硬拒绝 `init --profile private-mod` 与 `check-copyright --profile private-mod`，且任何仓库均禁止将已持久化的 `public-1a` 降级为 `private-mod`。
-- **私有游戏 Monorepo 脚手架**：执行 `uv run --project pipeline/cli tgf-pipeline init-private-repo --target <dir> --platform-root .` 可一键初始化独立私有仓（自动生成 `.gitignore`、`.tgf-repo.json`、`pnpm-workspace.yaml`、`package.json`、`tsconfig.base.json`、`AGENTS.md` 与 `scripts/check-clause-coverage.mjs`）。
+- **私有游戏 Monorepo 脚手架与跨目录解耦绑定（方案 C）**：执行 `tgf-pipeline init-private-repo --target <dir> [--platform-root <dir>]` 可在**任意磁盘路径（无需与平台仓共用父目录）**初始化独立私有仓：Git 跟踪文件（`.tgf-repo.json`、根 `package.json`、`games/<id>/*/package.json`）仅保留标准 SemVer（如 `^0.1.0`），零跨仓相对路径，向前无缝兼容未来 npm/GitHub Packages 发布；本地研发期通过 `tgf-pipeline --repo-root . link-platform [--platform-root <dir>] [--save-user-default]` 将任意位置的平台仓写入已忽略的 `.tgf-repo.local.json`（工作树自动镜像主仓）并维护 `.tgf-sdk/{core,asset-kit}` 本地链接供 `pnpm-workspace.yaml` `overrides` 接管。平台定位统一遵循 `--platform-root` > `TGF_PLATFORM_ROOT` > 自身为平台仓 > 仓内/主仓 `.tgf-repo.local.json` > `.tgf-sdk/` > `~/.config/tabletop-game-factory/config.json` > 旧 `.tgf-repo.json` > CLI 安装目录。
 - **`.tgm` 一键打包与双重验证**：执行 `uv run --project pipeline/cli tgf-pipeline pack-mod --game <id> [--prototype-only] [--version <semver>]` 时，CLI 依次校验审批锁（C1 须过 Gate #1，完整 `app.mjs` 须过 Gate #2）、运行合规检查、调用 `scripts/pack-mod.mjs` 打包并扫描 `server/rules.mjs` 静态安全红线，再由 Python 侧独立复核 ZIP 路径、SHA-256、Profile 一致性与零二进制媒体，最终产出至已忽略的 `data/mods/<gameId>-v<version>.tgm`。
 
 ---

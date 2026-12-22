@@ -7,7 +7,12 @@ import os
 from pathlib import Path
 from typing import Any, Literal
 
-from tgf_pipeline.paths import PRIVATE_REPO_CONFIG_FILE, GamePaths, is_public_platform_repo
+from tgf_pipeline.paths import (
+    PRIVATE_REPO_CONFIG_FILE,
+    GamePaths,
+    is_public_platform_repo,
+    parent_main_repo_root,
+)
 from tgf_pipeline.state import GateApprovalError, PipelineStateError, inspect_status
 from tgf_pipeline.state.store import atomic_write_text
 
@@ -50,7 +55,11 @@ def _resolve_layer_sdk_specifiers(paths: GamePaths, layer: ScaffoldLayer) -> dic
         return defaults
     cfg_path = paths.repo_root / PRIVATE_REPO_CONFIG_FILE
     if not cfg_path.is_file():
-        return defaults
+        main_root = parent_main_repo_root(paths.repo_root)
+        if main_root is not None and (main_root / PRIVATE_REPO_CONFIG_FILE).is_file():
+            cfg_path = main_root / PRIVATE_REPO_CONFIG_FILE
+        else:
+            return defaults
     try:
         parsed = json.loads(cfg_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):

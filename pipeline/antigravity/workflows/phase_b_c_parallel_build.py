@@ -9,6 +9,7 @@ repos via `.tgf-repo.json` platform root discovery.
 from __future__ import annotations
 
 import json
+import os
 import shlex
 import subprocess
 from pathlib import Path, PurePosixPath
@@ -60,19 +61,61 @@ def _parent_main_root(repo_root: Path) -> Path | None:
     return None
 
 
+def _read_local_platform(cfg_path: Path) -> Path | None:
+    if cfg_path.is_symlink() or cfg_path.parent.is_symlink() or not cfg_path.is_file():
+        return None
+    try:
+        parsed = json.loads(cfg_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    raw = parsed.get("platformRoot") if isinstance(parsed, dict) else None
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    p = Path(raw.strip()).expanduser()
+    cand = p.resolve() if p.is_absolute() else (cfg_path.parent / p).resolve()
+    return cand if _has_cli_project(cand) else None
+
+
 def _resolve_platform_root(repo_root: Path, explicit: str | Path | None = None) -> Path:
-    """Resolve `tabletop-game-factory` root from explicit arg, repo, `.tgf-repo.json`, or script."""
+    """Resolve platform root: arg > env > local config > .tgf-sdk > user config > legacy."""
     if explicit is not None and str(explicit).strip():
         cand = Path(str(explicit)).expanduser().resolve()
         if not _has_cli_project(cand):
             raise FileNotFoundError(f"Invalid platform_root {cand}: missing pipeline/cli")
         return cand
+    env_val = os.environ.get("TGF_PLATFORM_ROOT", "").strip()
+    if env_val:
+        cand = Path(env_val).expanduser().resolve()
+        if not _has_cli_project(cand):
+            raise FileNotFoundError(f"Invalid TGF_PLATFORM_ROOT {cand}: missing pipeline/cli")
+        return cand
     resolved = repo_root.expanduser().resolve()
     if _has_cli_project(resolved):
         return resolved
     main_root = _parent_main_root(resolved)
+    roots = (resolved, main_root) if main_root is not None else (resolved,)
+    for base in roots:
+        found = _read_local_platform(base / ".tgf-repo.local.json")
+        if found is not None:
+            return found
+    for base in roots:
+        sdk_dir = base / ".tgf-sdk"
+        if not sdk_dir.is_symlink() and sdk_dir.is_dir():
+            for pkg in ("core", "asset-kit"):
+                lp = sdk_dir / pkg
+                if lp.is_symlink() and lp.exists():
+                    for anc in (lp.resolve(), *lp.resolve().parents):
+                        if _has_cli_project(anc):
+                            return anc
+    u_ov = os.environ.get("TGF_USER_CONFIG_PATH", "").strip()
+    u_cfg = Path(u_ov).expanduser() if u_ov else (
+        Path.home() / ".config" / "tabletop-game-factory" / "config.json"
+    )
+    user_found = _read_local_platform(u_cfg)
+    if user_found is not None:
+        return user_found
     base_dirs = (main_root, resolved) if main_root is not None else (resolved,)
-    for cfg_path in [d / ".tgf-repo.json" for d in (resolved, main_root) if d is not None]:
+    for cfg_path in [d / ".tgf-repo.json" for d in roots]:
         if not cfg_path.is_file():
             continue
         try:
@@ -88,15 +131,16 @@ def _resolve_platform_root(repo_root: Path, explicit: str | Path | None = None) 
                 cand = p.resolve() if p.is_absolute() else (base / p).resolve()
                 if _has_cli_project(cand):
                     return cand
-        for val in (parsed.get("sdkSpecifiers") or {}).values():
-            if not isinstance(val, str) or not val.startswith("file:"):
-                continue
-            p = Path(val[5:].strip()).expanduser()
-            for base in (Path("/"),) if p.is_absolute() else base_dirs:
-                target = p.resolve() if p.is_absolute() else (base / p).resolve()
-                for anc in (target, *target.parents):
-                    if _has_cli_project(anc):
-                        return anc
+        sdk_specs = parsed.get("sdkSpecifiers")
+        if isinstance(sdk_specs, dict):
+            for val in sdk_specs.values():
+                if isinstance(val, str) and val.startswith("file:"):
+                    p = Path(val[5:].strip()).expanduser()
+                    for base in (Path("/"),) if p.is_absolute() else base_dirs:
+                        target = p.resolve() if p.is_absolute() else (base / p).resolve()
+                        for anc in (target, *target.parents):
+                            if _has_cli_project(anc):
+                                return anc
     sf = _RUNTIME.get("__file__")
     if isinstance(sf, str) and sf:
         parents = Path(sf).resolve().parents
@@ -124,10 +168,7 @@ def _run_cli_json(
 ) -> tuple[int, dict[str, Any]]:
     proc = subprocess.run(
         _build_cli_cmd(repo_root, cli_args, platform_root=platform_root),
-        cwd=repo_root,
-        capture_output=True,
-        text=True,
-        check=False,
+        cwd=repo_root, capture_output=True, text=True, check=False,
     )
     raw = proc.stdout.strip() or proc.stderr.strip()
     try:
@@ -153,29 +194,19 @@ def _normalize_owned_path(raw: str) -> str:
 def _validate_shards(shards: list[dict[str, Any]]) -> None:
     if not shards:
         raise ValueError("`shards` must be a non-empty list of disjoint ownership descriptors")
-    seen_paths: dict[str, tuple[str, str]] = {}
+    seen: dict[str, tuple[str, str]] = {}
     for shard in shards:
-        name = str(shard.get("name", "")).strip()
-        scope = str(shard.get("scope", "")).strip()
+        name, scope = str(shard.get("name", "")).strip(), str(shard.get("scope", "")).strip()
         raw_owned = [str(p) for p in shard.get("ownedPaths", []) if str(p).strip()]
         if not name or not scope or not raw_owned:
-            raise ValueError(
-                f"Each shard requires non-empty `name`, `scope`, and `ownedPaths`: {shard!r}"
-            )
+            raise ValueError(f"Each shard requires non-empty `name`, `scope`, `ownedPaths`: {shard!r}")
         for raw_path in raw_owned:
             norm = _normalize_owned_path(raw_path)
-            norm_key = norm.casefold()
-            for existing_key, (existing_norm, owner) in seen_paths.items():
-                if (
-                    norm_key == existing_key
-                    or norm_key.startswith(f"{existing_key}/")
-                    or existing_key.startswith(f"{norm_key}/")
-                ):
-                    raise ValueError(
-                        f"Overlapping file ownership between {norm!r} ({name!r}) "
-                        f"and {existing_norm!r} ({owner!r})"
-                    )
-            seen_paths[norm_key] = (norm, name)
+            nk = norm.casefold()
+            for ek, (en, owner) in seen.items():
+                if nk == ek or nk.startswith(f"{ek}/") or ek.startswith(f"{nk}/"):
+                    raise ValueError(f"Overlapping file ownership between {norm!r} ({name!r}) and {en!r} ({owner!r})")
+            seen[nk] = (norm, name)
 
 
 def _compliance_clause(profile: str) -> str:
@@ -195,16 +226,9 @@ def _fmt_repo_path(repo_root: Path | None, rel: str) -> str:
 
 
 def _build_shard_prompt(
-    game_id: str,
-    stage: str,
-    shard: dict[str, Any],
-    *,
-    repo_root: Path | None = None,
-    profile: str = "public-1a",
-    mode: str = "build",
-    feedback_summary: str = "",
-    issue_number: int | str | None = None,
-    cli_project: str = "pipeline/cli",
+    game_id: str, stage: str, shard: dict[str, Any], *, repo_root: Path | None = None,
+    profile: str = "public-1a", mode: str = "build", feedback_summary: str = "",
+    issue_number: int | str | None = None, cli_project: str = "pipeline/cli",
 ) -> str:
     owned_lines = "\n".join(f"- `{_fmt_repo_path(repo_root, p)}`" for p in shard["ownedPaths"])
     repo_line = f"目标仓库根目录：`{repo_root}`\n" if repo_root is not None else ""
@@ -255,14 +279,8 @@ def _build_shard_prompt(
 
 
 def _build_verifier_prompt(
-    game_id: str,
-    stage: str,
-    shards: list[dict[str, Any]],
-    *,
-    repo_root: Path | None = None,
-    profile: str = "public-1a",
-    mode: str = "build",
-    feedback_summary: str = "",
+    game_id: str, stage: str, shards: list[dict[str, Any]], *, repo_root: Path | None = None,
+    profile: str = "public-1a", mode: str = "build", feedback_summary: str = "",
 ) -> str:
     shard_summary = "\n".join(
         f"- `{s['name']}`: {', '.join(_fmt_repo_path(repo_root, p) for p in s['ownedPaths'])}"
@@ -317,13 +335,8 @@ def _discover_c1_screenshots(repo_root: Path, game_id: str) -> list[str]:
 
 
 def _build_c1_visual_verifier_prompt(
-    game_id: str,
-    screenshot_paths: list[str],
-    *,
-    repo_root: Path | None = None,
-    profile: str = "public-1a",
-    mode: str = "build",
-    feedback_summary: str = "",
+    game_id: str, screenshot_paths: list[str], *, repo_root: Path | None = None,
+    profile: str = "public-1a", mode: str = "build", feedback_summary: str = "",
 ) -> str:
     shot_lines = "\n".join(f"- `{_fmt_repo_path(repo_root, p)}`" for p in screenshot_paths)
     repo_line = f"目标仓库根目录：`{repo_root}`\n" if repo_root is not None else ""
@@ -353,31 +366,22 @@ async def main(workflow_args: dict[str, Any]) -> dict[str, Any]:
     phase_fn = _RUNTIME.get("phase", lambda _name: None)
     log_fn = _RUNTIME.get("log", lambda *_args: None)
 
-    game_id = str(workflow_args["game_id"])
-    stage = str(workflow_args["stage"]).upper()
+    game_id, stage = str(workflow_args["game_id"]), str(workflow_args["stage"]).upper()
     if stage not in ALLOWED_STAGES:
-        raise ValueError(
-            f"Unsupported parallel build stage {stage!r}; expected one of {ALLOWED_STAGES}"
-        )
+        raise ValueError(f"Unsupported parallel build stage {stage!r}; expected {ALLOWED_STAGES}")
     mode = str(workflow_args.get("mode", "build")).strip().lower()
     if mode not in ALLOWED_MODES:
         raise ValueError(f"Unsupported workflow mode {mode!r}; expected one of {ALLOWED_MODES}")
 
-    repo_root = Path(str(workflow_args.get("repo_root", "."))).resolve()
-    cwd_resolved = Path.cwd().resolve()
+    repo_root, cwd_resolved = Path(str(workflow_args.get("repo_root", "."))).resolve(), Path.cwd().resolve()
     if not workflow_args.get("allow_cwd_mismatch", False) and cwd_resolved != repo_root:
         raise RuntimeError(
             f"run_workflow Cwd ({cwd_resolved}) != repo_root ({repo_root}). "
-            "Pass Cwd=<abs-worktree-path> when invoking run_workflow inside a worktree so "
-            "workspace='inherit' agents read and write the exact same workspace."
+            "Pass Cwd=<abs-worktree-path> so workspace='inherit' agents match the target worktree."
         )
     explicit_plat = workflow_args.get("platform_root")
     platform_root = _resolve_platform_root(repo_root, explicit_plat)
-    cli_project = (
-        "pipeline/cli"
-        if platform_root == repo_root
-        else str(platform_root / "pipeline" / "cli")
-    )
+    cli_project = "pipeline/cli" if platform_root == repo_root else str(platform_root / "pipeline" / "cli")
     feedback_summary = str(workflow_args.get("feedback_summary", "") or "").strip()
     issue_number = workflow_args.get("issue_number")
 
@@ -393,14 +397,10 @@ async def main(workflow_args: dict[str, Any]) -> dict[str, Any]:
     if status_code != 0:
         raise RuntimeError(f"Failed to query status for {game_id}: {status_payload}")
     if status_payload.get("halted"):
-        raise RuntimeError(
-            f"Pipeline for {game_id} is halted by circuit breaker; manual reset required"
-        )
+        raise RuntimeError(f"Pipeline for {game_id} is halted by circuit breaker; manual reset required")
     required_flag = "canEditRulesSrc" if stage in ("B", "C1") else "canEditAppSrc"
     if not status_payload.get(required_flag):
-        raise PermissionError(
-            f"Approval lock forbids editing stage {stage} sources ({required_flag}=False)"
-        )
+        raise PermissionError(f"Approval lock forbids editing stage {stage} ({required_flag}=False)")
     profile = str(status_payload.get("profile", "public-1a"))
 
     phase_fn(f"Phase {stage} ({mode}): Disjoint Parallel Implementation")
@@ -465,17 +465,11 @@ async def main(workflow_args: dict[str, Any]) -> dict[str, Any]:
             phase_fn("Phase C1: Multimodal Visual Verification")
             visual_verifier_result = await agent_fn(
                 prompt=_build_c1_visual_verifier_prompt(
-                    game_id,
-                    c1_shots,
-                    repo_root=repo_root,
-                    profile=profile,
-                    mode=mode,
-                    feedback_summary=feedback_summary,
+                    game_id, c1_shots, repo_root=repo_root,
+                    profile=profile, mode=mode, feedback_summary=feedback_summary,
                 ),
-                schema=VERIFIER_RESULT_SCHEMA,
-                role="PhaseC1-Visual-Verifier",
-                type_name="research",
-                model="pro",
+                schema=VERIFIER_RESULT_SCHEMA, role="PhaseC1-Visual-Verifier",
+                type_name="research", model="pro",
             )
             vis_verdict = str(visual_verifier_result.get("verdict", "FAIL")).upper()
             log_fn(f"C1 visual verifier verdict={vis_verdict} screenshots={len(c1_shots)}")

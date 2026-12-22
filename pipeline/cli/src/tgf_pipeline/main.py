@@ -23,6 +23,7 @@ from tgf_pipeline.cli_handlers import (
 )
 from tgf_pipeline.cli_mod_handlers import (
     dispatch_init_private_repo,
+    dispatch_link_platform,
     dispatch_pack_mod,
     register_mod_subparsers,
 )
@@ -251,6 +252,13 @@ def _dispatch(args: argparse.Namespace) -> int:
 
     if args.command == "pack-mod":
         return dispatch_pack_mod(
+            args,
+            repo_root,
+            lambda payload, is_json, lines: _emit(payload, as_json=is_json, plain_lines=lines),
+        )
+
+    if args.command == "link-platform":
+        return dispatch_link_platform(
             args,
             repo_root,
             lambda payload, is_json, lines: _emit(payload, as_json=is_json, plain_lines=lines),
