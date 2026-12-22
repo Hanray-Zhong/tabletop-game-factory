@@ -13,8 +13,8 @@ Web 电子桌游自动化生产平台与单源聚合站（Monorepo），前瞻�
 
 - **阶段 A**：多源规则与全品类槽位解析，生成中性 `clauses.json`、`slots.json`、`ambiguities.json` 与渲染框架选型建议 → **人工审批门 #1**。
 - **阶段 B**：生成 `rules/engine/` 与全条款测试 + 千局 Fuzz + 版权查重闭环（`pipeline/cli/` 强控状态机、审批锁与最多 5 轮 / 连续 2 轮无收敛熔断）。
-- **阶段 C1**：生成**空间灰盒桌游原型** `games/<id>/prototype/`（`/prototype/:gameId`，拒绝网页表单退化，含 Playwright 多态截图、多模态视觉自审与独立 Verifier 复核）→ **人工审批门 #2**。
-- **阶段 C2**：生成 1B 独立全视口 `app/`、占位与合成测试包，接入 S2 本机目录资源管理与 `packages/server` 联机，过 Playwright 与视觉验收 → **人工审批门 #3**。
+- **阶段 C1**：生成**空间灰盒原型** `games/<id>/prototype/`（`/prototype/:gameId`，单屏零滚动、内置交互教程，含 Playwright 截图、多模态自审、教程 `/browser` 闭环与独立 Verifier 复核）→ **人工审批门 #2**。
+- **阶段 C2**：生成 1B 独立全视口 `app/`（承接交互教程）、占位与合成包，接入 S2 本机目录资源与 `packages/server` 联机，过 Playwright 与视觉验收 → **人工审批门 #3**。
 - **阶段 D**：实机试玩或加载本机目录 `.tgp` 包；导出 `bug-replay.json` / `diagnostics-bundle.json` 并聚合 `data/logs/` 回流闭环修复。
 
 ## 3. 正式规范与渐进式上下文
@@ -22,7 +22,7 @@ Web 电子桌游自动化生产平台与单源聚合站（Monorepo），前瞻�
 - **平台四大正式规范**：
   - `docs/standards/ai-workflow-spec.md` — AI 开发纪律、五阶段流水线、审批锁与熔断规范
   - `docs/standards/game-presentation-spec.md` — 1B 全视口电子桌游表现、框架自由与反网页表单清单
-  - `docs/standards/browser-playtest-spec.md` — `/browser` 复杂桌游 6 场景实机验收、5 维度 P0–P3 红线与日志核查
+  - `docs/standards/browser-playtest-spec.md` — `/browser` 7 场景实机验收（含 `guided-tutorial` 教程闭环）、5 维度 P0–P3 红线与日志核查
   - `docs/standards/git-and-issue-workflow.md` — 全量 Worktree 开发、Issue/PR 模板与发布规范
 - **按域加载子目录 `AGENTS.md`**（每份 ≤ 80 行，自动向上继承）：
   - `packages/core/AGENTS.md` — 引擎契约、Seeded PRNG、多活跃玩家、Bot、Replay 与千局 Fuzz

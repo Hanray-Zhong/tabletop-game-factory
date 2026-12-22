@@ -5,8 +5,6 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   decodeAndVerifyTgmMod,
-  isReservedModGameId,
-  isValidSlotId,
   type InstalledModSummary,
   type TgmManifest,
   type TgmModData,
@@ -23,6 +21,11 @@ import {
   resolveVerifiedModsDir,
   writeExtractedModRevision,
 } from './mod-fs.js';
+import {
+  removeMatchingModArchivesInDir,
+  scanBestModArchivesInDir,
+  type ScannedArchiveCacheEntry,
+} from './mod-scanner.js';
 
 export type ModClientEntryKey = 'app' | 'prototype' | 'preview' | 'publicSummary';
 
@@ -140,6 +143,7 @@ export class ModManager {
   private readonly managerLockKey: string;
   private activeModsDir: string;
   private readonly installed = new Map<string, InstalledModRuntime>();
+  private readonly scannedArchiveCache = new Map<string, ScannedArchiveCacheEntry>();
 
   constructor(options: ModManagerOptions) {
     this.registry = options.registry;
@@ -284,7 +288,29 @@ export class ModManager {
     return withPathLock(this.managerLockKey, async () => {
       const { realModsDir } = await resolveVerifiedModsDir(this.activeModsDir, true);
       const target = await resolveSafeModArchivePath(realModsDir, gameId);
-      return this.activateModArchiveLocked(realModsDir, target.archivePath, bytes, verified, true);
+      const result = await this.activateModArchiveLocked(
+        realModsDir,
+        target.archivePath,
+        bytes,
+        verified,
+        true,
+      );
+      const activeRuntime = this.installed.get(gameId);
+      if (activeRuntime) {
+        this.scannedArchiveCache.set(target.archivePath, {
+          mtimeMs: activeRuntime.mtimeMs,
+          size: activeRuntime.size,
+          gameId,
+          version: verified.manifest.version,
+        });
+      }
+      await removeMatchingModArchivesInDir(
+        realModsDir,
+        gameId,
+        this.scannedArchiveCache,
+        target.archivePath,
+      );
+      return result;
     });
   }
 
@@ -293,40 +319,44 @@ export class ModManager {
     const seenIds = new Set<string>();
 
     if (dirInfo.exists) {
-      const entries = await fs.readdir(dirInfo.realModsDir, { withFileTypes: true });
-      for (const entry of entries) {
-        if (!entry.name.endsWith('.tgm') || entry.name.startsWith('.tmp-')) continue;
-        const stem = entry.name.slice(0, -4);
-        if (!isValidSlotId(stem) || isReservedModGameId(stem) || this.registry.isBuiltIn(stem)) {
-          continue;
-        }
+      const installedSnapshots = Array.from(this.installed.values()).map((rt) => ({
+        gameId: rt.manifest.gameId,
+        version: rt.manifest.version,
+        archivePath: rt.archivePath,
+        mtimeMs: rt.mtimeMs,
+        size: rt.size,
+      }));
+      const bestByGameId = await scanBestModArchivesInDir(dirInfo.realModsDir, {
+        installedSnapshots,
+        cache: this.scannedArchiveCache,
+        isBuiltIn: (id) => this.registry.isBuiltIn(id),
+      });
+
+      for (const [gameId, winner] of bestByGameId.entries()) {
         try {
-          const target = await resolveSafeModArchivePath(dirInfo.realModsDir, stem);
-          if (!target.exists) continue;
-          const stat = await fs.stat(target.archivePath);
-          const existing = this.installed.get(stem);
+          const existing = this.installed.get(gameId);
           if (
             existing &&
-            existing.archivePath === target.archivePath &&
-            existing.mtimeMs === stat.mtimeMs &&
-            existing.size === stat.size
+            existing.archivePath === winner.archivePath &&
+            existing.mtimeMs === winner.mtimeMs &&
+            existing.size === winner.size
           ) {
-            seenIds.add(stem);
+            seenIds.add(gameId);
             continue;
           }
-          const bytes = new Uint8Array(await fs.readFile(target.archivePath));
-          const verified = await decodeAndVerifyTgmMod(bytes);
-          if (verified.manifest.gameId !== stem) continue;
+          const bytes = winner.bytes ?? new Uint8Array(await fs.readFile(winner.archivePath));
+          const verified = winner.verified ?? (await decodeAndVerifyTgmMod(bytes));
+          if (verified.manifest.gameId !== gameId) continue;
           await this.activateModArchiveLocked(
             dirInfo.realModsDir,
-            target.archivePath,
+            winner.archivePath,
             bytes,
             verified,
             false,
           );
-          seenIds.add(stem);
+          seenIds.add(gameId);
         } catch {
-          // Skip corrupted or incompatible .tgm archives during directory scan.
+          // Skip archive that fails rules validation during directory scan.
         }
       }
     }
@@ -372,7 +402,9 @@ export class ModManager {
         const target = await resolveSafeModArchivePath(dirInfo.realModsDir, gameId);
         if (target.exists) {
           await fs.rm(target.archivePath, { force: true });
+          this.scannedArchiveCache.delete(target.archivePath);
         }
+        await removeMatchingModArchivesInDir(dirInfo.realModsDir, gameId, this.scannedArchiveCache);
         await removeExtractedModDir(dirInfo.realModsDir, gameId).catch((err) => {
           if (err instanceof ModsHttpError) throw err;
         });

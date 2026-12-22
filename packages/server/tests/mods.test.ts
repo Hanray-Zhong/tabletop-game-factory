@@ -516,4 +516,109 @@ describe('Server ModManager & /api/mods/* security and dynamic lifecycle (M3.2)'
     expect(registry.has('alpha-mod')).toBe(true);
     expect(server.modManager.getMod('alpha-mod')?.version).toBe('0.2.0');
   });
+
+  it('scans versioned <gameId>-v<semver>.tgm files, selects highest semver on rescan, and uninstalls all matching archives cleanly', async () => {
+    const modsDir = await makeTempDir('tgf-versioned-mods-');
+    const registry = createDefaultGameRegistry();
+    const server = await createFactoryServer({
+      registry,
+      dbPath: ':memory:',
+      modsDir,
+      port: 0,
+      resolveRemoteAddress: () => '127.0.0.1',
+    });
+    servers.push(server);
+    const baseUrl = `http://127.0.0.1:${server.port}`;
+
+    const regRes = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'ver_owner', password: 'password123' }),
+    });
+    expect(regRes.status).toBe(201);
+    const cookie = extractSessionCookie(regRes);
+
+    const makeVersionedMod = async (version: string, marker: string) =>
+      createTgmModArchive({
+        gameId: 'beta-mod',
+        title: '版本测试模组',
+        subtitle: `版本 ${version}`,
+        playerRange: '2 人',
+        minPlayers: 2,
+        maxPlayers: 2,
+        rendererKind: 'canvas-2d',
+        version,
+        profile: 'private-mod',
+        entries: {
+          slots: 'slots.json',
+          rules: 'server/rules.mjs',
+          prototype: 'client/prototype.mjs',
+        },
+        files: {
+          'slots.json': makeModSlotsJson('beta-mod'),
+          'server/rules.mjs': makeValidRulesJs('beta-mod', marker),
+          'client/prototype.mjs': `export function mountPrototype(el) { el.textContent = ${JSON.stringify(marker)}; return { update() {}, unmount() {} }; }`,
+        },
+      });
+
+    // Place canonical old v0.1.1 alongside pack-mod output v0.1.2 -> rescan must pick v0.1.2!
+    const v011 = await makeVersionedMod('0.1.1', 'PROTO_011');
+    const v012 = await makeVersionedMod('0.1.2', 'PROTO_012');
+    await fs.writeFile(path.join(modsDir, 'beta-mod.tgm'), v011.bytes);
+    await fs.writeFile(path.join(modsDir, 'beta-mod-v0.1.2.tgm'), v012.bytes);
+
+    const rescan1 = await fetch(`${baseUrl}/api/mods/rescan`, {
+      method: 'POST',
+      headers: { Cookie: cookie },
+    });
+    expect(rescan1.status).toBe(200);
+    const rescan1Json = (await rescan1.json()) as {
+      mods: Array<{ gameId: string; version: string; archiveSha256: string }>;
+    };
+    expect(rescan1Json.mods).toHaveLength(1);
+    expect(rescan1Json.mods[0]?.gameId).toBe('beta-mod');
+    expect(rescan1Json.mods[0]?.version).toBe('0.1.2');
+
+    const bundle1 = await fetch(
+      `${baseUrl}/api/mods/beta-mod/client/prototype.mjs?v=${rescan1Json.mods[0]!.archiveSha256}`,
+    );
+    expect(bundle1.status).toBe(200);
+    expect(await bundle1.text()).toContain('PROTO_012');
+
+    // Drop v0.1.10 (numeric semver > 0.1.2, lexicographically smaller!) -> rescan must upgrade to 0.1.10!
+    const v0110 = await makeVersionedMod('0.1.10', 'PROTO_0110');
+    await fs.writeFile(path.join(modsDir, 'beta-mod-v0.1.10.tgm'), v0110.bytes);
+
+    const rescan2 = await fetch(`${baseUrl}/api/mods/rescan`, {
+      method: 'POST',
+      headers: { Cookie: cookie },
+    });
+    expect(rescan2.status).toBe(200);
+    const rescan2Json = (await rescan2.json()) as {
+      mods: Array<{ gameId: string; version: string; archiveSha256: string }>;
+    };
+    expect(rescan2Json.mods[0]?.version).toBe('0.1.10');
+
+    const bundle2 = await fetch(
+      `${baseUrl}/api/mods/beta-mod/client/prototype.mjs?v=${rescan2Json.mods[0]!.archiveSha256}`,
+    );
+    expect(bundle2.status).toBe(200);
+    expect(await bundle2.text()).toContain('PROTO_0110');
+
+    // Delete mod -> must remove ALL matching versioned & canonical archives so next rescan stays empty!
+    const delRes = await fetch(`${baseUrl}/api/mods/beta-mod`, {
+      method: 'DELETE',
+      headers: { Cookie: cookie },
+    });
+    expect(delRes.status).toBe(200);
+    expect(registry.has('beta-mod')).toBe(false);
+
+    const rescanAfterDel = await fetch(`${baseUrl}/api/mods/rescan`, {
+      method: 'POST',
+      headers: { Cookie: cookie },
+    });
+    expect(rescanAfterDel.status).toBe(200);
+    const afterDelJson = (await rescanAfterDel.json()) as { mods: Array<{ gameId: string }> };
+    expect(afterDelJson.mods).toEqual([]);
+  });
 });
