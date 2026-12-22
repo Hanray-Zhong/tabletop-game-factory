@@ -6,7 +6,7 @@ Web 电子桌游自动化生产平台与单源聚合站（Monorepo），前瞻�
 
 1. **严格三层与框架解耦**：每款游戏拆分为 `games/<game-id>/rules/`（纯 TS 确定性规则引擎，零 React/DOM/资产包依赖）、`assets/`（13 类 2D/3D `slots.json` 与程序化占位）与 `prototype/` / `app/`（只读调用引擎，通过 `mount()` `{ update, unmount }` 接入 1B 全视口舞台，禁止导入 `fs`、`rules/kb/**` 或静态图片/模型）。
 2. **1A 去主题化与双轨合规**：本公开平台仓永久执行 `public-1a`（严禁商业桌游/平台名、官方图/模型/PDF 与原书原句），仅保留底座与基准样板；独立私有游戏仓可选 `private-mod`（允许正式中文译名与贴合主题占位，仍硬拦截官方二进制媒体），通过 `.tgm` Mod 包与 `.tgp` 资源包运行期装配；默认界面与规则统一简体中文（`zh-CN`）。
-3. **私有文件、前置 Issue 与 Worktree 铁律**：`inputs/`、`data/`、`.worktrees/`、`*.local.*`、`*.sqlite` 保留在 `.gitignore` 且禁止 `git add`；**所有流水线任务启动前必须先落地 1A 脱敏追踪 Issue（可拆建阶段/模块子 Issue），任何修改一律在 `.worktrees/<branch-slug>` 独立 Worktree 开发并按阶段里程碑提交，主工作区保持干净 `main`**。
+3. **私有文件、前置 Issue、Worktree 与零残留收口铁律**：`inputs/`、`data/`、`.worktrees/`、`*.local.*`、`*.sqlite` 永禁 `git add`；**任务启动前必先建 1A 脱敏 Issue，所有修改一律在 `.worktrees/<slug>` 开发并按阶段里程碑提交，验收后须同步收口 Worktree/分支/PR/Issue 并过 `check-closure`（有残留即未完成），主工作区保持干净 `main`**。
 4. **单文件 ≤ 500 物理行**：手工维护源码（`packages/*/src/**`、`games/*/*/src/**`、`scripts/**`、`*.mjs` hooks）不得超过 500 行，超限按职责高内聚拆分；测试、`.md` 文档与数据/配置/锁文件豁免。
 
 ## 2. 五阶段流水线与三人工审批门

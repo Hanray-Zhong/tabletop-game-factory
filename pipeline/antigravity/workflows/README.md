@@ -35,22 +35,29 @@
 }
 ```
 
-### 阶段 B / C1 / C2 分片并行构建（`phase_b_c_parallel_build.py`）
+### 阶段 B / C1 / C2 分片并行构建与反馈迭代（`phase_b_c_parallel_build.py`）
+- 原生支持 `public-1a` 公开平台仓与独立 `private-mod` 私有仓（自动经 `.tgf-repo.json` 解析平台 CLI 路径）；
+- 支持 `mode: "build"`（首次开发）与 `mode: "iterate"`（审批门/实机反馈整改，可附 `feedback_summary` 与 `issue_number`）；
+- 在 `private-mod` 阶段 C1 下，`run-gate --stage C1` 自动串联 `pack-mod --prototype-only` + 真实货架 `.tgm` Playwright E2E + 截图核验。
+
 ```json
 {
   "game_id": "sample-skirmish",
-  "stage": "B",
+  "stage": "C1",
+  "mode": "iterate",
+  "issue_number": 2,
+  "feedback_summary": "修复单屏滚屏并完善固定流程教程步骤高亮",
   "repo_root": ".",
   "shards": [
     {
-      "name": "cards-faction-a",
-      "ownedPaths": ["games/sample-skirmish/rules/src/cards-a.ts", "games/sample-skirmish/rules/tests/cards-a.test.ts"],
-      "scope": "实现并测试 A 组单位卡牌与条款 [R-CARD-01..10]"
+      "name": "prototype-stage",
+      "ownedPaths": ["games/sample-skirmish/prototype/src/StageView.tsx"],
+      "scope": "单屏锁定三层牌桌与拖拽交互"
     },
     {
-      "name": "cards-faction-b",
-      "ownedPaths": ["games/sample-skirmish/rules/src/cards-b.ts", "games/sample-skirmish/rules/tests/cards-b.test.ts"],
-      "scope": "实现并测试 B 组事件卡牌与条款 [R-CARD-11..20]"
+      "name": "prototype-e2e",
+      "ownedPaths": ["games/sample-skirmish/prototype/scripts/verify-c1-e2e.mjs"],
+      "scope": "固化真实货架 .tgm Playwright E2E 与 15 步教程验收脚本"
     }
   ]
 }

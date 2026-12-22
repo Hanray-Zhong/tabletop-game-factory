@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+from tgf_pipeline.gates.browser_playtest import (
+    C1_PLAYTEST_REPORT_NAME,
+    C2_PLAYTEST_REPORT_NAME,
+    default_playtest_report_path,
+    validate_browser_playtest,
+)
 from tgf_pipeline.gates.copyright import (
     FORBIDDEN_BINARY_EXTENSIONS,
     REQUIRED_GITIGNORE_ENTRIES,
@@ -24,6 +30,8 @@ from tgf_pipeline.gates.visual import (
 )
 
 __all__ = [
+    "C1_PLAYTEST_REPORT_NAME",
+    "C2_PLAYTEST_REPORT_NAME",
     "DEFAULT_REQUIRED_VISUAL_TAGS",
     "FORBIDDEN_BINARY_EXTENSIONS",
     "REQUIRED_GITIGNORE_ENTRIES",
@@ -33,9 +41,11 @@ __all__ = [
     "CopyrightReport",
     "GateCheckSpec",
     "build_stage_commands",
+    "default_playtest_report_path",
     "prepare_visual_review",
     "run_copyright_check",
     "run_stage_gate",
     "subprocess_executor",
+    "validate_browser_playtest",
     "validate_visual_review",
 ]

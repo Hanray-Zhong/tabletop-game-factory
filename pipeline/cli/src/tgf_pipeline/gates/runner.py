@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import subprocess
+import time
 from pathlib import Path
 from typing import Any, Protocol
 
 from tgf_pipeline.gates.copyright import run_copyright_check
 from tgf_pipeline.gates.stage_commands import GateCheckSpec, build_stage_commands
-from tgf_pipeline.gates.visual import DEFAULT_REQUIRED_VISUAL_TAGS, validate_visual_review
+from tgf_pipeline.gates.visual import (
+    DEFAULT_REQUIRED_VISUAL_TAGS,
+    SCREENSHOT_EXTENSIONS,
+    validate_visual_review,
+)
 from tgf_pipeline.hashing import compute_prototype_hash, compute_spec_hash, normalize_failure_output
 from tgf_pipeline.paths import GamePaths
 from tgf_pipeline.schemas.state import GateStage, PipelineState, utc_now_iso
@@ -215,22 +220,107 @@ def _write_circuit_breaker_report(
     return target
 
 
+MIN_C1_SCREENSHOT_COUNT = 4
+
+
+def _has_symlink_within(path: Path, base: Path) -> bool:
+    cur = path
+    base_str = str(base)
+    while True:
+        if cur.is_symlink():
+            return True
+        if str(cur) == base_str or cur == cur.parent:
+            return False
+        cur = cur.parent
+
+
+def _verify_c1_screenshots_present(
+    paths: GamePaths,
+    *,
+    min_mtime: float | None = None,
+) -> dict[str, Any]:
+    shots_dir = paths.work_dir / "c1-screenshots"
+    if _has_symlink_within(shots_dir, paths.repo_root):
+        return {
+            "passed": False,
+            "count": 0,
+            "screenshots": [],
+            "output": f"Refusing symlinked C1 screenshots directory: {shots_dir}",
+        }
+    if not shots_dir.is_dir():
+        return {
+            "passed": False,
+            "count": 0,
+            "screenshots": [],
+            "output": f"Missing C1 screenshots directory: {shots_dir}",
+        }
+    if not shots_dir.resolve().is_relative_to(paths.repo_root.resolve()):
+        return {
+            "passed": False,
+            "count": 0,
+            "screenshots": [],
+            "output": f"C1 screenshots directory escapes repository root: {shots_dir}",
+        }
+    valid_shots: list[str] = []
+    stale_count = 0
+    for item in sorted(shots_dir.rglob("*")):
+        if item.is_symlink() or not item.is_file() or item.name.startswith("._"):
+            continue
+        if item.suffix.lower() not in SCREENSHOT_EXTENSIONS:
+            continue
+        st = item.stat()
+        if st.st_size == 0:
+            continue
+        if min_mtime is not None and st.st_mtime < min_mtime:
+            stale_count += 1
+            continue
+        valid_shots.append(item.relative_to(paths.repo_root).as_posix())
+    passed = len(valid_shots) >= MIN_C1_SCREENSHOT_COUNT
+    stale_note = f" (skipped {stale_count} stale screenshot(s))" if stale_count else ""
+    return {
+        "passed": passed,
+        "count": len(valid_shots),
+        "screenshots": valid_shots,
+        "output": (
+            f"Found {len(valid_shots)} fresh non-empty C1 screenshot(s)"
+            if passed
+            else f"Expected at least {MIN_C1_SCREENSHOT_COUNT} fresh non-empty screenshots under "
+            f"{shots_dir}, found {len(valid_shots)}{stale_note}"
+        ),
+    }
+
+
 def run_stage_gate(
     paths: GamePaths,
     stage: GateStage,
     executor: CommandExecutor | None = None,
     skip_visual: bool = False,
+    skip_e2e: bool = False,
 ) -> dict[str, Any]:
     """Run all checks for a pipeline stage, updating state and tripping circuit breaker on fail."""
     state = load_state(paths)
     _verify_stage_prerequisites(paths, state, stage)
 
     active_executor = executor or subprocess_executor
+    enforce_fresh_shots = executor is None
     checks: list[dict[str, Any]] = []
     upstream_compile_failed = False
+    upstream_pack_failed = False
+    c1_e2e_failed = False
+    c1_e2e_started_at: float | None = None
 
-    for spec in build_stage_commands(paths, stage):
-        if spec.name.endswith("-playwright") and upstream_compile_failed:
+    stage_specs = build_stage_commands(paths, stage, profile=state.profile, skip_e2e=skip_e2e)
+    for spec in stage_specs:
+        should_skip = (
+            (spec.name.endswith("-playwright") or spec.name in ("c1-pack-mod", "c1-mod-e2e"))
+            and upstream_compile_failed
+        ) or (spec.name == "c1-mod-e2e" and upstream_pack_failed)
+        if should_skip:
+            reason = (
+                "upstream pack-mod failed"
+                if upstream_pack_failed and not upstream_compile_failed
+                else "upstream build/typecheck failed"
+            )
             checks.append(
                 {
                     "name": spec.name,
@@ -239,16 +329,20 @@ def run_stage_gate(
                     "exitCode": -1,
                     "passed": False,
                     "skipped": True,
-                    "output": (
-                        "Skipped Playwright E2E because an upstream build/typecheck check failed."
-                    ),
-                    "summary": "SKIPPED (upstream build/typecheck failed)",
+                    "output": f"Skipped {spec.name} because {reason}.",
+                    "summary": f"SKIPPED ({reason})",
                 }
             )
             continue
+        if spec.name == "c1-mod-e2e":
+            c1_e2e_started_at = time.time() - 1.0
         exit_code, output = active_executor(spec.command, spec.cwd)
         if (spec.name.endswith("-build") or spec.name.endswith("-typecheck")) and exit_code != 0:
             upstream_compile_failed = True
+        if spec.name == "c1-pack-mod" and exit_code != 0:
+            upstream_pack_failed = True
+        if spec.name == "c1-mod-e2e" and exit_code != 0:
+            c1_e2e_failed = True
         checks.append(
             {
                 "name": spec.name,
@@ -276,6 +370,30 @@ def run_stage_gate(
             "report": copyright_report.to_dict(),
         }
     )
+
+    if (
+        stage == "C1"
+        and state.profile == "private-mod"
+        and not skip_e2e
+        and not skip_visual
+        and not upstream_compile_failed
+        and not upstream_pack_failed
+        and not c1_e2e_failed
+    ):
+        shots_res = _verify_c1_screenshots_present(
+            paths,
+            min_mtime=c1_e2e_started_at if enforce_fresh_shots else None,
+        )
+        checks.append(
+            {
+                "name": "c1-screenshots",
+                "kind": "in-process",
+                "passed": bool(shots_res["passed"]),
+                "output": str(shots_res["output"]),
+                "summary": str(shots_res["output"]),
+                "report": shots_res,
+            }
+        )
 
     if stage == "C2" and not skip_visual:
         visual_result = validate_visual_review(paths, required_tags=DEFAULT_REQUIRED_VISUAL_TAGS)

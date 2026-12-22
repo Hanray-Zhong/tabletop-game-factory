@@ -82,11 +82,11 @@ _PRIVATE_AGENTS_MD = """# 私有桌游 Mod 仓库宪章（`private-mod`）
 1. 初始化新游戏：`tgf-pipeline --repo-root . init --profile private-mod --game <slug>`
    （可附 `--input-dir inputs/<slug>` 登记私有输入映射）；
 2. 阶段 A → 人工审批门 #1 → 阶段 B 规则引擎（100% 条款覆盖 + 千局 Fuzz）→ 阶段 C1 空间原型；
-3. C1 打包试玩：`tgf-pipeline --repo-root . pack-mod --game <slug> --prototype-only`
-   （输出 `data/mods/<slug>-v*.tgm`）；
+3. C1 确定性门禁与打包：`tgf-pipeline --repo-root . run-gate --game <slug> --stage C1`
+   （自动串联构建、单测、`pack-mod --prototype-only`、真实货架 `.tgm` E2E 与截图核验）；
 4. 过审批门 #2 后完成阶段 C2 正式应用，
    打包发布：`tgf-pipeline --repo-root . pack-mod --game <slug> --version 0.2.0`；
-5. 将 `.tgm` 导入平台货架（热升级保留原 `.tgp` 绑定），分发好友时仅传递 `.tgm` + 可选 `.tgp`。
+5. 每次验收收口后运行 `tgf-pipeline --repo-root . check-closure --check-github` 验签零残留。
 """
 
 _PRIVATE_ESLINT_CONFIG = """import tseslint from 'typescript-eslint';
@@ -189,13 +189,17 @@ _PRIVATE_README_MD = """# {repo_name}
 uv run --project <platform>/pipeline/cli tgf-pipeline \\
   --repo-root . init --game my-game --input-dir inputs/my-game
 
-# 阶段 C1 打包仅原型 .tgm（输出至 data/mods/）
+# 阶段 C1 统一门禁（自动执行构建、单测、pack-mod --prototype-only 与货架实机 E2E）
 uv run --project <platform>/pipeline/cli tgf-pipeline \\
-  --repo-root . pack-mod --game my-game --prototype-only --platform-root <platform>
+  --repo-root . run-gate --game my-game --stage C1
 
 # 阶段 C2 打包完整游戏 .tgm
 uv run --project <platform>/pipeline/cli tgf-pipeline \\
   --repo-root . pack-mod --game my-game --version 0.2.0 --platform-root <platform>
+
+# 任务收口零残留验签（有未清理 Worktree/分支/Open PR 时返回非零退出码）
+uv run --project <platform>/pipeline/cli tgf-pipeline \\
+  --repo-root . check-closure --check-github
 ```
 """
 
@@ -364,6 +368,11 @@ def init_private_repo(
         "sdkVersion": "^0.2.0",
         "sdkSpecifiers": dict(sdk_specifiers),
     }
+    if platform_root is not None:
+        rel_platform = Path(
+            os.path.relpath(platform_root.expanduser().resolve(), resolved_target)
+        ).as_posix()
+        tgf_repo_cfg["platformRoot"] = rel_platform
 
     planned: dict[Path, str] = {
         resolved_target / ".gitignore": _PRIVATE_GITIGNORE,

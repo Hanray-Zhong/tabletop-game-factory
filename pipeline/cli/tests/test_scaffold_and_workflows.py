@@ -865,3 +865,79 @@ def test_run_workflow_templates_match_real_antigravity_primitives(
     assert res_c1_missing["gateExitCode"] == 0
     assert res_c1_missing["visualVerifierResult"] is None
     assert res_c1_missing["nextAction"] == "MISSING_C1_SCREENSHOTS"
+
+    # 7. Private-mod worktree platformRoot discovery, mode="iterate", and v1.3 C1 prompt alignment
+    priv_parent = tmp_path / "priv-mod-repo"
+    priv_wt = priv_parent / ".worktrees" / "feat-priv-iter"
+    priv_wt.mkdir(parents=True)
+    for d in (priv_parent, priv_wt):
+        (d / "pnpm-workspace.yaml").write_text("packages:\n  - games/*/*\n", encoding="utf-8")
+        (d / "AGENTS.md").write_text("# Private Mod Repo\n", encoding="utf-8")
+    (priv_parent / ".tgf-repo.json").write_text(
+        json.dumps(
+            {
+                "schemaVersion": 1,
+                "defaultProfile": "private-mod",
+                "platformRoot": str(WORKTREE_ROOT),
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    resolved_bc_plat = ns_bc["_resolve_platform_root"](priv_wt)
+    assert resolved_bc_plat == WORKTREE_ROOT.resolve()
+    resolved_a_plat = ns_a["_resolve_platform_root"](priv_wt)
+    assert resolved_a_plat == WORKTREE_ROOT.resolve()
+    cli_cmd_priv = ns_bc["_build_cli_cmd"](priv_wt, ["status", "--game", "demo-mod"])
+    assert str(WORKTREE_ROOT) in " ".join(cli_cmd_priv)
+
+    recorded_agents.clear()
+    cli_calls.clear()
+    ns_bc["_RUNTIME"]["agent"] = mock_agent
+    ns_bc["_run_cli_json"] = lambda _r, cli_args: (
+        (
+            0,
+            {
+                "halted": False,
+                "profile": "private-mod",
+                "canEditRulesSrc": True,
+                "canEditAppSrc": False,
+            },
+        )
+        if cli_args[0] == "status"
+        else (0, {"passed": True, "halted": False})
+    )
+    priv_shots = priv_wt / "data" / "pipeline" / "demo-mod" / "c1-screenshots"
+    priv_shots.mkdir(parents=True, exist_ok=True)
+    (priv_shots / "01-open.png").write_bytes(b"\x89PNG\r\n\x1a\nok")
+
+    monkeypatch.chdir(priv_wt)
+    res_iter = asyncio.run(
+        ns_bc["main"](
+            {
+                "game_id": "demo-mod",
+                "stage": "C1",
+                "mode": "iterate",
+                "issue_number": 2,
+                "feedback_summary": "固化真实货架 C1 E2E 脚本并验证 15 步交互教程",
+                "repo_root": str(priv_wt),
+                "shards": [
+                    {
+                        "name": "c1-e2e",
+                        "ownedPaths": ["games/demo-mod/prototype/scripts/verify-c1-e2e.mjs"],
+                        "scope": "固化真实货架 E2E",
+                    }
+                ],
+            }
+        )
+    )
+    assert res_iter["mode"] == "iterate"
+    assert res_iter["profile"] == "private-mod"
+    assert res_iter["nextAction"] == "STAGE_GATE_PASSED"
+    iter_shard = next(a for a in recorded_agents if a["role"] == "PhaseC1-Shard-c1-e2e")
+    assert "mode=iterate" in iter_shard["prompt"]
+    assert "Issue #2" in iter_shard["prompt"]
+    assert "private-mod" in iter_shard["prompt"]
+    assert "flexWrap: 'wrap'" not in iter_shard["prompt"]
+    assert "open-tutorial-btn" in iter_shard["prompt"]
+    assert "open-rules-modal-btn" in iter_shard["prompt"]

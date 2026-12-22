@@ -11,6 +11,11 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from tgf_pipeline.cli_closure_handlers import (
+    CLOSURE_COMMANDS,
+    dispatch_closure_command,
+    register_closure_subparsers,
+)
 from tgf_pipeline.cli_handlers import (
     WORKFLOW_COMMANDS,
     dispatch_workflow_command,
@@ -132,6 +137,16 @@ def _build_parser() -> argparse.ArgumentParser:
     p_g2 = subparsers.add_parser("approve-gate2", help="Validate prototype and lock Gate #2")
     _add_common_flags(p_g2, is_root=False)
     p_g2.add_argument("--game", required=True, help="Target gameId (UUID or kebab-case)")
+    p_g2.add_argument(
+        "--require-browser-playtest",
+        action="store_true",
+        help="Require verified data/pipeline/<gameId>/c1-browser-playtest.json before locking",
+    )
+    p_g2.add_argument(
+        "--allow-manual-override",
+        action="store_true",
+        help="Bypass c1-browser-playtest.json check during explicit human Gate #2 sign-off",
+    )
 
     p_g3 = subparsers.add_parser("approve-gate3", help="Sign off final playtest and lock Gate #3")
     _add_common_flags(p_g3, is_root=False)
@@ -150,6 +165,10 @@ def _build_parser() -> argparse.ArgumentParser:
         lambda p, is_root: _add_common_flags(p, is_root=is_root),
     )
     register_mod_subparsers(
+        subparsers,
+        lambda p, is_root: _add_common_flags(p, is_root=is_root),
+    )
+    register_closure_subparsers(
         subparsers,
         lambda p, is_root: _add_common_flags(p, is_root=is_root),
     )
@@ -232,6 +251,13 @@ def _dispatch(args: argparse.Namespace) -> int:
 
     if args.command == "pack-mod":
         return dispatch_pack_mod(
+            args,
+            repo_root,
+            lambda payload, is_json, lines: _emit(payload, as_json=is_json, plain_lines=lines),
+        )
+
+    if args.command in CLOSURE_COMMANDS:
+        return dispatch_closure_command(
             args,
             repo_root,
             lambda payload, is_json, lines: _emit(payload, as_json=is_json, plain_lines=lines),
@@ -343,7 +369,11 @@ def _dispatch(args: argparse.Namespace) -> int:
         return 0
 
     if args.command == "approve-gate2":
-        state = approve_gate2(paths)
+        state = approve_gate2(
+            paths,
+            require_browser_playtest=bool(args.require_browser_playtest),
+            allow_manual_override=bool(args.allow_manual_override),
+        )
         _emit(
             state.model_dump(mode="json"),
             as_json=as_json,

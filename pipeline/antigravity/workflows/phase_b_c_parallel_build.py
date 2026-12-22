@@ -1,15 +1,15 @@
-"""Antigravity `run_workflow` script for Phase B / C1 / C2 sharded parallel implementation.
+"""Antigravity `run_workflow` script for Phase B / C1 / C2 sharded parallel build & iteration.
 
-Triggered when `entityCount >= 30` or `interactiveModuleCount >= 5`.
-Uses Antigravity `run_workflow` primitives (`phase`, `log`, `await agent(...)`,
-`await parallel(items, fn)`) with strict disjoint file ownership, read-only `research`
-verifier (plus post-gate multimodal screenshot inspection for C1), and deterministic
-`tgf-pipeline run-gate`.
+Triggered when `entityCount >= 30` or `interactiveModuleCount >= 5`, or when iterating on
+Gate #1/#2/#3 / playtest feedback (`mode="iterate"`).
+Natively supports both public (`public-1a`) platform repos and standalone `private-mod`
+repos via `.tgf-repo.json` platform root discovery.
 """
 
 from __future__ import annotations
 
 import json
+import shlex
 import subprocess
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -23,6 +23,7 @@ from typing import Any
 _RUNTIME = globals()
 
 ALLOWED_STAGES = ("B", "C1", "C2")
+ALLOWED_MODES = ("build", "iterate")
 C1_SCREENSHOT_EXTS = frozenset({".png", ".jpg", ".jpeg", ".webp"})
 
 SHARD_RESULT_SCHEMA: dict[str, Any] = {
@@ -34,7 +35,6 @@ SHARD_RESULT_SCHEMA: dict[str, Any] = {
     },
     "required": ["shardName", "modifiedFiles", "summary"],
 }
-
 VERIFIER_RESULT_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
@@ -46,28 +46,89 @@ VERIFIER_RESULT_SCHEMA: dict[str, Any] = {
 }
 
 
-def _build_cli_cmd(repo_root: Path, cli_args: list[str]) -> list[str]:
-    venv_bin = repo_root / "pipeline" / "cli" / ".venv" / "bin" / "tgf-pipeline"
+def _has_cli_project(candidate: Path) -> bool:
+    return (candidate / "pipeline" / "cli" / "pyproject.toml").is_file()
+
+
+def _parent_main_root(repo_root: Path) -> Path | None:
+    resolved = repo_root.expanduser().resolve()
+    if resolved.parent.name != ".worktrees":
+        return None
+    cand = resolved.parent.parent
+    if (cand / "pnpm-workspace.yaml").is_file() and (cand / "AGENTS.md").is_file():
+        return cand
+    return None
+
+
+def _resolve_platform_root(repo_root: Path, explicit: str | Path | None = None) -> Path:
+    """Resolve `tabletop-game-factory` root from explicit arg, repo, `.tgf-repo.json`, or script."""
+    if explicit is not None and str(explicit).strip():
+        cand = Path(str(explicit)).expanduser().resolve()
+        if not _has_cli_project(cand):
+            raise FileNotFoundError(f"Invalid platform_root {cand}: missing pipeline/cli")
+        return cand
+    resolved = repo_root.expanduser().resolve()
+    if _has_cli_project(resolved):
+        return resolved
+    main_root = _parent_main_root(resolved)
+    base_dirs = (main_root, resolved) if main_root is not None else (resolved,)
+    for cfg_path in [d / ".tgf-repo.json" for d in (resolved, main_root) if d is not None]:
+        if not cfg_path.is_file():
+            continue
+        try:
+            parsed = json.loads(cfg_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(parsed, dict):
+            continue
+        raw_plat = parsed.get("platformRoot")
+        if isinstance(raw_plat, str) and raw_plat.strip():
+            p = Path(raw_plat.strip()).expanduser()
+            for base in (Path("/"),) if p.is_absolute() else base_dirs:
+                cand = p.resolve() if p.is_absolute() else (base / p).resolve()
+                if _has_cli_project(cand):
+                    return cand
+        for val in (parsed.get("sdkSpecifiers") or {}).values():
+            if not isinstance(val, str) or not val.startswith("file:"):
+                continue
+            p = Path(val[5:].strip()).expanduser()
+            for base in (Path("/"),) if p.is_absolute() else base_dirs:
+                target = p.resolve() if p.is_absolute() else (base / p).resolve()
+                for anc in (target, *target.parents):
+                    if _has_cli_project(anc):
+                        return anc
+    sf = _RUNTIME.get("__file__")
+    if isinstance(sf, str) and sf:
+        parents = Path(sf).resolve().parents
+        if len(parents) > 3 and _has_cli_project(parents[3]):
+            return parents[3]
+    return resolved
+
+
+def _build_cli_cmd(
+    repo_root: Path, cli_args: list[str], platform_root: Path | None = None
+) -> list[str]:
+    plat = _resolve_platform_root(repo_root, platform_root)
+    venv_bin = plat / "pipeline" / "cli" / ".venv" / "bin" / "tgf-pipeline"
     if venv_bin.is_file():
         return [str(venv_bin), "--repo-root", str(repo_root), "--json", *cli_args]
     return [
-        "uv",
-        "run",
-        "--offline",
-        "--frozen",
-        "--project",
-        "pipeline/cli",
-        "tgf-pipeline",
-        "--repo-root",
-        str(repo_root),
-        "--json",
-        *cli_args,
+        "uv", "run", "--offline", "--frozen", "--project",
+        str(plat / "pipeline" / "cli"), "tgf-pipeline",
+        "--repo-root", str(repo_root), "--json", *cli_args,
     ]
 
 
-def _run_cli_json(repo_root: Path, cli_args: list[str]) -> tuple[int, dict[str, Any]]:
-    cmd = _build_cli_cmd(repo_root, cli_args)
-    proc = subprocess.run(cmd, cwd=repo_root, capture_output=True, text=True, check=False)
+def _run_cli_json(
+    repo_root: Path, cli_args: list[str], platform_root: Path | None = None
+) -> tuple[int, dict[str, Any]]:
+    proc = subprocess.run(
+        _build_cli_cmd(repo_root, cli_args, platform_root=platform_root),
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
     raw = proc.stdout.strip() or proc.stderr.strip()
     try:
         payload = json.loads(raw) if raw else {}
@@ -117,7 +178,29 @@ def _validate_shards(shards: list[dict[str, Any]]) -> None:
             seen_paths[norm_key] = (norm, name)
 
 
-def _build_shard_prompt(game_id: str, stage: str, shard: dict[str, Any]) -> str:
+def _compliance_clause(profile: str) -> str:
+    if profile == "private-mod":
+        return (
+            "单手工源码文件 ≤ 500 物理行；合规档位 `private-mod` 允许正式中文译名与贴合主题的程序化占位，"
+            "但仍绝对禁止入库官方图片/PDF/3D 模型/音频、`inputs/`、`*.local.*`、`*.tgp`/`*.tgm` 及个人绝对路径。"
+        )
+    return (
+        "单手工源码文件 ≤ 500 物理行；合规档位 `public-1a` 严守 1A 去主题化，"
+        "严禁商业桌游名、原书原句、二进制媒体及个人绝对路径。"
+    )
+
+
+def _build_shard_prompt(
+    game_id: str,
+    stage: str,
+    shard: dict[str, Any],
+    *,
+    profile: str = "public-1a",
+    mode: str = "build",
+    feedback_summary: str = "",
+    issue_number: int | str | None = None,
+    cli_project: str = "pipeline/cli",
+) -> str:
     owned_lines = "\n".join(f"- `{p}`" for p in shard["ownedPaths"])
     if stage == "B":
         stage_rules = (
@@ -126,25 +209,38 @@ def _build_shard_prompt(game_id: str, stage: str, shard: dict[str, Any]) -> str:
         )
     elif stage == "C1":
         stage_rules = (
-            "空间灰盒桌游原型模块（挂载 `/prototype/:gameId`）：严禁退化为白底纯文本表单或无样式裸按钮，"
-            "须具备真实桌面分区、实体卡牌（零内部 `c-*` 实例 ID）、`flexWrap: 'wrap'` 零裁切、"
-            "点选高亮空间落位与折叠调试抽屉，仅只读调用 `rules/`，严禁 `node:fs`/`rules/kb/**`/静态媒体；"
-            f"Playwright 冒烟须输出多态实机截图至 `data/pipeline/{game_id}/c1-screenshots/`。"
+            "空间灰盒桌游原型模块（挂载 `/prototype/:gameId`）：严禁退化为白底纯文本表单或无样式裸按钮；"
+            "必须单屏 `100% × 100%` 锁定且 `overflow: hidden`（`1440×900` 与 `1280×720` 零整页滚屏），"
+            "具备清晰三层分区（顶部多人对手带+弹窗检视对手阵地 / 中部全体共享公共桌面 / 底部阵营个人区+"
+            "单行防折行重叠扇形手牌）、实体卡牌（零内部 `c-*` 实例 ID）、指针拖拽出牌+点选兜底与非阻塞动效、"
+            "独立详尽规则弹窗（`open-rules-modal-btn`）、固定流程高亮锁定式交互教程（`open-tutorial-btn`）"
+            "及不撑高页面的浮层调试抽屉；仅只读调用 `rules/`，严禁 `node:fs`/`rules/kb/**`/静态媒体；"
+            f"真实货架 Playwright E2E 须输出多态实机截图至 `data/pipeline/{game_id}/c1-screenshots/`。"
         )
     else:
         stage_rules = (
-            "1B 全视口表现模块：严守 `game-presentation-spec.md`，零 `node:fs`/`rules/kb/**`/静态媒体，"
+            "1B 全视口表现模块：严守 `game-presentation-spec.md` v1.3（单屏零滚动、三层分区、拖拽与动效、"
+            "独立规则弹窗与固定流程交互教程承接），零 `node:fs`/`rules/kb/**`/静态媒体，"
             "全简体中文（`zh-CN`）并支持 `full-card`/`artwork-only` 与语义层。"
         )
+    iter_block = ""
+    if mode == "iterate":
+        issue_note = f"（关联 Issue #{issue_number}）" if issue_number is not None else ""
+        iter_block = (
+            f"\n**迭代整改上下文（mode=iterate{issue_note}）**：\n"
+            f"{feedback_summary or '聚焦修复上轮验收与实机反馈缺陷，保持既有已通过条款与契约零回退。'}\n"
+        )
     return (
-        f"你是阶段 {stage} 分片实现工程师（gameId=`{game_id}`, shard=`{shard['name']}`）。\n"
-        f"任务范围：{shard['scope']}\n\n"
+        f"你是阶段 {stage} 分片实现工程师（gameId=`{game_id}`, profile=`{profile}`, "
+        f"mode=`{mode}`, shard=`{shard['name']}`）。\n"
+        f"任务范围：{shard['scope']}\n"
+        f"{iter_block}\n"
         f"**严格文件所有权（仅允许创建或修改下列文件）**：\n{owned_lines}\n\n"
         "红线约束：\n"
         f"1. {stage_rules}\n"
-        "2. 单手工源码文件 ≤ 500 物理行；严格遵守 1A 去主题化，严禁商业名与个人绝对路径。\n"
-        "3. 需查规则条款时运行 `uv run --offline --no-sync --project pipeline/cli "
-        f"tgf-pipeline query-kb --game {game_id} --q <词>`，"
+        f"2. {_compliance_clause(profile)}\n"
+        f"3. 需查规则条款时运行 `uv run --offline --no-sync --project {shlex.quote(cli_project)} "
+        f"tgf-pipeline --repo-root . query-kb --game {game_id} --q <词>`，"
         "严禁读取 `inputs/` 或 `de-theme-map.local.json`。\n"
         "4. 禁止修改共享入口之外的其他分片文件，禁止修改 `.pipeline-state.json`。\n"
         "5. 完成后调用 `finish` 工具返回结构化摘要。"
@@ -155,25 +251,41 @@ def _build_verifier_prompt(
     game_id: str,
     stage: str,
     shards: list[dict[str, Any]],
+    *,
+    profile: str = "public-1a",
+    mode: str = "build",
+    feedback_summary: str = "",
 ) -> str:
     shard_summary = "\n".join(
         f"- `{s['name']}`: {', '.join(s['ownedPaths'])}" for s in shards
     )
+    compliance_line = (
+        "3. 确认 `private-mod` 合规（零官方图片/PDF/3D/音频、零 `inputs/`/`*.local.*` 引用、零个人绝对路径）；\n"
+        if profile == "private-mod"
+        else "3. 确认 `public-1a` 零商业名词与原书长句泄露；\n"
+    )
     extra_c1 = (
-        "4. 阶段 C1 专项核查：确认原型为空间灰盒桌游桌面（非网页表单），无 Tailwind 吞边裸按钮、"
-        "无内部实例 ID 泄漏、无虚假奖励高亮、非正式阶段无过期步骤提示、终局总分分项严格可加总；\n"
+        "4. 阶段 C1 专项核查：确认单屏锁定零滚屏（1440×900 & 1280×720）、三层清晰分区与多人对手弹窗、"
+        "实体卡牌拖拽+点选与动效、独立规则书弹窗、固定流程交互教程脚本与高亮锁定、"
+        "无吞边裸按钮/内部实例 ID 泄漏/虚假奖励高亮/终局算术误差；\n"
         if stage == "C1"
         else ""
     )
     finish_idx = 5 if stage == "C1" else 4
+    iter_note = (
+        f"\n迭代重点核查（mode=iterate）：{feedback_summary}\n"
+        if mode == "iterate" and feedback_summary
+        else ""
+    )
     return (
-        f"你是阶段 {stage} 专职只读质量把关 Verifier（gameId=`{game_id}`）。\n"
+        f"你是阶段 {stage} 专职只读质量把关 Verifier（gameId=`{game_id}`, profile=`{profile}`）。\n"
         "请勿修改业务实现，仅执行只读审阅：\n"
-        f"{shard_summary}\n\n"
+        f"{shard_summary}\n"
+        f"{iter_note}\n"
         "核查清单：\n"
         "1. 确认各分片导出符号与共享类型契约完全对齐，无重复逻辑或漏接模块；\n"
         "2. 确认三层边界（规则零 UI/随机、原型/应用零 `fs`/静态媒体）、单文件 ≤ 500 行、全简体中文；\n"
-        "3. 确认 1A 零商业名词与原书长句泄露；\n"
+        f"{compliance_line}"
         f"{extra_c1}"
         f"{finish_idx}. 调用 `finish` 工具输出 `PASS` 或 `FAIL` 与精确待修文件定位（如有）。"
     )
@@ -181,34 +293,49 @@ def _build_verifier_prompt(
 
 def _discover_c1_screenshots(repo_root: Path, game_id: str) -> list[str]:
     shots_dir = repo_root / "data" / "pipeline" / game_id / "c1-screenshots"
-    if not shots_dir.is_dir():
+    if shots_dir.is_symlink() or not shots_dir.is_dir():
+        return []
+    if not shots_dir.resolve().is_relative_to(repo_root.resolve()):
         return []
     found: list[str] = []
     for item in sorted(shots_dir.rglob("*")):
         if item.is_symlink() or not item.is_file() or item.name.startswith("._"):
             continue
-        if item.suffix.lower() in C1_SCREENSHOT_EXTS:
+        if item.suffix.lower() in C1_SCREENSHOT_EXTS and item.stat().st_size > 0:
             found.append(item.relative_to(repo_root).as_posix())
     return found
 
 
-def _build_c1_visual_verifier_prompt(game_id: str, screenshot_paths: list[str]) -> str:
+def _build_c1_visual_verifier_prompt(
+    game_id: str,
+    screenshot_paths: list[str],
+    *,
+    profile: str = "public-1a",
+    mode: str = "build",
+    feedback_summary: str = "",
+) -> str:
     shot_lines = "\n".join(f"- `{p}`" for p in screenshot_paths)
+    iter_note = (
+        f"\n本轮迭代重点复核（mode=iterate）：{feedback_summary}\n"
+        if mode == "iterate" and feedback_summary
+        else ""
+    )
     return (
-        f"你是阶段 C1 多模态实机视觉 Verifier（gameId=`{game_id}`）。\n"
+        f"你是阶段 C1 多模态实机视觉 Verifier（gameId=`{game_id}`, profile=`{profile}`）。\n"
+        f"{iter_note}"
         "请使用 `read_file` **逐张查看**以下全部真实 Chromium 实机截图（禁止跳过任何一张）：\n"
         f"{shot_lines}\n\n"
         "视觉红线核查清单（命中任一 P0/P1 即判 `FAIL`）：\n"
-        "1. 必须是空间灰盒桌游桌面，绝非白底网页表单或文字列表，外框无异常白边；\n"
-        "2. 所有可交互按钮有清晰边框与对比度，无 CSS Preflight 吞边现象；\n"
-        "3. 牌面、公共桌面、个人面板/阵地与手牌无文字重叠、无横向硬裁隐藏元素、无内部实例 ID 泄漏；\n"
-        "4. 阶段提示、奖励/状态高亮与终局总分分项算术严格自洽（各分项之和与总分精确一致）；\n"
+        "1. 必须是单屏零滚屏的空间灰盒桌游桌面（1440×900 与 1280×720 均无外层滚动条、无白底表单、无异常白边）；\n"
+        "2. 顶部对手带、中部全体共享公共桌面与底部个人区身份一目了然；按钮无 CSS Preflight 吞边；\n"
+        "3. 手牌单行清晰无遮挡、无文字重叠、无内部实例 ID 泄漏；规则书弹窗与交互教程高亮卡不遮挡目标；\n"
+        "4. 阶段提示、拖拽/奖励高亮与终局总分分项算术严格自洽（各分项之和与总分精确一致）；\n"
         "5. 调用 `finish` 工具输出 `PASS` 或 `FAIL` 与逐张核查结论。"
     )
 
 
 async def main(workflow_args: dict[str, Any]) -> dict[str, Any]:
-    """Execute disjoint parallel build shards, read-only verifier, and deterministic stage gate."""
+    """Execute disjoint parallel build/iterate shards, read-only verifier, and deterministic gate."""
     agent_fn = _RUNTIME["agent"]
     parallel_fn = _RUNTIME["parallel"]
     phase_fn = _RUNTIME.get("phase", lambda _name: None)
@@ -220,6 +347,9 @@ async def main(workflow_args: dict[str, Any]) -> dict[str, Any]:
         raise ValueError(
             f"Unsupported parallel build stage {stage!r}; expected one of {ALLOWED_STAGES}"
         )
+    mode = str(workflow_args.get("mode", "build")).strip().lower()
+    if mode not in ALLOWED_MODES:
+        raise ValueError(f"Unsupported workflow mode {mode!r}; expected one of {ALLOWED_MODES}")
 
     repo_root = Path(str(workflow_args.get("repo_root", "."))).resolve()
     cwd_resolved = Path.cwd().resolve()
@@ -229,11 +359,25 @@ async def main(workflow_args: dict[str, Any]) -> dict[str, Any]:
             "Pass Cwd=<abs-worktree-path> when invoking run_workflow inside a worktree so "
             "workspace='inherit' agents read and write the exact same workspace."
         )
+    explicit_plat = workflow_args.get("platform_root")
+    platform_root = _resolve_platform_root(repo_root, explicit_plat)
+    cli_project = (
+        "pipeline/cli"
+        if platform_root == repo_root
+        else str(platform_root / "pipeline" / "cli")
+    )
+    feedback_summary = str(workflow_args.get("feedback_summary", "") or "").strip()
+    issue_number = workflow_args.get("issue_number")
+
     shards: list[dict[str, Any]] = list(workflow_args.get("shards", []))
     _validate_shards(shards)
 
-    phase_fn(f"Phase {stage}: Approval Lock Precheck")
-    status_code, status_payload = _run_cli_json(repo_root, ["status", "--game", game_id])
+    phase_fn(f"Phase {stage} ({mode}): Approval Lock Precheck")
+    status_code, status_payload = (
+        _run_cli_json(repo_root, ["status", "--game", game_id], platform_root=platform_root)
+        if explicit_plat is not None
+        else _run_cli_json(repo_root, ["status", "--game", game_id])
+    )
     if status_code != 0:
         raise RuntimeError(f"Failed to query status for {game_id}: {status_payload}")
     if status_payload.get("halted"):
@@ -245,49 +389,54 @@ async def main(workflow_args: dict[str, Any]) -> dict[str, Any]:
         raise PermissionError(
             f"Approval lock forbids editing stage {stage} sources ({required_flag}=False)"
         )
+    profile = str(status_payload.get("profile", "public-1a"))
 
-    phase_fn(f"Phase {stage}: Disjoint Parallel Implementation")
+    phase_fn(f"Phase {stage} ({mode}): Disjoint Parallel Implementation")
     shard_results = await parallel_fn(
         shards,
         lambda s: agent_fn(
-            prompt=_build_shard_prompt(game_id, stage, s),
-            schema=SHARD_RESULT_SCHEMA,
-            role=f"Phase{stage}-Shard-{s['name']}",
-            model="flash",
+            prompt=_build_shard_prompt(
+                game_id, stage, s,
+                profile=profile, mode=mode, feedback_summary=feedback_summary,
+                issue_number=issue_number, cli_project=cli_project,
+            ),
+            schema=SHARD_RESULT_SCHEMA, role=f"Phase{stage}-Shard-{s['name']}", model="flash",
         ),
     )
-    log_fn(f"Completed {len(shard_results)} parallel shard(s) for {game_id} stage {stage}")
+    log_fn(f"Completed {len(shard_results)} shard(s) ({game_id} {stage}/{mode}/{profile})")
 
-    phase_fn(f"Phase {stage}: Read-Only Independent Verification")
+    phase_fn(f"Phase {stage} ({mode}): Read-Only Independent Verification")
     verifier_result = await agent_fn(
-        prompt=_build_verifier_prompt(game_id, stage, shards),
-        schema=VERIFIER_RESULT_SCHEMA,
-        role=f"Phase{stage}-ReadOnly-Verifier",
-        type_name="research",
-        model="pro",
+        prompt=_build_verifier_prompt(
+            game_id, stage, shards,
+            profile=profile, mode=mode, feedback_summary=feedback_summary,
+        ),
+        schema=VERIFIER_RESULT_SCHEMA, role=f"Phase{stage}-ReadOnly-Verifier",
+        type_name="research", model="pro",
     )
     verifier_verdict = str(verifier_result.get("verdict", "FAIL")).upper()
     log_fn(f"Verifier verdict={verifier_verdict}")
     if verifier_verdict != "PASS":
         log_fn("Skipping deterministic run-gate because Read-Only Verifier returned FAIL.")
         return {
-            "gameId": game_id,
-            "stage": stage,
-            "shardCount": len(shards),
-            "shardResults": shard_results,
-            "verifierResult": verifier_result,
-            "gateSkippedByVerifier": True,
-            "gateExitCode": None,
-            "gateResult": None,
-            "halted": False,
+            "gameId": game_id, "stage": stage, "mode": mode, "profile": profile,
+            "shardCount": len(shards), "shardResults": shard_results,
+            "verifierResult": verifier_result, "gateSkippedByVerifier": True,
+            "gateExitCode": None, "gateResult": None, "halted": False,
             "nextAction": "FIX_VERIFIER_FINDINGS",
         }
 
-    phase_fn(f"Phase {stage}: Deterministic Stage Gate")
+    phase_fn(f"Phase {stage} ({mode}): Deterministic Stage Gate")
     gate_args = ["run-gate", "--game", game_id, "--stage", stage]
-    if stage == "C2" and bool(workflow_args.get("skip_visual", False)):
+    if bool(workflow_args.get("skip_visual", False)):
         gate_args.append("--skip-visual")
-    gate_code, gate_payload = _run_cli_json(repo_root, gate_args)
+    if bool(workflow_args.get("skip_e2e", False)):
+        gate_args.append("--skip-e2e")
+    gate_code, gate_payload = (
+        _run_cli_json(repo_root, gate_args, platform_root=platform_root)
+        if explicit_plat is not None
+        else _run_cli_json(repo_root, gate_args)
+    )
     log_fn(f"Gate stage={stage} exitCode={gate_code} halted={gate_payload.get('halted', False)}")
 
     visual_verifier_result: dict[str, Any] | None = None
@@ -303,7 +452,13 @@ async def main(workflow_args: dict[str, Any]) -> dict[str, Any]:
         else:
             phase_fn("Phase C1: Multimodal Visual Verification")
             visual_verifier_result = await agent_fn(
-                prompt=_build_c1_visual_verifier_prompt(game_id, c1_shots),
+                prompt=_build_c1_visual_verifier_prompt(
+                    game_id,
+                    c1_shots,
+                    profile=profile,
+                    mode=mode,
+                    feedback_summary=feedback_summary,
+                ),
                 schema=VERIFIER_RESULT_SCHEMA,
                 role="PhaseC1-Visual-Verifier",
                 type_name="research",
@@ -315,16 +470,11 @@ async def main(workflow_args: dict[str, Any]) -> dict[str, Any]:
                 next_action = "FIX_VISUAL_VERIFIER_FINDINGS"
 
     return {
-        "gameId": game_id,
-        "stage": stage,
-        "shardCount": len(shards),
-        "shardResults": shard_results,
-        "verifierResult": verifier_result,
-        "visualVerifierResult": visual_verifier_result,
-        "gateSkippedByVerifier": False,
-        "gateExitCode": gate_code,
-        "gateResult": gate_payload,
-        "halted": bool(gate_payload.get("halted", False)),
+        "gameId": game_id, "stage": stage, "mode": mode, "profile": profile,
+        "shardCount": len(shards), "shardResults": shard_results,
+        "verifierResult": verifier_result, "visualVerifierResult": visual_verifier_result,
+        "gateSkippedByVerifier": False, "gateExitCode": gate_code,
+        "gateResult": gate_payload, "halted": bool(gate_payload.get("halted", False)),
         "nextAction": next_action,
     }
 

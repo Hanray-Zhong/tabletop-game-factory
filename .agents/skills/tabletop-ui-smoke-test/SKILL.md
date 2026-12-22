@@ -61,4 +61,4 @@ description: 流水线阶段 C2/D 自动启用（遵循 AGENTS.md 与 ai-workflo
   uv run --project <platform>/pipeline/cli tgf-pipeline --repo-root . pack-mod --game <game-id> --version 0.2.0
   ```
 - [ ] 若 `halted: true`，立即停步呈报 `circuit-breaker-report.md`；门禁绿灯且清理全部测试进程后，先在独立 Worktree 完成阶段 C2 里程碑提交（`game(<uuid8>): deliver phase-c2 1b app and mock packs (refs #<N>)`）、勾选主 Issue 进度并将阶段 C2/D 状态标为待人工审批，再移交人工审批门 #3（提供本机 `http://127.0.0.1:3001/games/<game-id>` 入口；获显式授权时联动 [browser-playtest](../browser-playtest/SKILL.md) 复核并执行 `approve-gate3`）。
-- [ ] 阶段 D 收到故障包时运行 `ingest-bug-replay --game <game-id> --bundle <path>` 固化回归用例后跑 `run-gate --stage D` 并提交回归修复里程碑（`fix(<uuid8>): ...`）；待人工批准审批门 #3 后，工作流可自主推送非 `main` 分支、创建并合并 PR（`Closes #<N>`）、关闭关联主/子 Issue、快进同步 `main` 并清理 Worktree。
+- [ ] 阶段 D 收到故障包时运行 `ingest-bug-replay --game <game-id> --bundle <path>` 固化回归用例后跑 `run-gate --stage D` 并提交回归修复里程碑（`fix(<uuid8>): ...`）；待人工批准审批门 #3 后，工作流可自主推送非 `main` 分支、创建并合并 PR（`Closes #<N>`）、关闭关联主/子 Issue、快进同步 `main`、清理 Worktree/分支并运行 `tgf-pipeline check-closure --check-github --expect-closed-issue <N>` 验签零残留。

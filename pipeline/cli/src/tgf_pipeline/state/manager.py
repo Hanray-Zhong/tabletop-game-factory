@@ -284,8 +284,17 @@ def approve_gate1(
     return state
 
 
-def approve_gate2(paths: GamePaths) -> PipelineState:
-    """Verify Gate #1 validity and non-empty `prototype/src/`, then lock Gate #2."""
+def approve_gate2(
+    paths: GamePaths,
+    *,
+    require_browser_playtest: bool = False,
+    allow_manual_override: bool = False,
+) -> PipelineState:
+    """Verify Gate #1 lock, non-empty `prototype/src/`, and optional browser playtest evidence."""
+    if require_browser_playtest and allow_manual_override:
+        raise ValueError(
+            "Cannot combine --require-browser-playtest and --allow-manual-override"
+        )
     state = load_state(paths)
     _ensure_not_halted(state)
     _ensure_live_gate1_valid(paths, state)
@@ -295,6 +304,21 @@ def approve_gate2(paths: GamePaths) -> PipelineState:
         raise GateApprovalError(
             f"Cannot approve Gate #2: {paths.prototype_src_dir} contains no source files"
         )
+
+    if not allow_manual_override:
+        from tgf_pipeline.gates.browser_playtest import (
+            default_playtest_report_path,
+            validate_browser_playtest,
+        )
+
+        report_file = default_playtest_report_path(paths, "C1")
+        if require_browser_playtest or report_file.exists() or report_file.is_symlink():
+            playtest_res = validate_browser_playtest(paths, stage="C1")
+            if not playtest_res["passed"]:
+                detail = "; ".join(playtest_res["errors"]) or "validation failed"
+                raise GateApprovalError(
+                    f"Cannot approve Gate #2: C1 browser playtest validation failed ({detail})"
+                )
 
     proto_hash = hash_file_manifest(paths.game_dir, proto_files)
     now = utc_now_iso()

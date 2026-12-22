@@ -12,7 +12,11 @@ from typing import Any
 
 from tgf_pipeline.gates.copyright import run_copyright_check
 from tgf_pipeline.hashing import compute_prototype_hash, compute_spec_hash
-from tgf_pipeline.paths import GamePaths, is_public_platform_repo
+from tgf_pipeline.paths import (
+    GamePaths,
+    is_public_platform_repo,
+    resolve_platform_root_from_repo,
+)
 from tgf_pipeline.phase_a.templates import render_template
 from tgf_pipeline.schemas import PipelineState, PublicSummaryFile, SlotsFile
 from tgf_pipeline.state.store import GateApprovalError, PipelineStateError, load_state
@@ -39,23 +43,17 @@ DEFAULT_PACK_TIMEOUT_SECONDS = 180
 
 def resolve_platform_root(paths: GamePaths, explicit_platform_root: Path | None = None) -> Path:
     """Locate the platform repository containing `scripts/pack-mod.mjs` and `@factory/asset-kit`."""
-    candidates: list[Path] = []
-    if explicit_platform_root is not None:
-        candidates.append(explicit_platform_root.expanduser().resolve())
-    else:
-        candidates.append(paths.repo_root)
-        # Editable install under `<platform>/pipeline/cli/src/tgf_pipeline/pack_mod.py`
-        module_platform = Path(__file__).resolve().parents[4]
-        if module_platform not in candidates:
-            candidates.append(module_platform)
+    resolved = resolve_platform_root_from_repo(paths.repo_root, explicit=explicit_platform_root)
+    if resolved is not None and (resolved / "scripts" / "pack-mod.mjs").is_file():
+        return resolved
 
-    for candidate in candidates:
-        if (candidate / "scripts" / "pack-mod.mjs").is_file():
-            return candidate
-
-    searched = ", ".join(str(c) for c in candidates)
+    searched = (
+        str(explicit_platform_root)
+        if explicit_platform_root is not None
+        else str(paths.repo_root)
+    )
     raise FileNotFoundError(
-        f"Cannot locate platform scripts/pack-mod.mjs (searched: {searched}). "
+        f"Cannot locate platform scripts/pack-mod.mjs (searched from: {searched}). "
         "Pass --platform-root pointing to the tabletop-game-factory repository."
     )
 

@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+from tgf_pipeline.schemas.browser_playtest import (
+    DEFAULT_REQUIRED_ZERO_SCROLL_VIEWPORTS,
+    BrowserPlaytestReport,
+    PlaytestChannel,
+    PlaytestStage,
+)
 from tgf_pipeline.schemas.diagnostics import (
     ActivePackMeta,
     BugReplayRecord,
@@ -79,6 +85,7 @@ from tgf_pipeline.schemas.state import (
 __all__ = [
     "ASSET_TYPES",
     "COMPLIANCE_PROFILES",
+    "DEFAULT_REQUIRED_ZERO_SCROLL_VIEWPORTS",
     "FEATURE_IDS",
     "RENDER_MODES",
     "VETO_RULE_IDS",
@@ -87,6 +94,7 @@ __all__ = [
     "AmbiguityItem",
     "AssetSlotSpec",
     "AssetType",
+    "BrowserPlaytestReport",
     "BugReplayRecord",
     "ClauseEntry",
     "ClausesFile",
@@ -119,6 +127,8 @@ __all__ = [
     "PipelinePhase",
     "PipelineState",
     "PipelineStatusReport",
+    "PlaytestChannel",
+    "PlaytestStage",
     "PublicSummaryFile",
     "PublicSummarySection",
     "RenderMode",

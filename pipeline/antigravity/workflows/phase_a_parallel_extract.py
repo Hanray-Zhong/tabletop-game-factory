@@ -168,8 +168,86 @@ def _build_merge_prompt(
     )
 
 
-def _build_cli_cmd(repo_root: Path, cli_args: list[str]) -> list[str]:
-    venv_bin = repo_root / "pipeline" / "cli" / ".venv" / "bin" / "tgf-pipeline"
+def _has_cli_project(candidate: Path) -> bool:
+    return (candidate / "pipeline" / "cli" / "pyproject.toml").is_file()
+
+
+def _parent_main_root(repo_root: Path) -> Path | None:
+    resolved = repo_root.expanduser().resolve()
+    if resolved.parent.name != ".worktrees":
+        return None
+    cand = resolved.parent.parent
+    if (cand / "pnpm-workspace.yaml").is_file() and (cand / "AGENTS.md").is_file():
+        return cand
+    return None
+
+
+def _resolve_platform_root(repo_root: Path, explicit: str | Path | None = None) -> Path:
+    """Resolve `tabletop-game-factory` root from explicit arg, repo, `.tgf-repo.json`, or script."""
+    if explicit is not None and str(explicit).strip():
+        cand = Path(str(explicit)).expanduser().resolve()
+        if not _has_cli_project(cand):
+            raise FileNotFoundError(
+                f"Invalid platform_root {cand}: missing pipeline/cli/pyproject.toml"
+            )
+        return cand
+    resolved = repo_root.expanduser().resolve()
+    if _has_cli_project(resolved):
+        return resolved
+
+    main_root = _parent_main_root(resolved)
+    base_dirs = (main_root, resolved) if main_root is not None else (resolved,)
+    cfg_paths = [resolved / ".tgf-repo.json"]
+    if main_root is not None:
+        cfg_paths.append(main_root / ".tgf-repo.json")
+
+    for cfg_path in cfg_paths:
+        if not cfg_path.is_file():
+            continue
+        try:
+            parsed = json.loads(cfg_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(parsed, dict):
+            continue
+
+        raw_plat = parsed.get("platformRoot")
+        if isinstance(raw_plat, str) and raw_plat.strip():
+            p_raw = Path(raw_plat.strip()).expanduser()
+            bases = (Path("/"),) if p_raw.is_absolute() else base_dirs
+            for base in bases:
+                cand = p_raw.resolve() if p_raw.is_absolute() else (base / p_raw).resolve()
+                if _has_cli_project(cand):
+                    return cand
+
+        sdk_specs = parsed.get("sdkSpecifiers")
+        if isinstance(sdk_specs, dict):
+            for spec_val in sdk_specs.values():
+                if not isinstance(spec_val, str) or not spec_val.startswith("file:"):
+                    continue
+                rel = Path(spec_val[len("file:") :].strip()).expanduser()
+                bases = (Path("/"),) if rel.is_absolute() else base_dirs
+                for base in bases:
+                    pkg_dir = rel.resolve() if rel.is_absolute() else (base / rel).resolve()
+                    for anc in (pkg_dir, *pkg_dir.parents):
+                        if _has_cli_project(anc):
+                            return anc
+
+    script_file = _RUNTIME.get("__file__")
+    if isinstance(script_file, str) and script_file:
+        script_plat = Path(script_file).resolve().parents[3]
+        if _has_cli_project(script_plat):
+            return script_plat
+    return resolved
+
+
+def _build_cli_cmd(
+    repo_root: Path,
+    cli_args: list[str],
+    platform_root: Path | None = None,
+) -> list[str]:
+    plat = _resolve_platform_root(repo_root, platform_root)
+    venv_bin = plat / "pipeline" / "cli" / ".venv" / "bin" / "tgf-pipeline"
     if venv_bin.is_file():
         return [str(venv_bin), "--repo-root", str(repo_root), "--json", *cli_args]
     return [
@@ -178,7 +256,7 @@ def _build_cli_cmd(repo_root: Path, cli_args: list[str]) -> list[str]:
         "--offline",
         "--frozen",
         "--project",
-        "pipeline/cli",
+        str(plat / "pipeline" / "cli"),
         "tgf-pipeline",
         "--repo-root",
         str(repo_root),
@@ -187,8 +265,17 @@ def _build_cli_cmd(repo_root: Path, cli_args: list[str]) -> list[str]:
     ]
 
 
-def _run_ingest_spec(repo_root: Path, game_id: str, draft_rel: str) -> dict[str, Any]:
-    cmd = _build_cli_cmd(repo_root, ["ingest-spec", "--game", game_id, "--draft", draft_rel])
+def _run_ingest_spec(
+    repo_root: Path,
+    game_id: str,
+    draft_rel: str,
+    platform_root: Path | None = None,
+) -> dict[str, Any]:
+    cmd = _build_cli_cmd(
+        repo_root,
+        ["ingest-spec", "--game", game_id, "--draft", draft_rel],
+        platform_root=platform_root,
+    )
     proc = subprocess.run(cmd, cwd=repo_root, capture_output=True, text=True, check=False)
     if proc.returncode != 0:
         raise RuntimeError(
@@ -278,8 +365,14 @@ async def main(workflow_args: dict[str, Any]) -> dict[str, Any]:
         model="pro",
     )
 
-    phase_fn("Phase A: Deterministic CLI Ingest & 1A Gate")
-    ingest_result = _run_ingest_spec(repo_root, game_id, draft_rel)
+    explicit_plat = workflow_args.get("platform_root")
+    platform_root = _resolve_platform_root(repo_root, explicit_plat)
+    phase_fn("Phase A: Deterministic CLI Ingest & Compliance Gate")
+    ingest_result = (
+        _run_ingest_spec(repo_root, game_id, draft_rel, platform_root=platform_root)
+        if explicit_plat is not None
+        else _run_ingest_spec(repo_root, game_id, draft_rel)
+    )
     log_fn(
         f"Ingested {game_id}: clauses={ingest_result.get('clauseCount')} "
         f"slots={ingest_result.get('slotCount')} openAmbiguities={ingest_result.get('openAmbiguities')}"

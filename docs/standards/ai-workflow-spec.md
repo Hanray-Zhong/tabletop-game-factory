@@ -1,6 +1,6 @@
 # AI 开发与自动化工作流规范（AI Workflow & Development Standard）
 
-- **版本**：v1.0（已批准）
+- **版本**：v1.1（已批准）
 - **适用范围**：本仓库内所有由人工或 AI Agent 执行的平台开发任务、桌游生产任务及 M2 自动化流水线实现。
 
 ---
@@ -29,7 +29,7 @@
    - **Worktree 与 GitHub 协作自治动作（I-A+）**：
      - **任务前置建单**：所有流水线任务启动前**必须**自主创建 1A 脱敏追踪 Issue（并可按阶段/模块拆建并关联子 Issue），随阶段推进自主更新进度与关闭已完成 Issue/子 Issue；
      - **里程碑本地提交**：在独立 `.worktrees/<slug>` 内自动执行依赖安装（`CI=true pnpm install --offline --no-frozen-lockfile`）、构建、测试、Playwright、`run-gate`、`run_workflow` 分片并行，并在每道阶段门禁通过后**必须**执行原子里程碑 `git commit`（带 `refs #<N>`）；
-     - **PR 全闭环自主合入**：全量门禁全绿、独立只读审阅 `PASS` 且已越过全部适用人工审批门（新游戏须过 Gate #1/#2/#3）后，工作流可自主推送非 `main` 特性分支、创建 PR（带 `Closes #<N>`）、合并 PR、将本地 `main` 快进同步并清理已合并 Worktree。
+     - **PR 全闭环自主合入与零残留收口**：全量门禁全绿、独立只读审阅 `PASS` 且已越过全部适用人工审批门（新游戏须过 Gate #1/#2/#3）后，工作流可自主推送非 `main` 特性分支、创建 PR（带 `Closes #<N>`）、合并 PR、将本地 `main` 快进同步、删除已合并 Worktree/分支并关闭关联 Issue，最终执行 `tgf-pipeline check-closure --check-github` 验签零残留；有任意 Worktree/分支/PR/Issue 残留即视为任务未完成。
 2. **严格默认禁用 / 严守人工边界（仅用户显式授权或绝对禁止）**：
    - `/browser`（内置浏览器子代理）与项目 Skill [browser-playtest](../../.agents/skills/browser-playtest/SKILL.md)；
    - 原生 `/swarm` 多代理群协作；
@@ -71,7 +71,7 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **阶段 A：多源解析与选型** | 私有输入目录（经 `data/pipeline/game-registry.local.json` 映射至 UUID `gameId`，兼容 `rulebook/components/reference` 与实机 `rule-book/assets` 目录布局） | 去主题化 `rules/kb/{clauses,ambiguities,public-summary}.json`、`assets/slots.json`、本地私有 `de-theme-map.local.json` / `index.local.sqlite` / `web-research.local.json`（可选）、`approval/phase-a-review.md`（含状态机图、缺失配件清单、歧义清单、联网补录核验清单、**渲染框架选型推荐**与复杂度评估） | `check-readiness` L0/L1/L2 预检、JSON Schema 校验、1A 去主题查重、配件完整性交叉核对 | **🚧 审批门 #1（必填）**：裁决歧义、复核联网补录（如有）、补录缺失配件、确认渲染框架选型，CLI 写 `gate1Hash` 锁 |
 | **阶段 B：规则引擎与全量验证** | 审批锁 #1 + `rules/kb/` | `games/<id>/rules/src/` + `rules/tests/` | `build` + `typecheck` + `lint` + 条款 100% 覆盖 + 1,000 局 Fuzz 零失败 + Replay 确定性 + 版权/文本相似度查重 | 全自动闭环（仅熔断时升级人工） |
-| **阶段 C1：空间灰盒桌游原型** | 已过门禁的 `rules/` | `games/<id>/prototype/`（挂载 `/prototype/:gameId`；**必须是单屏零滚动、可直观游玩的空间灰盒桌游桌面**，禁止退化为网页表单或无样式裸按钮，支持单机 Bot、视角切换、拖拽/点选高亮空间落位、独立详尽规则弹窗、**同步内置固定流程高亮锁定式全流程交互教程**、`playtest-scenarios`、浮层调试抽屉与 Replay/诊断包导出） | 原型组件单测（含教程脚本全步骤引擎校验）+ Playwright 冒烟与多态/双视口实机截图（`data/pipeline/<id>/c1-screenshots/`，覆盖开局/中盘/交互高亮/教程高亮与完成/终局与日志零报错）+ **`/browser` 教程交互实机检查与缺陷迭代闭环（获当前会话授权时必跑）** + **原生多模态截图自审与独立只读 Verifier `PASS`** + 里程碑提交 | **🚧 审批门 #2（必填）**：人工在 `http://127.0.0.1:3001/prototype/:gameId` 实操（含跟随交互教程与查阅多态截图 / 显式授权 `/browser`）确认规则手感与空间布局，CLI 写 `gate2Hash` 锁 |
+| **阶段 C1：空间灰盒桌游原型** | 已过门禁的 `rules/` | `games/<id>/prototype/`（挂载 `/prototype/:gameId`；**必须是单屏零滚动、可直观游玩的空间灰盒桌游桌面**，禁止退化为网页表单或无样式裸按钮，支持单机 Bot、视角切换、拖拽/点选高亮空间落位、独立详尽规则弹窗、**同步内置固定流程高亮锁定式全流程交互教程**、`playtest-scenarios`、浮层调试抽屉与 Replay/诊断包导出） | 原型组件单测（含教程脚本全步骤引擎校验）+ `run-gate --stage C1`（`private-mod` 仓自动串联 `pack-mod --prototype-only` + 真实货架 `.tgm` Playwright E2E 与 `c1-screenshots/` ≥ 4 张非空截图校验）+ **`/browser` 教程交互实机检查与缺陷迭代闭环（获授权时产出并过 `validate-browser-playtest` 绑定 `prototypeHash` 与截图 SHA-256 的 `c1-browser-playtest.json`）** + **原生多模态截图自审与独立只读 Verifier `PASS`** + 里程碑提交 | **🚧 审批门 #2（必填）**：人工在 `http://127.0.0.1:3001/prototype/:gameId` 实操（含跟随交互教程与查阅多态截图 / 显式授权 `/browser`）确认规则手感与空间布局，CLI 验签 `c1-browser-playtest.json`（存在或传 `--require-browser-playtest` 时硬拦截过期/篡改证据）并写 `gate2Hash` 锁 |
 | **阶段 C2：1B 独立正式游戏** | 审批锁 #2 + `rules/` + `assets/slots.json` | 占位渲染器 + 3 套合成 Mock `.tgp` + 独立全视口 `games/<id>/app/`（按选定渲染栈实现 `mountApp` 返回 `{ update, unmount }`，完整承接**固定流程交互式教程**并支持 `playtest-scenarios` 与 `diagnostics-bundle.json` 导出） | 全仓 `build` + `typecheck` + `lint` + 版权查重 + Playwright 全链路（依 `browser-playtest-spec.md` 7 大场景族覆盖 `guided-tutorial` 教程闭环、`?scenario=` 快进、全视口零滚动、双模式/残缺/篡改/卸载、联机隐藏信息隔离与重连、前后端 `data/logs/` 零报错）+ **`/browser` 教程与全流程实机闭环（获授权时必跑）** + **Antigravity 原生多模态反网页表单视觉验收**（CLI 绑定 `appHash` 与截图校验 `visual-review.json`） | 全自动闭环（仅熔断时升级人工） |
 | **阶段 D：人工实机与回流** | 正式运行态 + 用户本机目录 `.tgp` 包 | `bug-replay.json` / `diagnostics-bundle.json` → `scripts/collect-ai-logs.mjs` 聚合 `data/logs/` 脱敏上下文 → 最小失败回归单测 / 剧本 → 修复补丁 | 回归用例由 RED 转 GREEN + 全量门禁与 `browser-playtest-spec.md` 复测绿灯 | **🚧 审批门 #3**：依 `browser-playtest-spec.md` 完成最终实机测试与体验验收（含显式授权 `/browser` 复核） |
 
@@ -149,7 +149,7 @@
 1. **Antigravity 原生多模态驱动 + Python CLI 确定性 `prepare/ingest/validate` 契约（零外部 API Key）**：`pipeline/cli/`（Python 3.13 + `uv`）负责确定性预处理与强门禁（`prepare-inputs` PDF 拆页与文本提取、SQLite FTS5 索引构建、Pydantic 契约校验、1A 版权与 n-gram 文本查重、`prepare-visual-review` / `validate-visual-review` 截图绑定校验、统一 `run-gate` 与熔断器）；规则书多模态页图解析与 C2 截图视觉评审由 Antigravity 会话 / `run_workflow` 子代理按专属 Skill 直接读图产出强类型 JSON 交由 CLI 入库验收，同时保留未来零重构外接 `google-genai` / `google-adk` 的无状态扩展口。
 2. **标准编码与动态并发（默认无人值守引擎）**：
    - 平台建设与有序强耦合任务：采用 `Subagent-driven`（每任务独立实现子代理 + 独立审阅子代理 + 终审单波修复）；
-   - M2 桌游生产：CLI 根据规则与槽位规模自动判别——轻中体量顺序执行；中大型复杂桌游（如页数 ≥ 16、含卡表图集、卡牌/实体 ≥ 30 或独立交互模块 ≥ 5）在阶段 A/B/C1/C2 自动使用 Antigravity `run_workflow`（`parallel()` + `pipeline()`）按卡组/子模块分片并发，并由独立只读 `research` Verifier（C1/C2 同步看图复审）收口验收。
+   - M2 桌游生产与审批门打回后的迭代整改：CLI 根据规则与槽位规模自动判别——轻中体量顺序执行；中大型复杂桌游（如页数 ≥ 16、含卡表图集、卡牌/实体 ≥ 30 或独立交互模块 ≥ 5）在阶段 A/B/C1/C2 及审批门反馈迭代阶段（`mode="iterate"`）自动使用 Antigravity `run_workflow`（`parallel()` + `pipeline()`，原生通过 `.tgf-repo.json` 兼容 `private-mod` 独立仓）按卡组/子模块分片并发，并由独立只读 `research` Verifier（C1/C2 同步看图复审）收口验收。严禁因用户提出小改反馈而脱离 `run_workflow` + `run-gate` 退回手工脚本硬改。
 3. **重火力协作模式（原生 `/swarm` — 仅人工显式授权启用）**：
    - 阶段 A CLI 在 `approval/phase-a-review.md` 中对超大型复杂桌游给出启用建议；
    - 严禁模型静默自启 `/swarm`，仅在用户显式输入 `/swarm` 或点名授权专属调度 Skill 时启用；

@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
 from tgf_pipeline.gates.copyright_ngram import match_game_e2e_specs
-from tgf_pipeline.paths import GamePaths
-from tgf_pipeline.schemas.state import GateStage
+from tgf_pipeline.paths import GamePaths, resolve_platform_root_from_repo
+from tgf_pipeline.schemas.state import ComplianceProfile, GateStage
 
 
 @dataclass(frozen=True)
@@ -121,7 +122,93 @@ def _collect_full_game_e2e_specs(root: Path, gid: str) -> list[Path]:
     ]
 
 
-def build_stage_commands(paths: GamePaths, stage: GateStage) -> list[GateCheckSpec]:
+def _has_symlink_within(path: Path, base: Path) -> bool:
+    cur = path
+    base_str = str(base)
+    while True:
+        if cur.is_symlink():
+            return True
+        if str(cur) == base_str or cur == cur.parent:
+            return False
+        cur = cur.parent
+
+
+def _append_private_mod_c1_e2e(
+    specs: list[GateCheckSpec],
+    paths: GamePaths,
+) -> None:
+    """Append `.tgm` prototype packaging and real-shelf Playwright E2E checks for private-mod C1."""
+    root = paths.repo_root
+    gid = paths.game_id
+    platform_root = resolve_platform_root_from_repo(root)
+
+    pack_cmd = [
+        sys.executable,
+        "-m",
+        "tgf_pipeline.main",
+        "--repo-root",
+        str(root),
+        "pack-mod",
+        "--game",
+        gid,
+        "--prototype-only",
+    ]
+    if platform_root is not None:
+        pack_cmd.extend(["--platform-root", str(platform_root)])
+    specs.append(GateCheckSpec("c1-pack-mod", pack_cmd, root))
+
+    custom_e2e = paths.prototype_dir / "scripts" / "verify-c1-e2e.mjs"
+    if custom_e2e.exists() or custom_e2e.is_symlink():
+        if _has_symlink_within(custom_e2e, root) or not custom_e2e.resolve().is_relative_to(
+            root.resolve()
+        ):
+            raise ValueError(
+                f"Refusing symlinked or out-of-repo custom C1 E2E script: {custom_e2e}"
+            )
+        if not custom_e2e.is_file():
+            raise ValueError(f"Custom C1 E2E path is not a regular file: {custom_e2e}")
+        e2e_cmd = [
+            "node",
+            custom_e2e.relative_to(root).as_posix(),
+            "--repo-root",
+            str(root),
+            "--game",
+            gid,
+        ]
+        if platform_root is not None:
+            e2e_cmd.extend(["--platform-root", str(platform_root)])
+        specs.append(GateCheckSpec("c1-mod-e2e", e2e_cmd, root))
+        return
+
+    generic_e2e = (
+        platform_root / "scripts" / "verify-mod-c1-e2e.mjs" if platform_root is not None else None
+    )
+    if generic_e2e is None or not generic_e2e.is_file() or generic_e2e.is_symlink():
+        raise FileNotFoundError(
+            "Cannot locate C1 Mod E2E verifier script "
+            f"(checked {custom_e2e} and platform scripts/verify-mod-c1-e2e.mjs). "
+            "Configure platformRoot in .tgf-repo.json or pass --skip-e2e for offline unit runs."
+        )
+    e2e_cmd = [
+        "node",
+        str(generic_e2e),
+        "--repo-root",
+        str(root),
+        "--game",
+        gid,
+        "--platform-root",
+        str(platform_root),
+    ]
+    specs.append(GateCheckSpec("c1-mod-e2e", e2e_cmd, root))
+
+
+def build_stage_commands(
+    paths: GamePaths,
+    stage: GateStage,
+    *,
+    profile: ComplianceProfile | None = None,
+    skip_e2e: bool = False,
+) -> list[GateCheckSpec]:
     """Build deterministic command check specifications for stages B, C1, C2, or D."""
     gid = paths.game_id
     root = paths.repo_root
@@ -169,8 +256,11 @@ def build_stage_commands(paths: GamePaths, stage: GateStage) -> list[GateCheckSp
             ),
         ]
         _append_shared_registry_checks(specs, root, include_server=False)
-        proto_e2e = _collect_prototype_e2e_specs(root, gid)
-        _append_e2e_specs(specs, root, proto_e2e, "c1-playwright")
+        if not skip_e2e:
+            proto_e2e = _collect_prototype_e2e_specs(root, gid)
+            _append_e2e_specs(specs, root, proto_e2e, "c1-playwright")
+            if profile == "private-mod":
+                _append_private_mod_c1_e2e(specs, paths)
         return specs
 
     if stage == "C2":
@@ -207,8 +297,9 @@ def build_stage_commands(paths: GamePaths, stage: GateStage) -> list[GateCheckSp
             ),
         ]
         _append_shared_registry_checks(specs, root, include_server=True)
-        matched_specs = _collect_full_game_e2e_specs(root, gid)
-        _append_e2e_specs(specs, root, matched_specs, "c2-playwright")
+        if not skip_e2e:
+            matched_specs = _collect_full_game_e2e_specs(root, gid)
+            _append_e2e_specs(specs, root, matched_specs, "c2-playwright")
         return specs
 
     if stage == "D":
@@ -249,8 +340,9 @@ def build_stage_commands(paths: GamePaths, stage: GateStage) -> list[GateCheckSp
             ]
         )
         _append_shared_registry_checks(specs, root, include_server=True)
-        matched_specs = _collect_full_game_e2e_specs(root, gid)
-        _append_e2e_specs(specs, root, matched_specs, "d-playwright")
+        if not skip_e2e:
+            matched_specs = _collect_full_game_e2e_specs(root, gid)
+            _append_e2e_specs(specs, root, matched_specs, "d-playwright")
         return specs
 
     raise ValueError(f"Unsupported gate stage: {stage!r}")
