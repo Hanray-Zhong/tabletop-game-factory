@@ -28,7 +28,7 @@
 
 1. **Conventional Commits 规范**：
    - 格式：`<type>(<scope>): <subject>`（如 `feat(portal): add shelf home and room lobby`、`fix(server): reject non-loopback local pack read`、`game(<uuid8>): build phase-c1 spatial greybox prototype (refs #<N>)`、`docs(standards): add git and release workflow`）；
-   - 单次提交只做一件可独立审阅的事；提交前审阅 `git diff --staged --name-only` 与 `git status --short`。
+   - 单次提交只做一件可独立审阅的事；提交前审阅 `git diff --staged --name-only` 与 `git status --short`；多行或含反引号/特殊符号的提交说明优先先写入当前会话 `scratch/` 临时文件再以 `git commit -F <path>` 提交（避免内联复杂引号破坏命令行权限前缀匹配）。
 2. **Worktree 里程碑强制本地提交检查点**：
    - 桌游生产流水线在独立 `.worktrees/<slug>` 内，每通过一道阶段门禁（或审批锁定）**必须**创建一笔原子本地提交并带 `refs #<N>` 关联主/子追踪 Issue：
      - **阶段 A 锁定（Gate #1 通过后）**：`game(<uuid8>): lock phase-a spec and slots (refs #<N>)`
@@ -66,6 +66,9 @@ M1.1 随仓库落地 3 类模板：
    - 每通过一个阶段门禁并完成里程碑提交后，工作流自主勾选父 Issue Checklist、在对应子 Issue 留痕提交哈希并在阶段闭环后自主关闭该子 Issue（等待人工审批门 #1/#2/#3 的阶段标记 `status:needs-human`，待人工批准后再关单）。
 3. **公开仓库 1A 脱敏红线**：
    - 本仓库为公开 GitHub 仓库，所有 Issue / 子 Issue / PR 标题、正文与评论**严禁**出现原版商业桌游名、商标、本地 `inputs/` 路径、个人绝对路径或官方素材，一律使用 UUID v4 与中性中文代号。
+4. **`gh` / `git` CLI 命令前缀匹配纪律（强制）**：
+   - 执行 `gh issue create/edit/comment`、`gh pr create/edit/comment` 传入含 Markdown、反引号（`` ` ``）、大括号（`{}`）或多行内容的正文时，**禁止**在命令行直接内联 `--body "..."`；必须先通过文件写入工具将正文落盘至当前会话临时 `scratch/` 目录（严禁写入仓库跟踪路径），再以纯字面参数传入 `--body-file <path>`。
+   - 命令行中避免 `$(...)`、反引号、大括号展开（`{a,b}`）等动态 Shell 构造，且不要将沙箱内本地命令与沙箱外联网命令（`gh` / `git push`）拼在同一条命令链中，确保稳定命中项目级 `command(gh issue)` / `command(gh pr)` / `command(git)` 前缀放行规则而不触发安全降级弹窗。
 
 ---
 
@@ -78,7 +81,7 @@ M1.1 随仓库落地 3 类模板：
    - 合并前置条件：全量门禁绿色（含 CI / 本地 `verify:m2` 或对应阶段门禁）+ 独立代码/视觉审阅无未解决 Critical/Important 缺陷 + 已越过全部适用人工审批门（新游戏上线须过 Gate #1/#2/#3）；
    - 合并方式：推荐 **Squash Merge**（单 Issue 聚焦 PR）或 Linear/Merge Commit（保留多阶段里程碑提交历史），合并后立即删除远端特性分支、本地 `main` 快进同步（`git pull --ff-only`）并清理本地 Worktree。
 3. **远端协作自治边界（I-A+）**：
-   - **工作流自主执行（无需逐次审批）**：创建/更新/评论/关联/关闭 1A 脱敏追踪 Issue 与子 Issue；向远端推送非 `main` Worktree 分支（`git push -u origin <branch>`）；在满足第 2 条全部合并前置条件后自主执行 `gh pr create` 与 `gh pr merge` 并清理已合并分支与 Worktree；
+   - **工作流自主执行（无需逐次审批）**：创建/更新/评论/关联/关闭 1A 脱敏追踪 Issue 与子 Issue；向远端推送非 `main` Worktree 分支（`git push -u origin <branch>`）；在满足第 2 条全部合并前置条件后自主执行 `gh pr create`（遵循 §3.3 第 4 条，Markdown 正文通过 `--body-file <path>` 传入）与 `gh pr merge` 并清理已合并分支与 Worktree；
    - **仍须人工明确授权或绝对禁止**：3 道人工审批门（Gate #1/#2/#3）、创建/推送 Annotated Tag（`git tag -a`）与发布 GitHub Release（`gh release create`）须用户明确授权；**严禁**直接推送 `main`、执行 `git push --force`/`-f`、改写已发布历史或 `git reset --hard`。
 4. **任务验收后零残留收口门禁（Definition of Done，强制）**：
    - **任何任务（平台升级、缺陷修复、文档治理或单款桌游完整交付）在未同步清理以下 4 项前一律视为「未完成」**：
