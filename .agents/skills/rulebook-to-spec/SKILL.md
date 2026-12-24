@@ -22,7 +22,7 @@ description: 流水线阶段 A 自动启用（遵循 AGENTS.md 与 ai-workflow-s
 ## 执行步骤
 
 ### Step 0：前置建单与独立 Worktree 初始化（强制）
-- [ ] 在创建 Worktree 前，先通过 `gh issue create` 为该生产任务落地 1 个 1A 脱敏主追踪 Issue（标签 `type:new-game,status:ai-in-progress`，含五阶段 Checklist；严禁泄露原版商业名或 `inputs/` 路径），并可按阶段拆建子 Issue 通过 `gh api .../issues/<parent>/sub_issues` 绑定父子层级。
+- [ ] 在创建 Worktree 前，先将 1A 脱敏主追踪 Issue 正文写入当前会话 `scratch/` 临时文件，再通过 `gh issue create --body-file <path>` 落地（标签 `type:new-game,status:ai-in-progress`，含五阶段 Checklist；严禁内联含反引号的 `--body "..."`，严禁泄露原版商业名或 `inputs/` 路径），并可按阶段拆建子 Issue 通过 `gh api .../issues/<parent>/sub_issues` 绑定父子层级。
 - [ ] 从干净 `main` 创建独立 Worktree（如 `git worktree add .worktrees/game-<uuid8> -b game/<uuid8> main`），严禁在主工作区直接改动。
 
 ### Step 1：L0/L1/L2 预检、合规档位初始化与确定性输入预处理
