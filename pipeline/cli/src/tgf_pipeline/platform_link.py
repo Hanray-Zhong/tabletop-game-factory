@@ -7,6 +7,12 @@ import os
 from pathlib import Path
 from typing import Any
 
+from tgf_pipeline.mod_repo_registry import (
+    precheck_user_config_path,
+    read_user_config,
+    register_mod_repo_in_user_config,
+    validate_mod_repo_alias,
+)
 from tgf_pipeline.paths import (
     LOCAL_REPO_CONFIG_FILE,
     PLATFORM_ROOT_ENV_VAR,
@@ -47,6 +53,9 @@ def _precheck_local_json_target(target: Path) -> None:
         raise ValueError(f"Refusing to write through symlinked config file: {target}")
     if target.parent.is_symlink():
         raise ValueError(f"Refusing to write inside symlinked parent directory: {target.parent}")
+    gp = target.parent.parent
+    if gp != gp.parent and gp not in (Path("/var"), Path("/tmp"), Path("/etc")) and gp.is_symlink():
+        raise ValueError(f"Refusing to write inside symlinked ancestor directory: {gp}")
 
 
 def _precheck_sdk_dir(repo_root: Path) -> None:
@@ -102,6 +111,9 @@ def link_platform(
     *,
     platform_root: Path | None = None,
     save_user_default: bool = False,
+    register_mod_repo: bool = True,
+    mod_repo_alias: str | None = None,
+    set_default_mod_repo: bool = False,
 ) -> dict[str, Any]:
     """Bind a standalone private-mod repository (or worktree) to any local platform checkout."""
     resolved_repo = repo_root.expanduser().resolve()
@@ -109,6 +121,13 @@ def link_platform(
         raise ValueError(
             f"Refusing to run link-platform inside the public platform repository: {resolved_repo}"
         )
+
+    if not register_mod_repo and (mod_repo_alias is not None or set_default_mod_repo):
+        raise ValueError(
+            "register_mod_repo=False cannot be combined with mod_repo_alias or set_default_mod_repo"
+        )
+    if mod_repo_alias is not None:
+        validate_mod_repo_alias(mod_repo_alias)
 
     if platform_root is not None:
         resolved_platform = validate_platform_root(platform_root)
@@ -134,13 +153,17 @@ def link_platform(
     local_cfg = resolved_repo / LOCAL_REPO_CONFIG_FILE
     main_root = parent_main_repo_root(resolved_repo)
     main_cfg = (main_root / LOCAL_REPO_CONFIG_FILE) if main_root is not None else None
-    user_cfg = user_config_file_path() if save_user_default else None
+    should_register = register_mod_repo or mod_repo_alias is not None or set_default_mod_repo
+    needs_user_cfg = save_user_default or should_register
+    user_cfg = user_config_file_path() if needs_user_cfg else None
 
     _precheck_local_json_target(local_cfg)
     if main_cfg is not None:
         _precheck_local_json_target(main_cfg)
+    existing_user_cfg: dict[str, Any] | None = None
     if user_cfg is not None:
-        _precheck_local_json_target(user_cfg)
+        precheck_user_config_path(user_cfg)
+        existing_user_cfg = read_user_config(user_cfg)
     _precheck_sdk_dir(resolved_repo)
 
     now = utc_now_iso()
@@ -157,15 +180,23 @@ def link_platform(
         mirrored_main_cfg = main_cfg.as_posix()
 
     user_cfg_written: str | None = None
-    if user_cfg is not None:
-        _write_local_json(
-            user_cfg,
-            {
-                "schemaVersion": 1,
-                "platformRoot": resolved_platform.as_posix(),
-                "updatedAt": now,
-            },
+    registered_info: dict[str, Any] | None = None
+    if should_register and user_cfg is not None:
+        registered_info = register_mod_repo_in_user_config(
+            repo_root=resolved_repo,
+            alias=mod_repo_alias,
+            platform_root=resolved_platform,
+            save_platform_default=save_user_default,
+            set_default=set_default_mod_repo,
+            cfg_path=user_cfg,
         )
+        user_cfg_written = registered_info["configPath"]
+    elif save_user_default and user_cfg is not None:
+        merged_user = dict(existing_user_cfg or {})
+        merged_user["schemaVersion"] = 1
+        merged_user["platformRoot"] = resolved_platform.as_posix()
+        merged_user["updatedAt"] = now
+        _write_local_json(user_cfg, merged_user)
         user_cfg_written = user_cfg.as_posix()
 
     sdk_links = _refresh_sdk_links(resolved_repo, resolved_platform)
@@ -194,6 +225,9 @@ def link_platform(
         "localConfigPath": local_cfg.as_posix(),
         "mirroredMainConfigPath": mirrored_main_cfg,
         "userConfigPath": user_cfg_written,
+        "registeredModRepoAlias": registered_info["alias"] if registered_info else None,
+        "registeredModRepoPath": registered_info["repoPath"] if registered_info else None,
+        "defaultModRepo": registered_info["defaultModRepo"] if registered_info else None,
         "sdkLinks": sdk_links,
         "sdkBuilt": sdk_built,
         "workspaceOverridesConfigured": overrides_ok,

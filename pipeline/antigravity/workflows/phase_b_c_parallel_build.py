@@ -8,8 +8,8 @@ repos via `.tgf-repo.json` platform root discovery.
 
 from __future__ import annotations
 
+import importlib.util
 import json
-import os
 import shlex
 import subprocess
 from pathlib import Path, PurePosixPath
@@ -47,120 +47,41 @@ VERIFIER_RESULT_SCHEMA: dict[str, Any] = {
 }
 
 
-def _has_cli_project(candidate: Path) -> bool:
-    return (candidate / "pipeline" / "cli" / "pyproject.toml").is_file()
+def _load_repo_discovery() -> Any:
+    sf = _RUNTIME.get("__file__")
+    candidates = [
+        Path(sf).resolve().parent / "repo_discovery.py" if isinstance(sf, str) and sf else None,
+        Path.cwd().resolve() / "pipeline" / "antigravity" / "workflows" / "repo_discovery.py",
+    ]
+    for path in candidates:
+        if path is not None and not path.is_symlink() and path.is_file():
+            spec = importlib.util.spec_from_file_location("_tgf_repo_discovery", path)
+            if spec and spec.loader:
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                return mod
+    raise FileNotFoundError("Cannot locate pipeline/antigravity/workflows/repo_discovery.py")
 
 
-def _parent_main_root(repo_root: Path) -> Path | None:
-    resolved = repo_root.expanduser().resolve()
-    if resolved.parent.name != ".worktrees":
-        return None
-    cand = resolved.parent.parent
-    if (cand / "pnpm-workspace.yaml").is_file() and (cand / "AGENTS.md").is_file():
-        return cand
-    return None
-
-
-def _read_local_platform(cfg_path: Path) -> Path | None:
-    if cfg_path.is_symlink() or cfg_path.parent.is_symlink() or not cfg_path.is_file():
-        return None
-    try:
-        parsed = json.loads(cfg_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    raw = parsed.get("platformRoot") if isinstance(parsed, dict) else None
-    if not isinstance(raw, str) or not raw.strip():
-        return None
-    p = Path(raw.strip()).expanduser()
-    cand = p.resolve() if p.is_absolute() else (cfg_path.parent / p).resolve()
-    return cand if _has_cli_project(cand) else None
+_DISCOVERY = _load_repo_discovery()
 
 
 def _resolve_platform_root(repo_root: Path, explicit: str | Path | None = None) -> Path:
-    """Resolve platform root: arg > env > local config > .tgf-sdk > user config > legacy."""
-    if explicit is not None and str(explicit).strip():
-        cand = Path(str(explicit)).expanduser().resolve()
-        if not _has_cli_project(cand):
-            raise FileNotFoundError(f"Invalid platform_root {cand}: missing pipeline/cli")
-        return cand
-    env_val = os.environ.get("TGF_PLATFORM_ROOT", "").strip()
-    if env_val:
-        cand = Path(env_val).expanduser().resolve()
-        if not _has_cli_project(cand):
-            raise FileNotFoundError(f"Invalid TGF_PLATFORM_ROOT {cand}: missing pipeline/cli")
-        return cand
-    resolved = repo_root.expanduser().resolve()
-    if _has_cli_project(resolved):
-        return resolved
-    main_root = _parent_main_root(resolved)
-    roots = (resolved, main_root) if main_root is not None else (resolved,)
-    for base in roots:
-        found = _read_local_platform(base / ".tgf-repo.local.json")
-        if found is not None:
-            return found
-    for base in roots:
-        sdk_dir = base / ".tgf-sdk"
-        if not sdk_dir.is_symlink() and sdk_dir.is_dir():
-            for pkg in ("core", "asset-kit"):
-                lp = sdk_dir / pkg
-                if lp.is_symlink() and lp.exists():
-                    for anc in (lp.resolve(), *lp.resolve().parents):
-                        if _has_cli_project(anc):
-                            return anc
-    u_ov = os.environ.get("TGF_USER_CONFIG_PATH", "").strip()
-    u_cfg = Path(u_ov).expanduser() if u_ov else (
-        Path.home() / ".config" / "tabletop-game-factory" / "config.json"
+    return _DISCOVERY.resolve_platform_root(
+        repo_root, explicit, script_file=_RUNTIME.get("__file__")
     )
-    user_found = _read_local_platform(u_cfg)
-    if user_found is not None:
-        return user_found
-    base_dirs = (main_root, resolved) if main_root is not None else (resolved,)
-    for cfg_path in [d / ".tgf-repo.json" for d in roots]:
-        if not cfg_path.is_file():
-            continue
-        try:
-            parsed = json.loads(cfg_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if not isinstance(parsed, dict):
-            continue
-        raw_plat = parsed.get("platformRoot")
-        if isinstance(raw_plat, str) and raw_plat.strip():
-            p = Path(raw_plat.strip()).expanduser()
-            for base in (Path("/"),) if p.is_absolute() else base_dirs:
-                cand = p.resolve() if p.is_absolute() else (base / p).resolve()
-                if _has_cli_project(cand):
-                    return cand
-        sdk_specs = parsed.get("sdkSpecifiers")
-        if isinstance(sdk_specs, dict):
-            for val in sdk_specs.values():
-                if isinstance(val, str) and val.startswith("file:"):
-                    p = Path(val[5:].strip()).expanduser()
-                    for base in (Path("/"),) if p.is_absolute() else base_dirs:
-                        target = p.resolve() if p.is_absolute() else (base / p).resolve()
-                        for anc in (target, *target.parents):
-                            if _has_cli_project(anc):
-                                return anc
-    sf = _RUNTIME.get("__file__")
-    if isinstance(sf, str) and sf:
-        parents = Path(sf).resolve().parents
-        if len(parents) > 3 and _has_cli_project(parents[3]):
-            return parents[3]
-    return resolved
+
+
+def _resolve_workflow_repo_root(workflow_args: dict[str, Any]) -> Path:
+    return _DISCOVERY.resolve_workflow_repo_root(workflow_args)
 
 
 def _build_cli_cmd(
     repo_root: Path, cli_args: list[str], platform_root: Path | None = None
 ) -> list[str]:
-    plat = _resolve_platform_root(repo_root, platform_root)
-    venv_bin = plat / "pipeline" / "cli" / ".venv" / "bin" / "tgf-pipeline"
-    if venv_bin.is_file():
-        return [str(venv_bin), "--repo-root", str(repo_root), "--json", *cli_args]
-    return [
-        "uv", "run", "--offline", "--frozen", "--project",
-        str(plat / "pipeline" / "cli"), "tgf-pipeline",
-        "--repo-root", str(repo_root), "--json", *cli_args,
-    ]
+    return _DISCOVERY.build_cli_cmd(
+        repo_root, cli_args, platform_root=platform_root, script_file=_RUNTIME.get("__file__")
+    )
 
 
 def _run_cli_json(
@@ -373,12 +294,7 @@ async def main(workflow_args: dict[str, Any]) -> dict[str, Any]:
     if mode not in ALLOWED_MODES:
         raise ValueError(f"Unsupported workflow mode {mode!r}; expected one of {ALLOWED_MODES}")
 
-    repo_root, cwd_resolved = Path(str(workflow_args.get("repo_root", "."))).resolve(), Path.cwd().resolve()
-    if not workflow_args.get("allow_cwd_mismatch", False) and cwd_resolved != repo_root:
-        raise RuntimeError(
-            f"run_workflow Cwd ({cwd_resolved}) != repo_root ({repo_root}). "
-            "Pass Cwd=<abs-worktree-path> so workspace='inherit' agents match the target worktree."
-        )
+    repo_root = _resolve_workflow_repo_root(workflow_args)
     explicit_plat = workflow_args.get("platform_root")
     platform_root = _resolve_platform_root(repo_root, explicit_plat)
     cli_project = "pipeline/cli" if platform_root == repo_root else str(platform_root / "pipeline" / "cli")

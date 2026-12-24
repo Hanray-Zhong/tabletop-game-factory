@@ -28,15 +28,17 @@
 ## 4. `run_workflow` 调用参数示例
 
 ### 阶段 A 分章并行提取（`phase_a_parallel_extract.py`）
+- 在公开平台仓冷启动驱动私有仓时，直接传 `"mod_repo": "default"`（或具体别名）与可选 `"worktree": "<slug>"`，由 [repo_discovery.py](./repo_discovery.py) 从用户级 `~/.config/tabletop-game-factory/config.json` 自动解析目标私有仓路径，无需手填绝对路径：
 ```json
 {
   "game_id": "sample-skirmish",
-  "repo_root": "."
+  "mod_repo": "default",
+  "worktree": "feat-sample-skirmish"
 }
 ```
 
 ### 阶段 B / C1 / C2 分片并行构建与反馈迭代（`phase_b_c_parallel_build.py`）
-- 原生支持 `public-1a` 公开平台仓与独立 `private-mod` 私有仓（自动经 `.tgf-repo.json` 解析平台 CLI 路径）；
+- 原生支持 `public-1a` 公开平台仓与独立 `private-mod` 私有仓（通过 `mod_repo` / `worktree` 由平台仓冷启动定位私有仓，并自动反向定位平台 CLI）；
 - 支持 `mode: "build"`（首次开发）与 `mode: "iterate"`（审批门/实机反馈整改，可附 `feedback_summary` 与 `issue_number`）；
 - 在 `private-mod` 阶段 C1 下，`run-gate --stage C1` 自动串联 `pack-mod --prototype-only` + 真实货架 `.tgm` Playwright E2E + 截图核验。
 

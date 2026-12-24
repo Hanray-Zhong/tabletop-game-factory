@@ -31,7 +31,7 @@ Web 电子桌游自动化生产平台与单源聚合站（Monorepo），前瞻�
   - `packages/portal/AGENTS.md` — 游戏货架、统一房间大厅、账号登录与 `/games/:gameId` 1B 全视口接管
   - `packages/server/AGENTS.md` — `node:sqlite` 账号、回环 S2 本地目录 API、房间选游与 `seatToken` 重连
   - `games/AGENTS.md` — 单款桌游四子目录规范、条款覆盖矩阵与 1B 全视口表现基线
-  - `pipeline/AGENTS.md` — Python `uv` CLI 状态机、双轨合规（`public-1a`/`private-mod`）、`pack-mod` 与视觉验收
+  - `pipeline/AGENTS.md` — Python `uv` CLI 状态机、双轨合规、`list-mod-repos`/`--mod-repo` 双向跨仓发现与 `pack-mod`
 - **按需 Rules & 分层自治策略（项目级覆盖个人全局默认）**：`.agents/rules/` 采用 `trigger: model_decision` 按需加载；本仓 5 个流水线内部 Skill、`ai-workflow-spec.md` §1.2 白名单全局 Skill（13 Web/桌游 + 7 工程/编排，若已安装）、独立 Worktree 里程碑 `git commit`、1A 脱敏 Issue/子 Issue 全生命周期管理（建单/更新/关单），以及全量门禁、独立审阅与适用审批门（Gate #1/#2/#3）通过后的非 `main` 分支推送与 PR 创建/合并，均由工作流自主执行；**仅 3 道人工审批门、Git Tag / Release 发布、破坏性 Git（强推/直推 `main`/`reset --hard`）、`/browser`（含 `browser-playtest`）、`/swarm`、阶段 A 联网查询及其他非白名单全局 Skill 维持严格人工授权/禁止**。
 - **确定性 Hooks（`.agents/hooks.json`）**：`write-guard`、`pipeline-gate-guard`（双审批锁/熔断阻断/禁改 `.pipeline-state.json`）、`git-guard` 与 `stop-process-guard`。
 - **运行期诊断与日志**：脱敏 JSONL 写入 `data/logs/`（严禁入库）；排障时用 `node scripts/collect-ai-logs.mjs --bundle <path>` 关联前后端日志与 Replay。

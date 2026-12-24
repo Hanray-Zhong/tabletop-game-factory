@@ -7,7 +7,17 @@ import re
 from pathlib import Path
 from typing import Any
 
-from tgf_pipeline.paths import PRIVATE_REPO_CONFIG_FILE, is_public_platform_repo
+from tgf_pipeline.mod_repo_registry import (
+    precheck_user_config_path,
+    read_user_config,
+    register_mod_repo_in_user_config,
+    validate_mod_repo_alias,
+)
+from tgf_pipeline.paths import (
+    PRIVATE_REPO_CONFIG_FILE,
+    is_public_platform_repo,
+    user_config_file_path,
+)
 from tgf_pipeline.platform_link import link_platform, validate_platform_root
 from tgf_pipeline.state.store import atomic_write_text
 
@@ -330,6 +340,7 @@ def init_private_repo(
     platform_root: Path | None = None,
     repo_name: str | None = None,
     force: bool = False,
+    register_mod_repo: bool = False,
 ) -> dict[str, Any]:
     """Scaffold a standalone private-mod game Monorepo ready for `tgf-pipeline` and `pack-mod`."""
     resolved_target = target_dir.expanduser().resolve()
@@ -346,6 +357,11 @@ def init_private_repo(
 
     if platform_root is not None:
         validate_platform_root(platform_root)
+    if register_mod_repo:
+        validate_mod_repo_alias(final_name)
+        user_cfg = user_config_file_path()
+        precheck_user_config_path(user_cfg)
+        read_user_config(user_cfg)
     sdk_specifiers = _resolve_sdk_specifiers(platform_root)
     sdk_mode = "local-link" if platform_root is not None else "registry"
     resolved_target.mkdir(parents=True, exist_ok=True)
@@ -415,8 +431,30 @@ def init_private_repo(
         created.append(rel)
 
     platform_link_result: dict[str, Any] | None = None
+    registered_mod_repo: dict[str, Any] | None = None
     if platform_root is not None:
-        platform_link_result = link_platform(resolved_target, platform_root=platform_root)
+        platform_link_result = link_platform(
+            resolved_target,
+            platform_root=platform_root,
+            register_mod_repo=register_mod_repo,
+            mod_repo_alias=final_name if register_mod_repo else None,
+        )
+        if register_mod_repo and platform_link_result.get("registeredModRepoAlias"):
+            registered_mod_repo = {
+                "configPath": platform_link_result["userConfigPath"],
+                "alias": platform_link_result["registeredModRepoAlias"],
+                "repoPath": platform_link_result["registeredModRepoPath"],
+                "defaultModRepo": platform_link_result["defaultModRepo"],
+                "isDefault": (
+                    platform_link_result["defaultModRepo"]
+                    == platform_link_result["registeredModRepoAlias"]
+                ),
+            }
+    elif register_mod_repo:
+        registered_mod_repo = register_mod_repo_in_user_config(
+            repo_root=resolved_target,
+            alias=final_name,
+        )
 
     return {
         "ok": True,
@@ -426,6 +464,7 @@ def init_private_repo(
         "sdkMode": sdk_mode,
         "sdkSpecifiers": sdk_specifiers,
         "platformLink": platform_link_result,
+        "registeredModRepo": registered_mod_repo,
         "createdFiles": created,
         "skippedFiles": skipped,
     }
