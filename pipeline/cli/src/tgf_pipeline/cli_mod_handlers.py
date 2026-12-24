@@ -7,6 +7,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
+from tgf_pipeline.mod_repo_registry import list_registered_mod_repos
 from tgf_pipeline.pack_mod import RENDERER_KINDS, pack_game_mod
 from tgf_pipeline.paths import GamePaths
 from tgf_pipeline.platform_link import link_platform
@@ -15,7 +16,7 @@ from tgf_pipeline.private_repo import init_private_repo
 AddCommonFlagsFn = Callable[[argparse.ArgumentParser, bool], None]
 EmitFn = Callable[[dict[str, Any], bool, Sequence[str]], None]
 
-MOD_COMMANDS = frozenset({"pack-mod", "init-private-repo", "link-platform"})
+MOD_COMMANDS = frozenset({"pack-mod", "init-private-repo", "link-platform", "list-mod-repos"})
 
 
 def register_mod_subparsers(
@@ -78,6 +79,11 @@ def register_mod_subparsers(
         help="Optional local path to tabletop-game-factory for local .tgf-sdk/ linking",
     )
     p_priv.add_argument("--repo-name", default=None, help="Optional package name override")
+    p_priv.add_argument(
+        "--register-mod-repo",
+        action="store_true",
+        help="Also register the new repo in ~/.config/tabletop-game-factory/config.json modRepos",
+    )
     p_priv.add_argument("--force", action="store_true", help="Overwrite existing scaffold files")
 
     p_link = subparsers.add_parser(
@@ -97,6 +103,27 @@ def register_mod_subparsers(
         action="store_true",
         help="Also persist platformRoot to ~/.config/tabletop-game-factory/config.json",
     )
+    p_link.add_argument(
+        "--alias",
+        default=None,
+        help="Alias under user config modRepos (defaults to canonical repo directory name)",
+    )
+    p_link.add_argument(
+        "--set-default-mod-repo",
+        action="store_true",
+        help="Set this private repo alias as defaultModRepo in user config",
+    )
+    p_link.add_argument(
+        "--no-register-mod-repo",
+        action="store_true",
+        help="Skip registering this private repo in user config modRepos",
+    )
+
+    p_list_mods = subparsers.add_parser(
+        "list-mod-repos",
+        help="List private mod repos registered in ~/.config/tabletop-game-factory/config.json",
+    )
+    add_common_flags(p_list_mods, False)
 
 
 def dispatch_init_private_repo(args: argparse.Namespace, emit: EmitFn) -> int:
@@ -106,6 +133,7 @@ def dispatch_init_private_repo(args: argparse.Namespace, emit: EmitFn) -> int:
         platform_root=args.platform_root,
         repo_name=args.repo_name,
         force=args.force,
+        register_mod_repo=bool(args.register_mod_repo),
     )
     emit(
         result,
@@ -149,18 +177,50 @@ def dispatch_pack_mod(args: argparse.Namespace, repo_root: Path, emit: EmitFn) -
 
 def dispatch_link_platform(args: argparse.Namespace, repo_root: Path, emit: EmitFn) -> int:
     """Execute `link-platform` inside a standalone private-mod repository or worktree."""
+    if bool(args.no_register_mod_repo) and (
+        args.alias is not None or bool(args.set_default_mod_repo)
+    ):
+        raise ValueError(
+            "--no-register-mod-repo cannot be combined with --alias or --set-default-mod-repo"
+        )
     result = link_platform(
         repo_root,
         platform_root=args.platform_root,
         save_user_default=bool(args.save_user_default),
+        register_mod_repo=not bool(args.no_register_mod_repo),
+        mod_repo_alias=args.alias,
+        set_default_mod_repo=bool(args.set_default_mod_repo),
     )
     lines = [
         f"Linked {result['repoRoot']} -> {result['platformRoot']} "
         f"(sdkBuilt={result['sdkBuilt']})",
         f"  localConfig={result['localConfigPath']}",
     ]
+    if result["registeredModRepoAlias"]:
+        lines.append(
+            f"  modRepo={result['registeredModRepoAlias']} -> {result['registeredModRepoPath']} "
+            f"(default={result['defaultModRepo']})"
+        )
     if result["userConfigPath"]:
         lines.append(f"  userConfig={result['userConfigPath']}")
     lines.append(f"  next: {result['nextHint']}")
+    emit(result, bool(args.as_json), lines)
+    return 0
+
+
+def dispatch_list_mod_repos(args: argparse.Namespace, emit: EmitFn) -> int:
+    """Execute `list-mod-repos` (read-only lookup from user config)."""
+    result = list_registered_mod_repos()
+    lines = [
+        f"config={result['configPath']} (exists={result['configExists']}) "
+        f"default={result['defaultModRepo'] or 'none'} count={result['count']}"
+    ]
+    for entry in result["modRepos"]:
+        star = "*" if entry["isDefault"] else " "
+        wt_suffix = f" worktrees={entry['worktrees']}" if entry["worktrees"] else ""
+        lines.append(
+            f" {star} {entry['alias']} -> {entry['path']} "
+            f"[exists={entry['exists']} valid={entry['validPrivateRepo']}]{wt_suffix}"
+        )
     emit(result, bool(args.as_json), lines)
     return 0

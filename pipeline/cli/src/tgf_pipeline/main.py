@@ -24,11 +24,13 @@ from tgf_pipeline.cli_handlers import (
 from tgf_pipeline.cli_mod_handlers import (
     dispatch_init_private_repo,
     dispatch_link_platform,
+    dispatch_list_mod_repos,
     dispatch_pack_mod,
     register_mod_subparsers,
 )
 from tgf_pipeline.gates import run_copyright_check
 from tgf_pipeline.hashing import compute_app_hash, compute_prototype_hash, compute_spec_hash
+from tgf_pipeline.mod_repo_registry import resolve_mod_repo_path
 from tgf_pipeline.paths import GamePaths, resolve_repo_default_profile, resolve_repo_root
 from tgf_pipeline.registry import (
     generate_game_uuid,
@@ -52,12 +54,24 @@ from tgf_pipeline.state import (
 
 def _add_common_flags(parser: argparse.ArgumentParser, *, is_root: bool) -> None:
     default_root: Any = None if is_root else argparse.SUPPRESS
+    default_mod_repo: Any = None if is_root else argparse.SUPPRESS
+    default_worktree: Any = None if is_root else argparse.SUPPRESS
     default_json: Any = False if is_root else argparse.SUPPRESS
     parser.add_argument(
         "--repo-root",
         type=Path,
         default=default_root,
         help="Explicit repository root containing pnpm-workspace.yaml and AGENTS.md",
+    )
+    parser.add_argument(
+        "--mod-repo",
+        default=default_mod_repo,
+        help="Registered private mod repo alias or 'default' (mutually exclusive with --repo-root)",
+    )
+    parser.add_argument(
+        "--worktree",
+        default=default_worktree,
+        help="Optional worktree slug under <mod-repo>/.worktrees/<slug> (requires --mod-repo)",
     )
     parser.add_argument(
         "--json",
@@ -239,16 +253,44 @@ def _handle_hash(paths: GamePaths, target: str, *, as_json: bool) -> int:
     return 0
 
 
+def _resolve_cli_repo_root(args: argparse.Namespace) -> Path:
+    repo_root_arg = getattr(args, "repo_root", None)
+    mod_repo_arg = getattr(args, "mod_repo", None)
+    worktree_arg = getattr(args, "worktree", None)
+    if repo_root_arg is not None and mod_repo_arg is not None:
+        raise ValueError("--repo-root and --mod-repo are mutually exclusive; specify only one.")
+    if worktree_arg is not None and mod_repo_arg is None:
+        raise ValueError("--worktree requires --mod-repo <alias|default>.")
+    if mod_repo_arg is not None:
+        return resolve_mod_repo_path(str(mod_repo_arg), worktree=worktree_arg)
+    return resolve_repo_root(repo_root_arg)
+
+
+def _reject_repo_targeting_flags(args: argparse.Namespace) -> None:
+    if any(getattr(args, attr, None) is not None for attr in ("repo_root", "mod_repo", "worktree")):
+        raise ValueError(
+            f"`{args.command}` does not accept --repo-root, --mod-repo, or --worktree."
+        )
+
+
 def _dispatch(args: argparse.Namespace) -> int:
     as_json: bool = bool(args.as_json)
 
+    if args.command == "list-mod-repos":
+        _reject_repo_targeting_flags(args)
+        return dispatch_list_mod_repos(
+            args,
+            lambda payload, is_json, lines: _emit(payload, as_json=is_json, plain_lines=lines),
+        )
+
     if args.command == "init-private-repo":
+        _reject_repo_targeting_flags(args)
         return dispatch_init_private_repo(
             args,
             lambda payload, is_json, lines: _emit(payload, as_json=is_json, plain_lines=lines),
         )
 
-    repo_root = resolve_repo_root(args.repo_root)
+    repo_root = _resolve_cli_repo_root(args)
 
     if args.command == "pack-mod":
         return dispatch_pack_mod(
