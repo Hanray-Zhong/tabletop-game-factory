@@ -1,0 +1,675 @@
+"""Tests for Stage 0 scope confirmation and deterministic materialization/slicing."""
+
+from __future__ import annotations
+
+import errno
+import json
+import os
+from pathlib import Path
+
+import pytest
+from pdf_fixture import write_synthetic_pdf, write_synthetic_png
+from PIL import Image, ImageDraw
+
+from tgf_pipeline.intake.fallback_scanner import scan_raw_directory
+from tgf_pipeline.intake.materialize import (
+    compute_scope_hash,
+    confirm_intake_scope,
+    materialize_intake,
+)
+from tgf_pipeline.intake.tts_parser import normalize_mod_url_stem
+from tgf_pipeline.schemas.intake import IntakeManifest, IntakeState
+
+
+def _write_card_sheet_png(
+    path: Path,
+    cols: int,
+    rows: int,
+    *,
+    cell_w: int = 300,
+    cell_h: int = 420,
+    blank_cells: set[tuple[int, int]] | None = None,
+    seed_offset: int = 0,
+) -> None:
+    """Write a synthetic sprite sheet with visually distinct card cells."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    img = Image.new("RGB", (cols * cell_w, rows * cell_h), color=(255, 255, 255))
+    draw = ImageDraw.Draw(img)
+    blanks = blank_cells or set()
+    for row in range(rows):
+        for col in range(cols):
+            if (col, row) in blanks:
+                continue
+            x0, y0 = col * cell_w, row * cell_h
+            x1, y1 = (col + 1) * cell_w, (row + 1) * cell_h
+            idx = row * cols + col + seed_offset
+            fill = (
+                40 + (idx * 37) % 150,
+                55 + (idx * 53) % 140,
+                70 + (idx * 71) % 150,
+            )
+            draw.rectangle((x0, y0, x1 - 1, y1 - 1), fill=fill)
+            draw.rectangle((x0 + 24, y0 + 24, x1 - 25, y1 - 25), fill=fill)
+    try:
+        img.save(path, format="PNG")
+    finally:
+        img.close()
+
+
+def _build_workshop_fixture(source_dir: Path) -> None:
+    """Create a rich synthetic workshop mod with base-campaign and exp-alpha modules."""
+    pdf_dir = source_dir / "Mods" / "PDF"
+    img_dir = source_dir / "Mods" / "Images"
+    mdl_dir = source_dir / "Mods" / "Models"
+    ab_dir = source_dir / "Mods" / "Assetbundles"
+    ws_dir = source_dir / "Mods" / "Workshop"
+    ws_dir.mkdir(parents=True, exist_ok=True)
+
+    urls = {
+        "rulebook": "https://cdn.example.invalid/stage0/core_rulebook.pdf",
+        "override_pdf": "https://cdn.example.invalid/stage0/mystery_pamphlet.pdf",
+        "journal": "https://cdn.example.invalid/stage0/exploration_journal.pdf",
+        "exp_pdf": "https://cdn.example.invalid/stage0/exp_alpha_guide.pdf",
+        "sheet_3x2": "https://cdn.example.invalid/stage0/action_3x2.png",
+        "back_shared": "https://cdn.example.invalid/stage0/action_back.png",
+        "sheet_unique": "https://cdn.example.invalid/stage0/terrain_2x2.png",
+        "back_unique": "https://cdn.example.invalid/stage0/terrain_back_2x2.png",
+        "single_face": "https://cdn.example.invalid/stage0/solo_card_1x1.png",
+        "single_back": "https://cdn.example.invalid/stage0/solo_back_1x1.png",
+        "flip_front": "https://cdn.example.invalid/stage0/relic_front.png",
+        "flip_alt": "https://cdn.example.invalid/stage0/relic_alt.png",
+        "exp_sheet": "https://cdn.example.invalid/stage0/exp_deck_2x2.png",
+        "board_img": "https://cdn.example.invalid/stage0/main_board.png",
+        "flex_img": "https://cdn.example.invalid/stage0/flex_table_ui.png",
+        "model_obj": "https://cdn.example.invalid/stage0/hero_mesh.obj",
+        "bundle_u3d": "https://cdn.example.invalid/stage0/terrain_prop.unity3d",
+    }
+
+    write_synthetic_pdf(
+        pdf_dir / f"{normalize_mod_url_stem(urls['rulebook'])}.pdf",
+        ["Core Rulebook: Setup, Action Points, and Scoring."],
+    )
+    write_synthetic_pdf(
+        pdf_dir / f"{normalize_mod_url_stem(urls['override_pdf'])}.pdf",
+        ["Pamphlet text without standard role keywords."],
+    )
+    write_synthetic_pdf(
+        pdf_dir / f"{normalize_mod_url_stem(urls['journal'])}.pdf",
+        ["" for _ in range(12)],
+    )
+    write_synthetic_pdf(
+        pdf_dir / f"{normalize_mod_url_stem(urls['exp_pdf'])}.pdf",
+        ["Exp Alpha Scenario Guide."],
+    )
+
+    _write_card_sheet_png(img_dir / f"{normalize_mod_url_stem(urls['sheet_3x2'])}.png", 3, 2)
+    write_synthetic_png(
+        img_dir / f"{normalize_mod_url_stem(urls['back_shared'])}.png",
+        300,
+        420,
+        color=(30, 50, 90),
+    )
+    _write_card_sheet_png(
+        img_dir / f"{normalize_mod_url_stem(urls['sheet_unique'])}.png",
+        2,
+        2,
+        seed_offset=10,
+    )
+    _write_card_sheet_png(
+        img_dir / f"{normalize_mod_url_stem(urls['back_unique'])}.png",
+        2,
+        2,
+        seed_offset=30,
+    )
+    write_synthetic_png(
+        img_dir / f"{normalize_mod_url_stem(urls['single_face'])}.png",
+        300,
+        420,
+        color=(120, 40, 40),
+    )
+    write_synthetic_png(
+        img_dir / f"{normalize_mod_url_stem(urls['single_back'])}.png",
+        300,
+        420,
+        color=(40, 40, 120),
+    )
+    write_synthetic_png(
+        img_dir / f"{normalize_mod_url_stem(urls['flip_front'])}.png",
+        300,
+        420,
+        color=(25, 130, 85),
+    )
+    write_synthetic_png(
+        img_dir / f"{normalize_mod_url_stem(urls['flip_alt'])}.png",
+        300,
+        420,
+        color=(140, 85, 25),
+    )
+    _write_card_sheet_png(
+        img_dir / f"{normalize_mod_url_stem(urls['exp_sheet'])}.png",
+        2,
+        2,
+        seed_offset=50,
+    )
+    write_synthetic_png(
+        img_dir / f"{normalize_mod_url_stem(urls['board_img'])}.png",
+        800,
+        600,
+        color=(60, 90, 60),
+    )
+    write_synthetic_png(
+        img_dir / f"{normalize_mod_url_stem(urls['flex_img'])}.png",
+        128,
+        128,
+        color=(110, 110, 110),
+    )
+
+    mdl_dir.mkdir(parents=True, exist_ok=True)
+    (mdl_dir / f"{normalize_mod_url_stem(urls['model_obj'])}.obj").write_text(
+        "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n",
+        encoding="utf-8",
+    )
+    ab_dir.mkdir(parents=True, exist_ok=True)
+    (ab_dir / f"{normalize_mod_url_stem(urls['bundle_u3d'])}.unity3d").write_bytes(
+        b"UnityFS\x00stage0mock"
+    )
+
+    payload = {
+        "SaveName": "Synthetic Tabletop Module",
+        "LuaScript": (
+            "MAX_ROUNDS = 8\n"
+            "function onLoad()\n  initBoard()\nend\n"
+        ),
+        "ObjectStates": [
+            {
+                "GUID": "pdf01",
+                "Name": "Custom_PDF",
+                "Nickname": "Core Rulebook",
+                "CustomPDF": {"PDFUrl": urls["rulebook"]},
+            },
+            {
+                "GUID": "pdf02",
+                "Name": "Custom_PDF",
+                "Nickname": "Mystery Pamphlet",
+                "CustomPDF": {"PDFUrl": urls["override_pdf"]},
+            },
+            {
+                "GUID": "brd01",
+                "Name": "Custom_Board",
+                "Nickname": "Main Board",
+                "CustomImage": {"ImageURL": urls["board_img"]},
+            },
+            {
+                "GUID": "mdl01",
+                "Name": "Custom_Model",
+                "Nickname": "Hero Miniature",
+                "CustomMesh": {"MeshURL": urls["model_obj"]},
+            },
+            {
+                "GUID": "ab01",
+                "Name": "Custom_Assetbundle",
+                "Nickname": "Legacy Terrain Prop",
+                "CustomAssetbundle": {"AssetbundleURL": urls["bundle_u3d"]},
+            },
+            {
+                "GUID": "l201",
+                "Name": "HandTrigger",
+                "Nickname": "Player 1 Hand",
+            },
+            {
+                "GUID": "l202",
+                "Name": "Custom_Tile",
+                "Nickname": "Flex Table Control",
+                "CustomImage": {"ImageURL": urls["flex_img"]},
+            },
+            {
+                "GUID": "bag01",
+                "Name": "Bag",
+                "Nickname": "Base Campaign",
+                "ContainedObjects": [
+                    {
+                        "GUID": "pdf03",
+                        "Name": "Custom_PDF",
+                        "Nickname": "Exploration Journal",
+                        "CustomPDF": {"PDFUrl": urls["journal"]},
+                    },
+                    {
+                        "GUID": "deck3x2",
+                        "Name": "Deck",
+                        "Nickname": "Action Deck",
+                        "DeckIDs": [100, 100, 101, 104],
+                        "CustomDeck": {
+                            "1": {
+                                "FaceURL": urls["sheet_3x2"],
+                                "BackURL": urls["back_shared"],
+                                "NumWidth": 3,
+                                "NumHeight": 2,
+                                "UniqueBack": False,
+                            }
+                        },
+                        "ContainedObjects": [
+                            {
+                                "GUID": "c100a",
+                                "Name": "Card",
+                                "CardID": 100,
+                                "Nickname": "Strike",
+                                "Description": "Deal 2 damage",
+                                "Tags": ["Attack"],
+                            },
+                            {
+                                "GUID": "c100b",
+                                "Name": "Card",
+                                "CardID": 100,
+                                "Nickname": "Strike",
+                                "Description": "Deal 2 damage",
+                                "Tags": ["Attack"],
+                            },
+                            {
+                                "GUID": "c101",
+                                "Name": "Card",
+                                "CardID": 101,
+                                "Nickname": "Guard",
+                                "Description": "Gain 2 shield",
+                            },
+                            {
+                                "GUID": "c104",
+                                "Name": "Card",
+                                "CardID": 104,
+                                "Nickname": "Dash",
+                                "Description": "Move 2 hexes",
+                            },
+                        ],
+                    },
+                    {
+                        "GUID": "deck_uniq",
+                        "Name": "Deck",
+                        "Nickname": "Terrain Deck",
+                        "DeckIDs": [200, 203],
+                        "CustomDeck": {
+                            "2": {
+                                "FaceURL": urls["sheet_unique"],
+                                "BackURL": urls["back_unique"],
+                                "NumWidth": 2,
+                                "NumHeight": 2,
+                                "UniqueBack": True,
+                            }
+                        },
+                        "ContainedObjects": [
+                            {"GUID": "c200", "Name": "Card", "CardID": 200, "Nickname": "Forest"},
+                            {"GUID": "c203", "Name": "Card", "CardID": 203, "Nickname": "Peak"},
+                        ],
+                    },
+                    {
+                        "GUID": "card1x1",
+                        "Name": "CardCustom",
+                        "CardID": 300,
+                        "Nickname": "Solo Reference",
+                        "Description": "Turn summary",
+                        "CustomDeck": {
+                            "3": {
+                                "FaceURL": urls["single_face"],
+                                "BackURL": urls["single_back"],
+                                "NumWidth": 1,
+                                "NumHeight": 1,
+                                "UniqueBack": False,
+                            }
+                        },
+                    },
+                    {
+                        "GUID": "flip_front",
+                        "Name": "CardCustom",
+                        "CardID": 400,
+                        "Nickname": "Relic Dormant",
+                        "Description": "Front effect",
+                        "CustomDeck": {
+                            "4": {
+                                "FaceURL": urls["flip_front"],
+                                "BackURL": urls["single_back"],
+                                "NumWidth": 1,
+                                "NumHeight": 1,
+                                "UniqueBack": False,
+                            }
+                        },
+                        "States": {
+                            "2": {
+                                "GUID": "flip_alt",
+                                "Name": "CardCustom",
+                                "CardID": 500,
+                                "Nickname": "Relic Awakened",
+                                "Description": "Flipped effect",
+                                "CustomDeck": {
+                                    "5": {
+                                        "FaceURL": urls["flip_alt"],
+                                        "BackURL": urls["single_back"],
+                                        "NumWidth": 1,
+                                        "NumHeight": 1,
+                                        "UniqueBack": False,
+                                    }
+                                },
+                            }
+                        },
+                    },
+                ],
+            },
+            {
+                "GUID": "bag02",
+                "Name": "Bag",
+                "Nickname": "Exp Alpha",
+                "ContainedObjects": [
+                    {
+                        "GUID": "pdf04",
+                        "Name": "Custom_PDF",
+                        "Nickname": "Exp Alpha Guide",
+                        "CustomPDF": {"PDFUrl": urls["exp_pdf"]},
+                    },
+                    {
+                        "GUID": "deck_exp",
+                        "Name": "Deck",
+                        "Nickname": "Expansion Deck",
+                        "DeckIDs": [600, 601],
+                        "CustomDeck": {
+                            "6": {
+                                "FaceURL": urls["exp_sheet"],
+                                "BackURL": urls["back_shared"],
+                                "NumWidth": 2,
+                                "NumHeight": 2,
+                                "UniqueBack": False,
+                            }
+                        },
+                        "ContainedObjects": [
+                            {"GUID": "c600", "Name": "Card", "CardID": 600, "Nickname": "Rift"},
+                            {"GUID": "c601", "Name": "Card", "CardID": 601, "Nickname": "Pulse"},
+                        ],
+                    },
+                ],
+            },
+        ],
+    }
+    (ws_dir / "99100.json").write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+
+def _snapshot_tree(root: Path) -> list[tuple[str, int]]:
+    entries: list[tuple[str, int]] = []
+    for item in sorted(root.rglob("*")):
+        rel = item.relative_to(root).as_posix()
+        size = item.stat().st_size if item.is_file() else -1
+        entries.append((rel, size))
+    return entries
+
+
+def test_materialize_requires_confirmed_scope(tmp_path: Path) -> None:
+    source_dir = tmp_path / "raw-mod"
+    output_dir = tmp_path / "intake-out"
+    _build_workshop_fixture(source_dir)
+    scan_raw_directory(source_dir, output_dir)
+
+    with pytest.raises(ValueError, match="scope"):
+        materialize_intake(output_dir)
+
+
+def test_materialize_filters_modules_slices_exact_grids_unique_back_1x1_and_states(
+    tmp_path: Path,
+) -> None:
+    source_dir = tmp_path / "raw-mod"
+    output_dir = tmp_path / "intake-out"
+    _build_workshop_fixture(source_dir)
+    before_source = _snapshot_tree(source_dir)
+
+    report, _ = scan_raw_directory(source_dir, output_dir)
+    pamphlet_doc = next(d for d in report.documents if d.title == "Mystery Pamphlet")
+    assert pamphlet_doc.role == "unknown"
+
+    confirmed = confirm_intake_scope(
+        output_dir,
+        modules=["shared", "base-campaign"],
+        doc_role_overrides={pamphlet_doc.docId: "quickstart"},
+        allow_web_search=False,
+    )
+    assert confirmed.scopeConfirmed is True
+    assert confirmed.selectedModules == ["shared", "base-campaign"]
+    assert confirmed.documentRoles[pamphlet_doc.docId] == "quickstart"
+    assert confirmed.scopeHash == compute_scope_hash(
+        confirmed.selectedModules, confirmed.documentRoles
+    )
+    assert confirmed.materializedScopeHash is None
+
+    manifest = materialize_intake(output_dir, copy_mode="hardlink")
+
+    # Source directory remains untouched
+    assert _snapshot_tree(source_dir) == before_source
+
+    # Manifest persisted & validates cleanly
+    manifest_file = output_dir / "intake-manifest.json"
+    assert manifest_file.is_file()
+    assert IntakeManifest.model_validate_json(manifest_file.read_text(encoding="utf-8")) == manifest
+    assert manifest.requestedCopyMode == "hardlink"
+    assert manifest.effectiveCopyMode == "hardlink"
+    assert manifest.scopeHash == confirmed.scopeHash
+
+    # exp-alpha excluded from manifest and output directory
+    all_docs = manifest.coreDocuments + manifest.narrativeDocuments
+    assert all(d.moduleId != "exp-alpha" for d in all_docs)
+    assert all(d.title != "Exp Alpha Guide" for d in all_docs)
+    assert all(dk.moduleId != "exp-alpha" for dk in manifest.slicedDecks)
+    assert all(dk.name != "Expansion Deck" for dk in manifest.slicedDecks)
+    assert not any("expansion-deck" in p.as_posix() for p in output_dir.rglob("*"))
+    assert not any("exp-alpha" in p.as_posix() for p in output_dir.rglob("*"))
+
+    # PDFs split into rulebook/core/ and rulebook/narrative/ (including overridden role)
+    core_titles = {d.title: d for d in manifest.coreDocuments}
+    narrative_titles = {d.title: d for d in manifest.narrativeDocuments}
+    assert set(core_titles) == {"Core Rulebook", "Mystery Pamphlet"}
+    assert core_titles["Mystery Pamphlet"].role == "quickstart"
+    assert set(narrative_titles) == {"Exploration Journal"}
+    for doc in manifest.coreDocuments:
+        assert doc.materializedPath is not None
+        assert doc.materializedPath.startswith("rulebook/core/")
+        assert (output_dir / doc.materializedPath).is_file()
+    for doc in manifest.narrativeDocuments:
+        assert doc.materializedPath is not None
+        assert doc.materializedPath.startswith("rulebook/narrative/")
+        assert (output_dir / doc.materializedPath).is_file()
+
+    # 3x2 deck sliced accurately by CardID with copyCount=2 preserved without overwrite
+    action_deck = next(d for d in manifest.slicedDecks if d.name == "Action Deck")
+    assert action_deck.cols == 3 and action_deck.rows == 2
+    assert action_deck.gridSource == "tts_manifest"
+    assert action_deck.uniqueBack is False
+    assert action_deck.sharedBackPath is not None
+    assert action_deck.sharedBackPath.startswith("assets/cards/backs/")
+    assert (output_dir / action_deck.sharedBackPath).is_file()
+    assert action_deck.nonBlankCells == 3
+    assert action_deck.totalCardCopies == 4
+    action_cards = {c.cardId: c for c in action_deck.cards}
+    assert set(action_cards) == {100, 101, 104}
+    assert action_cards[100].copyCount == 2
+    assert action_cards[100].backPath == action_deck.sharedBackPath
+    for card in action_deck.cards:
+        face_file = output_dir / card.facePath
+        assert face_file.is_file()
+        assert not face_file.is_symlink()
+        with Image.open(face_file) as im:
+            assert im.size == (300, 420)
+    action_index = output_dir / action_deck.cellsDir / "index.json"
+    assert action_index.is_file()
+    index_data = json.loads(action_index.read_text(encoding="utf-8"))
+    assert index_data["deckId"] == action_deck.deckId
+    assert len(index_data["cards"]) == 3
+
+    # UniqueBack=True deck slices distinct per-card back PNGs bound to each card
+    terrain_deck = next(d for d in manifest.slicedDecks if d.name == "Terrain Deck")
+    assert terrain_deck.uniqueBack is True
+    assert terrain_deck.sharedBackPath is None
+    terrain_cards = {c.cardId: c for c in terrain_deck.cards}
+    assert set(terrain_cards) == {200, 203}
+    back_200 = output_dir / str(terrain_cards[200].backPath)
+    back_203 = output_dir / str(terrain_cards[203].backPath)
+    assert back_200.is_file() and back_203.is_file()
+    assert back_200 != back_203
+    assert back_200.read_bytes() != back_203.read_bytes()
+    with Image.open(back_200) as im:
+        assert im.size == (300, 420)
+
+    # 1x1 solo card preserved losslessly
+    solo_deck = next(
+        d for d in manifest.slicedDecks if any(c.cardId == 300 for c in d.cards)
+    )
+    assert solo_deck.cols == 1 and solo_deck.rows == 1
+    solo_card = solo_deck.cards[0]
+    solo_face = output_dir / solo_card.facePath
+    assert solo_face.is_file()
+    with Image.open(solo_face) as im:
+        assert im.size == (300, 420)
+        assert im.getpixel((10, 10)) == (120, 40, 40)
+
+    # States flip card has both front (400) and flipped (500) faces materialized
+    all_sliced_cards = {c.cardId: c for d in manifest.slicedDecks for c in d.cards}
+    assert 400 in all_sliced_cards and 500 in all_sliced_cards
+    assert all_sliced_cards[400].stateIndex == 1
+    assert all_sliced_cards[500].stateIndex == 2
+    assert (output_dir / all_sliced_cards[400].facePath).is_file()
+    assert (output_dir / all_sliced_cards[500].facePath).is_file()
+
+    # Components, unsupported-3d, models-3d, boards, and lua-hints materialized
+    decks_raw = output_dir / "components" / "decks-raw.json"
+    lua_hints = output_dir / "components" / "lua-hints.txt"
+    assert decks_raw.is_file()
+    assert lua_hints.is_file()
+    assert "components/decks-raw.json" in manifest.componentFiles
+    assert "components/lua-hints.txt" in manifest.componentFiles
+    assert "onLoad" in lua_hints.read_text(encoding="utf-8")
+
+    assert len(manifest.unsupported3dFiles) == 1
+    assert manifest.unsupported3dFiles[0].startswith("assets/unsupported-3d/")
+    assert (output_dir / manifest.unsupported3dFiles[0]).is_file()
+
+    # Never create symlinks anywhere inside output_dir
+    assert not any(p.is_symlink() for p in output_dir.rglob("*"))
+
+    # IntakeState updated with materializedScopeHash and copyMode
+    updated_state = IntakeState.model_validate_json(
+        (output_dir / "meta" / "intake-state.json").read_text(encoding="utf-8")
+    )
+    assert updated_state.materializedScopeHash == confirmed.scopeHash
+    assert updated_state.copyMode == "hardlink"
+
+    # Re-confirming scope with different modules preserves old materializedScopeHash (drift check)
+    drifted = confirm_intake_scope(output_dir, modules=["all"])
+    assert "exp-alpha" in drifted.selectedModules
+    assert drifted.scopeHash != confirmed.scopeHash
+    assert drifted.materializedScopeHash == confirmed.scopeHash
+
+
+def test_materialize_hardlink_falls_back_to_copy_on_exdev(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source_dir = tmp_path / "raw-mod"
+    output_dir = tmp_path / "intake-exdev-out"
+    _build_workshop_fixture(source_dir)
+    scan_raw_directory(source_dir, output_dir)
+    confirm_intake_scope(output_dir, modules=["shared", "base-campaign"])
+
+    def _raise_exdev(_src: object, _dst: object) -> None:
+        raise OSError(errno.EXDEV, "Invalid cross-device link")
+
+    monkeypatch.setattr(os, "link", _raise_exdev)
+
+    manifest = materialize_intake(output_dir, copy_mode="hardlink")
+    assert manifest.requestedCopyMode == "hardlink"
+    assert manifest.effectiveCopyMode == "copy"
+    assert any("copy" in w.lower() or "hardlink" in w.lower() for w in manifest.warnings)
+
+    # Verify materialized binary integrity matches source bytes
+    core_doc = next(d for d in manifest.coreDocuments if d.title == "Core Rulebook")
+    assert core_doc.materializedPath is not None
+    src_pdf = source_dir / core_doc.sourceRelPath
+    dst_pdf = output_dir / core_doc.materializedPath
+    assert dst_pdf.read_bytes() == src_pdf.read_bytes()
+
+    state = IntakeState.model_validate_json(
+        (output_dir / "meta" / "intake-state.json").read_text(encoding="utf-8")
+    )
+    assert state.copyMode == "copy"
+
+
+def test_materialize_fallback_dir_respects_sheet_grid_and_skip_slice(tmp_path: Path) -> None:
+    source_dir = tmp_path / "fallback-raw"
+    output_dir = tmp_path / "fallback-out"
+
+    write_synthetic_pdf(
+        source_dir / "docs" / "Core_Rulebook.pdf",
+        ["Core Rulebook: setup and turn actions."],
+    )
+    _write_card_sheet_png(source_dir / "cards" / "deck_a.png", 3, 2, seed_offset=0)
+    _write_card_sheet_png(
+        source_dir / "cards" / "deck_b.png",
+        3,
+        2,
+        blank_cells={(2, 1)},
+        seed_offset=12,
+    )
+    (source_dir / "tables").mkdir(parents=True, exist_ok=True)
+    (source_dir / "tables" / "items.csv").write_text("id,name\n1,Potion\n", encoding="utf-8")
+
+    scan_raw_directory(source_dir, output_dir)
+    confirm_intake_scope(output_dir, modules=["all"])
+
+    manifest = materialize_intake(output_dir, copy_mode="copy", sheet_grid=(3, 2))
+    assert manifest.sourceKind == "fallback_dir"
+    assert len(manifest.slicedDecks) == 2
+    assert all(d.gridSource == "explicit" for d in manifest.slicedDecks)
+    assert sum(d.nonBlankCells for d in manifest.slicedDecks) == 11
+    assert any(p.startswith("components/") and p.endswith(".csv") for p in manifest.componentFiles)
+
+    # Inferred grid (sheet_grid=None) also slices accurately
+    manifest_inferred = materialize_intake(output_dir, copy_mode="copy")
+    assert len(manifest_inferred.slicedDecks) == 2
+    assert all(d.gridSource == "inferred" for d in manifest_inferred.slicedDecks)
+    assert sum(d.nonBlankCells for d in manifest_inferred.slicedDecks) == 11
+
+    # Re-materialize with skip_slice=True -> no sliced decks, sheets still archived
+    manifest_skipped = materialize_intake(output_dir, copy_mode="copy", skip_slice=True)
+    assert manifest_skipped.slicedDecks == []
+    assert any(a.category == "card_sheet" for a in manifest_skipped.assets)
+
+
+def test_confirm_scope_validation_and_order_independent_hash(tmp_path: Path) -> None:
+    source_dir = tmp_path / "raw-mod"
+    output_dir = tmp_path / "intake-val-out"
+    _build_workshop_fixture(source_dir)
+    report, _ = scan_raw_directory(source_dir, output_dir)
+    first_doc = report.documents[0].docId
+
+    # Order-independent canonical scope hash
+    h1 = compute_scope_hash(
+        ["base-campaign", "shared"], {"b": "appendix", "a": "core_rulebook"}
+    )
+    h2 = compute_scope_hash(
+        ["shared", "base-campaign", "shared"], {"a": "core_rulebook", "b": "appendix"}
+    )
+    assert h1 == h2 and h1.startswith("sha256:")
+
+    with pytest.raises(ValueError, match="At least one module"):
+        confirm_intake_scope(output_dir, modules=[])
+    with pytest.raises(ValueError, match="Unknown module"):
+        confirm_intake_scope(output_dir, modules=["nonexistent-mod"])
+    with pytest.raises(ValueError, match="Unknown document"):
+        confirm_intake_scope(
+            output_dir,
+            modules=["all"],
+            doc_role_overrides={"missing-doc": "faq_errata"},
+        )
+    with pytest.raises(ValueError, match="Invalid PDF role"):
+        confirm_intake_scope(
+            output_dir,
+            modules=["all"],
+            doc_role_overrides={first_doc: "not_a_role"},  # type: ignore[dict-item]
+        )
+
+    confirmed = confirm_intake_scope(output_dir, modules=["all"], allow_web_search=True)
+    assert set(confirmed.selectedModules) == {"shared", "base-campaign", "exp-alpha"}
+    assert confirmed.allowWebSearch is True
+
+    with pytest.raises(ValueError, match="Unsupported copy_mode"):
+        materialize_intake(output_dir, copy_mode="symlink")  # type: ignore[arg-type]
+
