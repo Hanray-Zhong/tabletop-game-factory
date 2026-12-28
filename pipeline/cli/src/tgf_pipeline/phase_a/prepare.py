@@ -274,6 +274,14 @@ def prepare_inputs(
     if not resolved_input_dir.is_dir():
         raise FileNotFoundError(f"Inputs directory not found: {resolved_input_dir}")
 
+    manifest_marker = resolved_input_dir / "intake-manifest.json"
+    if manifest_marker.exists() or manifest_marker.is_symlink():
+        from tgf_pipeline.phase_a.intake_bridge import prepare_from_intake_manifest
+
+        return prepare_from_intake_manifest(
+            paths, resolved_input_dir, dpi=dpi, chunk_size=chunk_size
+        )
+
     classified = classify_input_files(resolved_input_dir)
     if not (
         classified.rulebook_files

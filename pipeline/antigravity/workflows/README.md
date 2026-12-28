@@ -1,14 +1,15 @@
 # Antigravity `run_workflow` 并发编排模板说明
 
-本目录提供 M2 桌游生产流水线的两份 Python 动态并发编排脚本，配合 Antigravity 原生 `run_workflow` 工具使用，实现中大型桌游的分片并行处理与确定性门禁收口。
+本目录提供桌游生产流水线的三份 Python 动态并发编排脚本，配合 Antigravity 原生 `run_workflow` 工具使用，实现中大型桌游的分片并行处理与确定性门禁收口。
 
 ## 1. 触发阈值与选用矩阵
 
-依据 [ai-workflow-spec.md](../../../docs/standards/ai-workflow-spec.md) §5.1 与 `pipeline/cli` 预处理清单（`manifest.json`）：
+依据 [ai-workflow-spec.md](../../../docs/standards/ai-workflow-spec.md) §5.1 与 `pipeline/cli` 预处理清单（`intake-manifest.json` / `manifest.json`）：
 
 | 适用阶段 | 触发阈值（满足其一即建议并发） | 编排模板 | 模型分层策略 |
 | :--- | :--- | :--- | :--- |
-| **阶段 A（多模态解析）** | `totalPages >= 16` 或存在 `spriteSheets` 卡表图集 | [phase_a_parallel_extract.py](./phase_a_parallel_extract.py) | 规则页分片 + 卡表图集分片用 `flash`（`await parallel(items, fn)`）；汇总去主题合并用 `pro` |
+| **阶段 0（原始资源汉化）** | 核心规则文档合计 `>= 16` 页或待汉化实体 `>= 40` 项 | [intake_localize.py](./intake_localize.py) | 核心规则 + 实体分片汉化用 `flash`（`await parallel`）；汇总 `localized-catalog.json` 用 `pro`，最后跑 `intake-validate` |
+| **阶段 A（多模态解析）** | `totalPages >= 16` 或存在 `spriteSheets` 卡表图集 | [phase_a_parallel_extract.py](./phase_a_parallel_extract.py) | 规则页分片 + 卡表图集分片用 `flash`（`await parallel(items, fn)`）；汇总去主题合并用 `pro`（自动按档位消费 Stage 0 `glossary.json` 与 `localized-catalog.json`） |
 | **阶段 B / C1 / C2（代码构建）** | `entityCount >= 30` 或 `interactiveModuleCount >= 5` | [phase_b_c_parallel_build.py](./phase_b_c_parallel_build.py) | 互不重叠分片实现用 `flash`；专职只读 `research` Verifier 核验用 `pro`（阶段 C1 同步对 `c1-screenshots/` 做多模态视觉复审） |
 | **轻中体量（低于阈值）** | `totalPages < 16` 且无多张卡表图集且 `entityCount < 30` 且 `interactiveModuleCount < 5` | 无需 `run_workflow` | 直接按对应领域 Skill 顺序执行 |
 
@@ -26,6 +27,17 @@
 4. **私有隔离**：分片中间结果统一落盘于 `data/pipeline/<game-id>/`，严禁写入 `games/` 或提交至 Git。
 
 ## 4. `run_workflow` 调用参数示例
+
+### 阶段 0 分片并行汉化（`intake_localize.py`）
+- 需先完成确认点 #1（`intake-confirm-scope` + `intake-materialize`）与确认点 #2（`intake-lock-glossary`）；分片完成后自动运行 `tgf-pipeline intake-validate` 校验 5 道硬门禁：
+```json
+{
+  "output_dir": "inputs/sample-skirmish",
+  "mod_repo": "default",
+  "worktree": "feat-sample-skirmish",
+  "shard_size": 40
+}
+```
 
 ### 阶段 A 分章并行提取（`phase_a_parallel_extract.py`）
 - 在公开平台仓冷启动驱动私有仓时，直接传 `"mod_repo": "default"`（或具体别名）与可选 `"worktree": "<slug>"`，由 [repo_discovery.py](./repo_discovery.py) 从用户级 `~/.config/tabletop-game-factory/config.json` 自动解析目标私有仓路径，无需手填绝对路径：

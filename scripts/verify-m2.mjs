@@ -174,6 +174,7 @@ const STAGES = [
       '-B',
       '-c',
       AST_SYNTAX_SCRIPT,
+      path.join(PIPELINE_WORKFLOWS_DIR, 'intake_localize.py'),
       path.join(PIPELINE_WORKFLOWS_DIR, 'phase_a_parallel_extract.py'),
       path.join(PIPELINE_WORKFLOWS_DIR, 'phase_b_c_parallel_build.py'),
     ],

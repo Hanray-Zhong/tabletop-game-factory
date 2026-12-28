@@ -80,6 +80,66 @@ def _fmt_repo_path(repo_root: Path | None, rel: str) -> str:
     return (repo_root / rel).as_posix() if repo_root is not None else rel
 
 
+def _detect_profile(repo_root: Path, game_id: str, workflow_args: dict[str, Any]) -> str:
+    raw = workflow_args.get("profile")
+    if isinstance(raw, str) and raw.strip():
+        return raw.strip()
+    state_file = repo_root / "games" / game_id / ".pipeline-state.json"
+    if state_file.is_file():
+        try:
+            data = json.loads(state_file.read_text(encoding="utf-8"))
+            prof = data.get("profile")
+            if isinstance(prof, str) and prof.strip():
+                return prof.strip()
+        except (OSError, ValueError):
+            pass
+    return "public-1a"
+
+
+def _format_narrative_docs(narrative_docs: list[dict[str, Any]]) -> str:
+    return "\n".join(
+        f"- `{doc.get('docId', '')}`（role=`{doc.get('role', 'narrative_book')}`, "
+        f"title=`{doc.get('title', '')}`, pageCount={doc.get('pageCount', 0)}, "
+        f"rendered={doc.get('rendered', False)}）"
+        for doc in narrative_docs
+    )
+
+
+def _stage0_guidance_block(
+    manifest: dict[str, Any], repo_root: Path | None, profile: str
+) -> str:
+    glossary_rel = manifest.get("glossaryPath")
+    catalog_rel = manifest.get("localizedCatalogPath")
+    narrative_docs: list[dict[str, Any]] = list(manifest.get("narrativeDocuments") or [])
+    if not glossary_rel and not catalog_rel and not narrative_docs:
+        return ""
+    lines = ["\n阶段 0 产物参考（自动检测到 Stage 0 桥接信息）："]
+    if glossary_rel or catalog_rel:
+        if isinstance(glossary_rel, str) and glossary_rel:
+            lines.append(f"- 锁定术语表：`{_fmt_repo_path(repo_root, glossary_rel)}`")
+        if isinstance(catalog_rel, str) and catalog_rel:
+            lines.append(f"- 中文化目录：`{_fmt_repo_path(repo_root, catalog_rel)}`")
+        if profile == "private-mod":
+            lines.append(
+                "- 当前合规档位为 `private-mod`：直接复用锁定术语表中的正式中文译名与"
+                "中文化目录中的规则机制/卡牌参数，保持全套译名一致并保留 `StringResolver` 键结构；"
+                "仍严禁将任何官方图片、PDF 或 3D 模型写入可入库目录。"
+            )
+        else:
+            lines.append(
+                "- 当前合规档位为 `public-1a`：将锁定术语表中的官方英文词与中文译名全部归入 "
+                "`deThemeMap` / `deThemeMappings`（防止泄露），公共字段仅写去主题化中性中文与 "
+                "`{{KEY}}` 占位；可借助中文化目录提取机制与数值，严禁在公共字段保留原版专有名词。"
+            )
+    if narrative_docs:
+        lines.append(
+            "- 以下叙事/剧本/战役类文档已由阶段 0 刻意跳过逐页渲染（`rendered=False`），"
+            "**不得误报为缺失规则书**，仅在必要时作索引参考："
+        )
+        lines.append(_format_narrative_docs(narrative_docs))
+    return "\n".join(lines) + "\n"
+
+
 def _build_chunk_prompt(
     game_id: str,
     chunk: dict[str, Any],
@@ -87,16 +147,25 @@ def _build_chunk_prompt(
     chunk_out_rel: str,
     *,
     repo_root: Path | None = None,
+    profile: str = "public-1a",
 ) -> str:
     image_list = (
         "\n".join(f"- `{_fmt_repo_path(repo_root, p)}`" for p in chunk.get("imagePaths", []))
         or "- (无页图，仅文本)"
     )
     repo_line = f"目标仓库根目录：`{repo_root}`\n" if repo_root is not None else ""
+    stage0_block = _stage0_guidance_block(manifest, repo_root, profile)
+    compliance_tail = (
+        "当前为 `private-mod` 档位：允许复用锁定术语表中的正式中文译名，但仍严禁照搬原书长句、"
+        "严禁将官方媒体入库，且严禁修改 `games/` 下任何文件。"
+        if profile == "private-mod"
+        else "严禁在公共字段中保留任何原版专有名词或照搬原书长句；严禁修改 `games/` 下任何文件。"
+    )
     return (
         f"你是阶段 A 第 {chunk['chunkIndex']} 分片规则提取专员（gameId=`{game_id}`）。\n"
         f"{repo_line}负责页码范围：全局第 {chunk['startPage']}–{chunk['endPage']} 页"
-        f"（pages={chunk.get('pages', [])}）。\n\n"
+        f"（pages={chunk.get('pages', [])}）。\n"
+        f"{stage0_block}\n"
         "请执行以下确定性操作：\n"
         f"1. 用 `read_file` 逐页阅读本分片页图：\n{image_list}\n"
         f"2. 用 `read_file` 对照 `{_fmt_repo_path(repo_root, manifest['pagesTextPath'])}` "
@@ -109,7 +178,7 @@ def _build_chunk_prompt(
         "   - `deThemeMappings`: 本分片出现的商业原词 -> 中性 `{{KEY}}` 映射及禁词；\n"
         "   - `defaultStrings`: 本分片用到的全部 `{{KEY}}` 简体中文默认文本。\n"
         "4. 完成后调用 `finish` 工具返回结构化摘要。\n"
-        "严禁在公共字段中保留任何原版专有名词或照搬原书长句；严禁修改 `games/` 下任何文件。"
+        f"{compliance_tail}"
     )
 
 
@@ -120,6 +189,7 @@ def _build_sheet_batch_prompt(
     batch_out_rel: str,
     *,
     repo_root: Path | None = None,
+    profile: str = "public-1a",
 ) -> str:
     sheet_lines: list[str] = []
     for item in batch["sheets"]:
@@ -129,9 +199,11 @@ def _build_sheet_batch_prompt(
         )
     sheets_block = "\n".join(sheet_lines)
     repo_line = f"目标仓库根目录：`{repo_root}`\n" if repo_root is not None else ""
+    stage0_block = _stage0_guidance_block(manifest, repo_root, profile)
     return (
         f"你是阶段 A 第 {batch['batchIndex']} 分片卡表图集提取专员（gameId=`{game_id}`）。\n"
-        f"{repo_line}本分片共含 `{batch['totalCells']}` 张非空切卡：\n{sheets_block}\n\n"
+        f"{repo_line}本分片共含 `{batch['totalCells']}` 张非空切卡：\n{sheets_block}\n"
+        f"{stage0_block}\n"
         "请执行以下确定性操作：\n"
         "1. 遍历上述 `cellsDir` 下的全部非空 `rXX_cYY.png` 卡面图，对照 "
         f"`{_fmt_repo_path(repo_root, manifest['pagesTextPath'])}` 中的卡牌附录文本及 "
@@ -154,6 +226,7 @@ def _build_merge_prompt(
     draft_rel: str,
     *,
     repo_root: Path | None = None,
+    profile: str = "public-1a",
 ) -> str:
     chunk_list = "\n".join(f"- `{_fmt_repo_path(repo_root, p)}`" for p in chunk_paths)
     sheet_list = (
@@ -174,15 +247,24 @@ def _build_merge_prompt(
         )
         or "- (无 3D 模型)"
     )
+    narrative_docs: list[dict[str, Any]] = list(manifest.get("narrativeDocuments") or [])
+    narrative_list = (
+        _format_narrative_docs(narrative_docs)
+        if narrative_docs
+        else "- (无未拆页叙事/剧本/战役文档)"
+    )
     repo_line = f"目标仓库根目录：`{repo_root}`\n" if repo_root is not None else ""
+    stage0_block = _stage0_guidance_block(manifest, repo_root, profile)
     draft_target = _fmt_repo_path(repo_root, draft_rel)
     return (
         f"你是阶段 A 总合与合规终审架构师（gameId=`{game_id}`）。\n"
-        f"{repo_line}\n"
+        f"{repo_line}{stage0_block}\n"
         f"请阅读全部 {len(chunk_paths)} 份规则页分片：\n{chunk_list}\n\n"
         f"以及 {len(sheet_paths)} 份卡表图集分片：\n{sheet_list}\n\n"
         f"独立视觉参考图：\n{ref_list}\n\n"
         f"3D 模型清单（如有）：\n{model_list}\n\n"
+        f"未拆页叙事/剧本/战役文档（阶段 0 已刻意跳过逐页渲染，不得误报为缺失规则书）：\n"
+        f"{narrative_list}\n\n"
         "对照 `.agents/skills/rulebook-to-spec/references/phase-a-draft-schema.md` 契约，"
         f"合并生成唯一强类型草案 `{draft_target}`（`PhaseADraftBundle`）：\n"
         "1. 去重并统一 `clauseId`、`ambiguityId`、`slotId` 与 `{{KEY}}` 命名空间；\n"
@@ -269,6 +351,7 @@ async def main(workflow_args: dict[str, Any]) -> dict[str, Any]:
     repo_root = _resolve_workflow_repo_root(workflow_args)
     explicit_plat = workflow_args.get("platform_root")
     platform_root = _resolve_platform_root(repo_root, explicit_plat)
+    profile = _detect_profile(repo_root, game_id, workflow_args)
     manifest = _load_manifest(repo_root, game_id)
     chunk_plan: list[dict[str, Any]] = list(manifest.get("chunkPlan", []))
     if not chunk_plan:
@@ -286,7 +369,9 @@ async def main(workflow_args: dict[str, Any]) -> dict[str, Any]:
     chunk_results = await parallel_fn(
         chunk_items,
         lambda item: agent_fn(
-            prompt=_build_chunk_prompt(game_id, item[0], manifest, item[1], repo_root=repo_root),
+            prompt=_build_chunk_prompt(
+                game_id, item[0], manifest, item[1], repo_root=repo_root, profile=profile
+            ),
             schema=CHUNK_RESULT_SCHEMA,
             role=f"PhaseA-Chunk-{int(item[0]['chunkIndex']):02d}",
             model="flash",
@@ -309,7 +394,7 @@ async def main(workflow_args: dict[str, Any]) -> dict[str, Any]:
             batch_items,
             lambda item: agent_fn(
                 prompt=_build_sheet_batch_prompt(
-                    game_id, item[0], manifest, item[1], repo_root=repo_root
+                    game_id, item[0], manifest, item[1], repo_root=repo_root, profile=profile
                 ),
                 schema=CHUNK_RESULT_SCHEMA,
                 role=f"PhaseA-Sheets-{item[0]['batchIndex']:02d}",
@@ -324,7 +409,13 @@ async def main(workflow_args: dict[str, Any]) -> dict[str, Any]:
     phase_fn("Phase A: Synthesis & 1A De-theming")
     draft_rel = f"data/pipeline/{game_id}/phase-a-draft.json"
     merge_prompt = _build_merge_prompt(
-        game_id, manifest, chunk_outputs, sheet_outputs, draft_rel, repo_root=repo_root
+        game_id,
+        manifest,
+        chunk_outputs,
+        sheet_outputs,
+        draft_rel,
+        repo_root=repo_root,
+        profile=profile,
     )
     merge_result = await agent_fn(
         prompt=merge_prompt,
@@ -345,6 +436,7 @@ async def main(workflow_args: dict[str, Any]) -> dict[str, Any]:
     )
     return {
         "gameId": game_id,
+        "profile": profile,
         "chunkCount": len(chunk_plan),
         "sheetBatchCount": len(sheet_results),
         "chunkResults": chunk_results,

@@ -837,9 +837,10 @@ describe('Antigravity native harness hooks', () => {
     }
   });
 
-  it('requires all 6 project skills under .agents/skills/ with valid frontmatter, tiered auth rules, and <= 180 lines', () => {
+  it('requires all 7 project skills under .agents/skills/ with valid frontmatter, tiered auth rules, and <= 180 lines', () => {
     const explicitAuthSkills = ['browser-playtest'];
     const autoPipelineSkills = [
+      'raw-asset-intake',
       'rulebook-to-spec',
       'tabletop-rules-verifier',
       'tabletop-interactive-prototype',
@@ -888,6 +889,8 @@ describe('Antigravity native harness hooks', () => {
       'private-mod',
       'pack-mod',
       'init-private-repo',
+      'raw-asset-intake',
+      'intake-scan',
     ]) {
       expect(workflowSpec, `ai-workflow-spec.md must list ${token}`).toContain(token);
     }

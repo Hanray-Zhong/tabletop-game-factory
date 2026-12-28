@@ -311,6 +311,14 @@ def check_readiness(
             "recommendedNextCommand": None,
         }
 
+    manifest_marker = resolved_input / "intake-manifest.json"
+    if manifest_marker.exists() or manifest_marker.is_symlink():
+        from tgf_pipeline.phase_a.intake_bridge import evaluate_intake_readiness
+
+        return evaluate_intake_readiness(
+            resolved_input, game_id=game_id, display_dir=_display_dir(resolved_input)
+        )
+
     classified = classify_input_files(resolved_input)
     rb_metrics, rb_errors = _inspect_rulebook_metrics(classified.rulebook_files, resolved_input)
 
