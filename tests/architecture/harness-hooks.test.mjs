@@ -10,6 +10,7 @@ import {
   computeSpecHash,
   evaluatePipelineGatePayload,
 } from '../../.agents/hooks/pipeline-gate-guard.mjs';
+import { runDocSyncChecks } from '../../scripts/check-doc-sync.mjs';
 
 function resolveExecutableOnPath(binName) {
   for (const dir of (process.env.PATH ?? '').split(path.delimiter)) {
@@ -837,9 +838,10 @@ describe('Antigravity native harness hooks', () => {
     }
   });
 
-  it('requires all 7 project skills under .agents/skills/ with valid frontmatter, tiered auth rules, and <= 180 lines', () => {
+  it('requires all 8 project skills under .agents/skills/ with valid frontmatter, tiered auth rules, and <= 180 lines', () => {
     const explicitAuthSkills = ['browser-playtest'];
     const autoPipelineSkills = [
+      'tabletop-game-orchestrator',
       'raw-asset-intake',
       'rulebook-to-spec',
       'tabletop-rules-verifier',
@@ -889,6 +891,7 @@ describe('Antigravity native harness hooks', () => {
       'private-mod',
       'pack-mod',
       'init-private-repo',
+      'tabletop-game-orchestrator',
       'raw-asset-intake',
       'intake-scan',
     ]) {
@@ -946,9 +949,16 @@ describe('Antigravity native harness hooks', () => {
     });
     const markdownFiles = [
       'README.md',
+      'AGENTS.md',
       'CONTRIBUTING.md',
       'SECURITY.md',
       'CODE_OF_CONDUCT.md',
+      ...(fs.existsSync('docs/guides')
+        ? fs
+            .readdirSync('docs/guides')
+            .filter((name) => name.endsWith('.md'))
+            .map((name) => path.posix.join('docs/guides', name))
+        : []),
       ...fs
         .readdirSync('docs/standards')
         .filter((name) => name.endsWith('.md'))
@@ -1029,7 +1039,9 @@ describe('Antigravity native harness hooks', () => {
       .map((name) => path.posix.join('.github/ISSUE_TEMPLATE', name));
 
     const standardsDocs = listMd('docs/standards');
+    const guidesDocs = listMd('docs/guides');
     expect(standardsDocs).toContain('docs/standards/browser-playtest-spec.md');
+    expect(guidesDocs).toContain('docs/guides/quickstart-dialogue.md');
 
     const checkedCommercialFiles = [
       'README.md',
@@ -1041,6 +1053,7 @@ describe('Antigravity native harness hooks', () => {
       'CHANGELOG.md',
       '.github/pull_request_template.md',
       ...issueTemplates,
+      ...guidesDocs,
       ...standardsDocs,
       ...allSkillMdFiles,
       ...workflowFiles,
@@ -1066,6 +1079,7 @@ describe('Antigravity native harness hooks', () => {
       'AGENTS.md',
       ...subDomainAgents,
       'CHANGELOG.md',
+      ...guidesDocs,
       ...standardsDocs,
       ...allSkillMdFiles,
       ...workflowFiles,
@@ -1082,5 +1096,62 @@ describe('Antigravity native harness hooks', () => {
 
     expect(fs.existsSync('LICENSE'), 'LICENSE must exist').toBe(true);
     expect(fs.readFileSync('LICENSE', 'utf8')).toContain('MIT License');
+  });
+
+  it('passes scripts/check-doc-sync.mjs on live repo and flags drifted README or invalid pnpm scripts', () => {
+    const liveResult = runDocSyncChecks(process.cwd());
+    expect(liveResult.errors).toEqual([]);
+    expect(liveResult.passed).toBe(true);
+    expect(liveResult.checks.autoSkills).toContain('tabletop-game-orchestrator');
+    expect(liveResult.checks.explicitSkills).toEqual(['browser-playtest']);
+
+    // Negative test: copy minimal synced repo into tmp and inject README drift + bogus pnpm command
+    const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'doc-sync-neg-'));
+    try {
+      const copyFile = (rel) => {
+        const dst = path.join(tmpRepo, rel);
+        fs.mkdirSync(path.dirname(dst), { recursive: true });
+        fs.copyFileSync(path.resolve(rel), dst);
+      };
+      const copyDir = (rel) => {
+        fs.cpSync(path.resolve(rel), path.join(tmpRepo, rel), { recursive: true });
+      };
+      for (const rel of [
+        'README.md',
+        'AGENTS.md',
+        'package.json',
+        'CONTRIBUTING.md',
+        'SECURITY.md',
+        'CODE_OF_CONDUCT.md',
+        'LICENSE',
+        'CHANGELOG.md',
+        '.github/pull_request_template.md',
+        'pipeline/AGENTS.md',
+        'games/AGENTS.md',
+      ]) {
+        copyFile(rel);
+      }
+      copyDir('.agents');
+      copyDir('docs/guides');
+      copyDir('docs/standards');
+      copyDir('pipeline/antigravity/workflows');
+      copyDir('scripts');
+
+      // Inject regressions into tmp README.md (stale claim, bogus pnpm script, bogus pnpm run)
+      const readmePath = path.join(tmpRepo, 'README.md');
+      const mutated = fs
+        .readFileSync(readmePath, 'utf8')
+        .replace(/7 个自动启用流水线 Skills/g, '6 个按需显式授权领域 Skills')
+        .concat('\n```bash\npnpm nonexistent-script-xyz\npnpm run nonexistent-run-abc\n```\n');
+      fs.writeFileSync(readmePath, mutated, 'utf8');
+
+      const badResult = runDocSyncChecks(tmpRepo);
+      expect(badResult.passed).toBe(false);
+      expect(badResult.errors.some((e) => e.includes('stale/contradictory'))).toBe(true);
+      expect(badResult.errors.some((e) => e.includes('nonexistent-script-xyz'))).toBe(true);
+      expect(badResult.errors.some((e) => e.includes('nonexistent-run-abc'))).toBe(true);
+    } finally {
+      fs.rmSync(tmpRepo, { recursive: true, force: true });
+    }
   });
 });

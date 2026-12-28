@@ -30,6 +30,11 @@ SDK_PACKAGE_MAP: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("asset-kit", ("packages", "asset-kit")),
 )
 
+AGENT_LINK_MAP: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("skills", (".agents", "skills")),
+    ("rules", (".agents", "rules")),
+)
+
 
 def validate_platform_root(platform_root: Path) -> Path:
     """Verify `platform_root` is a valid platform checkout (core/asset-kit/portal/server)."""
@@ -72,6 +77,51 @@ def _precheck_sdk_dir(repo_root: Path) -> None:
                     f"Refusing to overwrite non-symlink path {link_path}; "
                     "remove it manually before running link-platform"
                 )
+
+
+def _active_agent_links(platform_root: Path) -> list[tuple[str, Path]]:
+    active: list[tuple[str, Path]] = []
+    for link_name, rel_parts in AGENT_LINK_MAP:
+        src_dir = platform_root.joinpath(*rel_parts)
+        if src_dir.is_dir():
+            active.append((link_name, src_dir.resolve()))
+    return active
+
+
+def _precheck_agent_links(repo_root: Path, platform_root: Path) -> None:
+    active = _active_agent_links(platform_root)
+    if not active:
+        return
+    agents_dir = repo_root / ".agents"
+    if agents_dir.is_symlink():
+        raise ValueError(f"Refusing symlinked .agents directory: {agents_dir}")
+    if agents_dir.exists() and not agents_dir.is_dir():
+        raise ValueError(f"Expected directory at {agents_dir}, found regular file")
+    if agents_dir.is_dir():
+        for link_name, _ in active:
+            link_path = agents_dir / link_name
+            if link_path.exists() and not link_path.is_symlink():
+                raise ValueError(
+                    f"Refusing to overwrite non-symlink path {link_path}; "
+                    "remove it manually before running link-platform"
+                )
+
+
+def _refresh_agent_links(repo_root: Path, platform_root: Path) -> dict[str, str]:
+    active = _active_agent_links(platform_root)
+    if not active:
+        return {}
+    agents_dir = repo_root / ".agents"
+    agents_dir.mkdir(parents=True, exist_ok=True)
+    linked: dict[str, str] = {}
+    for link_name, target_dir in active:
+        link_path = agents_dir / link_name
+        tmp_link = agents_dir / f".{link_name}.{os.getpid()}.tmp"
+        tmp_link.unlink(missing_ok=True)
+        tmp_link.symlink_to(target_dir, target_is_directory=True)
+        os.replace(tmp_link, link_path)
+        linked[link_name] = target_dir.as_posix()
+    return linked
 
 
 def _write_local_json(target: Path, payload: dict[str, Any]) -> None:
@@ -165,6 +215,7 @@ def link_platform(
         precheck_user_config_path(user_cfg)
         existing_user_cfg = read_user_config(user_cfg)
     _precheck_sdk_dir(resolved_repo)
+    _precheck_agent_links(resolved_repo, resolved_platform)
 
     now = utc_now_iso()
     local_payload = {
@@ -200,6 +251,7 @@ def link_platform(
         user_cfg_written = user_cfg.as_posix()
 
     sdk_links = _refresh_sdk_links(resolved_repo, resolved_platform)
+    agent_links = _refresh_agent_links(resolved_repo, resolved_platform)
     core_dist = resolved_platform / "packages" / "core" / "dist" / "index.js"
     kit_dist = resolved_platform / "packages" / "asset-kit" / "dist" / "index.js"
     sdk_built = core_dist.is_file() and kit_dist.is_file()
@@ -229,6 +281,7 @@ def link_platform(
         "registeredModRepoPath": registered_info["repoPath"] if registered_info else None,
         "defaultModRepo": registered_info["defaultModRepo"] if registered_info else None,
         "sdkLinks": sdk_links,
+        "agentLinks": agent_links,
         "sdkBuilt": sdk_built,
         "workspaceOverridesConfigured": overrides_ok,
         "nextHint": " ".join(hints),

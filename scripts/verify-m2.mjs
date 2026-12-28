@@ -180,6 +180,11 @@ const STAGES = [
     ],
   },
   {
+    name: 'doc-sync',
+    command: 'node',
+    args: [path.join(REPO_ROOT, 'scripts/check-doc-sync.mjs')],
+  },
+  {
     name: 'harness-hooks-parity',
     command: path.join(REPO_ROOT, 'node_modules/.bin/vitest'),
     args: ['run', '--maxWorkers=1', 'tests/architecture/harness-hooks.test.mjs'],

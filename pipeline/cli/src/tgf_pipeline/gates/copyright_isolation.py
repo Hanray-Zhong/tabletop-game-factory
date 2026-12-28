@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from tgf_pipeline.gates.copyright_ngram import SKIPPED_SCAN_DIRS
+from tgf_pipeline.paths import is_public_platform_repo
 
 FORBIDDEN_BINARY_EXTENSIONS: frozenset[str] = frozenset(
     {
@@ -152,13 +153,19 @@ def check_binary_assets(repo_root: Path, findings: list[CopyrightFinding]) -> No
                 )
 
 
-def _is_forbidden_tracked_path(rel_path: str) -> bool:
+def _is_forbidden_tracked_path(rel_path: str, *, is_platform_repo: bool) -> bool:
     posix = rel_path.replace("\\", "/")
+    lower_posix = posix.lower()
     parts = posix.split("/")
     filename = parts[-1] if parts else posix
     if posix.startswith(("inputs/", "data/", ".worktrees/", ".venv/", ".tgf-sdk/")):
         return True
     if any(seg in (".venv", ".worktrees", ".tgf-sdk") for seg in parts):
+        return True
+    if not is_platform_repo and (
+        lower_posix in (".agents/skills", ".agents/rules")
+        or lower_posix.startswith((".agents/skills/", ".agents/rules/"))
+    ):
         return True
     lower_name = filename.lower()
     return (
@@ -217,8 +224,9 @@ def _check_git_ls_files(
     if proc.returncode != 0:
         notes.append(f"git ls-files returned exit code {proc.returncode}; skipped tracked check")
         return
+    is_platform_repo = is_public_platform_repo(repo_root)
     for raw_entry in proc.stdout.decode("utf-8", errors="replace").split("\x00"):
-        if raw_entry and _is_forbidden_tracked_path(raw_entry):
+        if raw_entry and _is_forbidden_tracked_path(raw_entry, is_platform_repo=is_platform_repo):
             findings.append(
                 CopyrightFinding(
                     check="private-isolation",

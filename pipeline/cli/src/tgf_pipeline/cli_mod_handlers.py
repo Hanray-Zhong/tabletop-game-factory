@@ -88,8 +88,8 @@ def register_mod_subparsers(
 
     p_link = subparsers.add_parser(
         "link-platform",
-        help="Bind private repo/worktree to any local platform checkout via .tgf-repo.local.json "
-        "and .tgf-sdk/",
+        help="Bind private repo/worktree to any local platform checkout via .tgf-repo.local.json, "
+        ".tgf-sdk/, and .agents/{skills,rules}",
     )
     add_common_flags(p_link, False)
     p_link.add_argument(
@@ -196,6 +196,8 @@ def dispatch_link_platform(args: argparse.Namespace, repo_root: Path, emit: Emit
         f"(sdkBuilt={result['sdkBuilt']})",
         f"  localConfig={result['localConfigPath']}",
     ]
+    if result.get("agentLinks"):
+        lines.append(f"  agentLinks={sorted(result['agentLinks'].keys())}")
     if result["registeredModRepoAlias"]:
         lines.append(
             f"  modRepo={result['registeredModRepoAlias']} -> {result['registeredModRepoPath']} "

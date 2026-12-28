@@ -19,262 +19,19 @@ from tgf_pipeline.paths import (
     user_config_file_path,
 )
 from tgf_pipeline.platform_link import link_platform, validate_platform_root
+from tgf_pipeline.private_repo_templates import (
+    FALLBACK_CLAUSE_SCRIPT,
+    PRIVATE_AGENTS_MD,
+    PRIVATE_ESLINT_CONFIG,
+    PRIVATE_GITIGNORE,
+    PRIVATE_PNPM_WORKSPACE_LOCAL,
+    PRIVATE_PNPM_WORKSPACE_REGISTRY,
+    PRIVATE_README_MD,
+    PRIVATE_TSCONFIG_BASE,
+)
 from tgf_pipeline.state.store import atomic_write_text
 
 REPO_NAME_RE = re.compile(r"\A[a-z0-9][a-z0-9._-]{0,62}\Z")
-
-_PRIVATE_GITIGNORE = """# 依赖与构建产物
-node_modules/
-dist/
-.vite/
-.venv/
-__pycache__/
-.pytest_cache/
-.ruff_cache/
-
-# 私有原始素材、本机状态、本机 SDK 链接、打包产物与工作树（严禁提交至 Git）
-inputs/
-data/
-.worktrees/
-.tgf-sdk/
-*.local.*
-*.sqlite
-*.tgp
-*.tgm
-
-# 操作系统与编辑器临时文件
-.DS_Store
-._*
-"""
-
-_PRIVATE_PNPM_WORKSPACE_REGISTRY = """packages:
-  - 'games/*/*'
-"""
-
-_PRIVATE_PNPM_WORKSPACE_LOCAL = """packages:
-  - 'games/*/*'
-overrides:
-  '@factory/core': 'link:.tgf-sdk/core'
-  '@factory/asset-kit': 'link:.tgf-sdk/asset-kit'
-"""
-
-_PRIVATE_TSCONFIG_BASE = """{
-  "compilerOptions": {
-    "target": "ES2022",
-    "module": "ESNext",
-    "moduleResolution": "Bundler",
-    "strict": true,
-    "noUncheckedIndexedAccess": true,
-    "esModuleInterop": true,
-    "skipLibCheck": true,
-    "resolveJsonModule": true,
-    "isolatedModules": true,
-    "forceConsistentCasingInFileNames": true
-  }
-}
-"""
-
-_PRIVATE_AGENTS_MD = """# 私有桌游 Mod 仓库宪章（`private-mod`）
-
-本仓库为独立私有桌游 Monorepo，消费公开平台仓导出的 `@factory/core` 与 `@factory/asset-kit` SDK，
-并由平台确定性 CLI（`tgf-pipeline`）以 `private-mod` 双轨合规模式驱动开发与 `.tgm` 打包。
-
-## 1. `private-mod` 合规红线（必守）
-
-- **允许**：语义化 kebab-case `gameId`、正式中文译名、简明机制描述与贴合主题的程序化占位图。
-- **仍绝对禁止入库（硬拦截）**：任何官方原图/扫描图（`.png/.jpg/.webp/.gif/.tif`）、
-  原始规则书 `.pdf`、官方 3D 模型（`.glb/.gltf/.hdr/.exr`）、音频、
-  私有输入 `inputs/`、`data/`、`*.local.*`、`*.sqlite`，以及打包产物 `*.tgp` / `*.tgm`。
-- 正式官方美术与模型始终留在本机，游玩时通过平台「资源中心」打包 `.tgp` 本地注入。
-
-## 2. 三层解耦与单文件规模
-
-- `games/<game-id>/rules/`：纯 TS 确定性规则引擎（零 React/DOM/`node:fs`/`Math.random()`）。
-- `games/<game-id>/assets/`：13 类 2D/3D `slots.json`、程序化占位与 `mount*SlotPreview`。
-- `games/<game-id>/prototype/`（C1）与 `app/`（C2）：1B 全视口舞台，
-  导出 `mount*` 返回 `{ update, unmount }`。
-- 手工源码文件不得超过 **500 物理行**；默认界面与规则文案统一使用简体中文（`zh-CN`）。
-
-## 3. 标准开发与 `.tgm` 发布流
-
-1. 初始化新游戏：`tgf-pipeline --repo-root . init --profile private-mod --game <slug>`
-   （可附 `--input-dir inputs/<slug>` 登记私有输入映射）；
-2. 阶段 A → 人工审批门 #1 → 阶段 B 规则引擎（100% 条款覆盖 + 千局 Fuzz）→ 阶段 C1 空间原型；
-3. C1 确定性门禁与打包：`tgf-pipeline --repo-root . run-gate --game <slug> --stage C1`
-   （自动串联构建、单测、`pack-mod --prototype-only`、真实货架 `.tgm` E2E 与截图核验）；
-4. 过审批门 #2 后完成阶段 C2 正式应用，
-   打包发布：`tgf-pipeline --repo-root . pack-mod --game <slug> --version 0.2.0`；
-5. 每次验收收口后运行 `tgf-pipeline --repo-root . check-closure --check-github` 验签零残留。
-"""
-
-_PRIVATE_ESLINT_CONFIG = """import tseslint from 'typescript-eslint';
-
-const STATIC_ASSET_EXTENSIONS = [
-  'png', 'jpg', 'jpeg', 'webp', 'gif', 'tif', 'tiff',
-  'pdf', 'glb', 'gltf', 'hdr', 'exr', 'mp3', 'wav', 'ogg', 'tgp', 'tgm',
-];
-const STATIC_ASSET_PATTERNS = STATIC_ASSET_EXTENSIONS.flatMap((ext) => [
-  `*.${ext}`,
-  `**/*.${ext}`,
-  `*.${ext}?*`,
-  `**/*.${ext}?*`,
-]);
-const STATIC_ASSET_RESTRICTION = {
-  group: STATIC_ASSET_PATTERNS,
-  message:
-    '禁止静态导入官方图片/PDF/3D 模型/音频或 .tgp/.tgm 归档；请通过 AssetResolver 运行期注入。',
-};
-
-export default tseslint.config(
-  {
-    ignores: [
-      '**/dist/**',
-      '**/node_modules/**',
-      '**/.venv/**',
-      '.worktrees/**',
-      '.tgf-sdk/**',
-      'data/**',
-      'inputs/**',
-    ],
-  },
-  ...tseslint.configs.recommended,
-  {
-    files: ['games/*/*/**/*.{ts,tsx}'],
-    rules: {
-      'no-restricted-imports': ['error', { patterns: [STATIC_ASSET_RESTRICTION] }],
-    },
-  },
-  {
-    files: ['games/*/rules/**/*.{ts,tsx}'],
-    rules: {
-      'no-restricted-imports': [
-        'error',
-        {
-          paths: [
-            { name: 'react', message: '规则层严禁依赖 react。' },
-            { name: 'react-dom', message: '规则层严禁依赖 react-dom。' },
-            { name: '@factory/asset-manager', message: '规则层严禁依赖 @factory/asset-manager。' },
-            { name: '@factory/portal', message: '规则层严禁依赖 @factory/portal。' },
-          ],
-          patterns: [
-            {
-              group: ['react/*', 'react-dom/*', '@factory/asset-manager/*', '@factory/portal/*'],
-              message: '规则层严禁依赖 UI 或平台门户子路径。',
-            },
-            STATIC_ASSET_RESTRICTION,
-          ],
-        },
-      ],
-    },
-  },
-  {
-    files: ['games/*/app/**/*.{ts,tsx}', 'games/*/prototype/**/*.{ts,tsx}'],
-    rules: {
-      'no-restricted-imports': [
-        'error',
-        {
-          paths: [
-            { name: 'node:fs', message: '应用与原型层严禁导入 node:fs。' },
-            { name: 'node:fs/promises', message: '应用与原型层严禁导入 node:fs/promises。' },
-            { name: 'fs', message: '应用与原型层严禁导入 fs。' },
-          ],
-          patterns: [
-            {
-              group: ['**/rules/kb', '**/rules/kb/*', '**/rules/kb/**', 'games/*/rules/kb/**'],
-              message: '应用与原型层严禁直接导入 rules/kb 文件。',
-            },
-            STATIC_ASSET_RESTRICTION,
-          ],
-        },
-      ],
-    },
-  },
-);
-"""
-
-_PRIVATE_README_MD = """# {repo_name}
-
-私有桌游 Mod 开发仓库（`private-mod` 模式），与公开平台仓配合通过 `.tgm` + `.tgp` 双包运行期装配。
-
-## 快速开始（支持任意目录分离存放，无需与平台仓共用父目录）
-
-1. 将私有规则书与参考素材放入已 `.gitignore` 的 `inputs/<game-id>/`（绝不提交至 Git）。
-2. 在平台仓执行一次 `pnpm --filter @factory/core --filter @factory/asset-kit build`。
-3. 在本仓绑定本机任意位置的平台仓（可加 `--save-user-default`
-   写入 `~/.config/tabletop-game-factory/config.json`）并安装依赖：
-
-```bash
-export TGF_PLATFORM_ROOT=/path/to/your/tabletop-game-factory
-"$TGF_PLATFORM_ROOT/pipeline/cli/.venv/bin/tgf-pipeline" \\
-  --repo-root . link-platform --platform-root "$TGF_PLATFORM_ROOT" --save-user-default
-pnpm install
-```
-
-4. 使用平台 `tgf-pipeline` 驱动开发与打包（自动读取 `TGF_PLATFORM_ROOT` /
-   `.tgf-repo.local.json` / 用户默认配置）：
-
-```bash
-# 初始化游戏（自动读取 .tgf-repo.json 默认 private-mod）
-tgf-pipeline --repo-root . init --game my-game --input-dir inputs/my-game
-
-# 阶段 C1 统一门禁（自动执行构建、单测、pack-mod --prototype-only 与货架实机 E2E）
-tgf-pipeline --repo-root . run-gate --game my-game --stage C1
-
-# 阶段 C2 打包完整游戏 .tgm（自动沿用已绑定的平台仓路径）
-tgf-pipeline --repo-root . pack-mod --game my-game --version 0.2.0
-
-# 任务收口零残留验签（有未清理 Worktree/分支/Open PR 时返回非零退出码）
-tgf-pipeline --repo-root . check-closure --check-github
-```
-"""
-
-_FALLBACK_CLAUSE_SCRIPT = """import fs from 'node:fs';
-import path from 'node:path';
-
-const TEST_FILE_RE = /\\.(ts|tsx|mjs)$/i;
-const CLAUSE_TAG_RE = /\\[([A-Za-z0-9._-]+)\\]/g;
-
-function walk(dirPath) {
-  if (!fs.existsSync(dirPath)) return [];
-  const out = [];
-  for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
-    const full = path.join(dirPath, entry.name);
-    if (entry.isDirectory()) out.push(...walk(full));
-    else if (entry.isFile() && TEST_FILE_RE.test(entry.name)) out.push(full);
-  }
-  return out;
-}
-
-const ids = process.argv.slice(2).filter((a) => a !== '--all');
-if (ids.length === 0) {
-  console.error('[clause-coverage] Usage: node scripts/check-clause-coverage.mjs <game-id>');
-  process.exit(1);
-}
-let ok = true;
-for (const gid of ids) {
-  const rulesDir = path.resolve(process.cwd(), 'games', gid, 'rules');
-  const clausesPath = path.join(rulesDir, 'kb', 'clauses.json');
-  if (!fs.existsSync(clausesPath)) {
-    console.error(`[clause-coverage] Missing ${clausesPath}`);
-    ok = false;
-    continue;
-  }
-  const raw = JSON.parse(fs.readFileSync(clausesPath, 'utf8'));
-  const testable = (raw.clauses ?? []).filter((c) => c && c.testable !== false && c.clauseId);
-  const tagged = new Set();
-  for (const file of walk(path.join(rulesDir, 'tests'))) {
-    const src = fs.readFileSync(file, 'utf8');
-    for (const m of src.matchAll(CLAUSE_TAG_RE)) if (m[1]) tagged.add(m[1]);
-  }
-  const missing = testable.filter((c) => !tagged.has(c.clauseId));
-  console.log(`[clause-coverage] ${gid}: ${testable.length - missing.length}/${testable.length}`);
-  if (missing.length > 0) {
-    console.error(`[clause-coverage] Uncovered: ${missing.map((c) => c.clauseId).join(', ')}`);
-    ok = false;
-  }
-}
-process.exit(ok ? 0 : 1);
-"""
 
 
 def _read_pkg_caret_version(pkg_dir: Path, fallback: str = "^0.1.0") -> str:
@@ -327,7 +84,7 @@ def _load_clause_coverage_script(platform_root: Path | None) -> str:
     for candidate in candidates:
         if candidate.is_file():
             return candidate.read_text(encoding="utf-8")
-    return _FALLBACK_CLAUSE_SCRIPT
+    return FALLBACK_CLAUSE_SCRIPT
 
 
 def _dump_json(payload: dict[str, Any]) -> str:
@@ -401,19 +158,19 @@ def init_private_repo(
     }
 
     workspace_yaml = (
-        _PRIVATE_PNPM_WORKSPACE_LOCAL
+        PRIVATE_PNPM_WORKSPACE_LOCAL
         if platform_root is not None
-        else _PRIVATE_PNPM_WORKSPACE_REGISTRY
+        else PRIVATE_PNPM_WORKSPACE_REGISTRY
     )
     planned: dict[Path, str] = {
-        resolved_target / ".gitignore": _PRIVATE_GITIGNORE,
+        resolved_target / ".gitignore": PRIVATE_GITIGNORE,
         resolved_target / PRIVATE_REPO_CONFIG_FILE: _dump_json(tgf_repo_cfg),
         resolved_target / "pnpm-workspace.yaml": workspace_yaml,
         resolved_target / "package.json": _dump_json(root_pkg),
-        resolved_target / "tsconfig.base.json": _PRIVATE_TSCONFIG_BASE,
-        resolved_target / "eslint.config.mjs": _PRIVATE_ESLINT_CONFIG,
-        resolved_target / "AGENTS.md": _PRIVATE_AGENTS_MD,
-        resolved_target / "README.md": _PRIVATE_README_MD.format(repo_name=final_name),
+        resolved_target / "tsconfig.base.json": PRIVATE_TSCONFIG_BASE,
+        resolved_target / "eslint.config.mjs": PRIVATE_ESLINT_CONFIG,
+        resolved_target / "AGENTS.md": PRIVATE_AGENTS_MD,
+        resolved_target / "README.md": PRIVATE_README_MD.format(repo_name=final_name),
         resolved_target / "scripts" / "check-clause-coverage.mjs": _load_clause_coverage_script(
             platform_root
         ),

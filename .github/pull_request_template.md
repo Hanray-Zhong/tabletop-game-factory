@@ -16,9 +16,11 @@ Closes #
 - [ ] `pnpm build`：
 - [ ] `pnpm typecheck`：
 - [ ] `pnpm lint`（`--max-warnings 0`）：
+- [ ] 文档防漂移检查（`pnpm check:docs`）：
 - [ ] 条款覆盖率（`node scripts/check-clause-coverage.mjs <game-id>`）：
 - [ ] `pnpm test`（Vitest）：
 - [ ] Playwright E2E / `pnpm verify:m1`：
+- [ ] 全量流水线门禁（`pnpm verify:m2`）：
 
 ## 兼容性影响
 
@@ -31,5 +33,6 @@ Closes #
 - **回滚方式**：
 - [ ] 所有改动均在独立 Git Worktree（`.worktrees/<branch-slug>`）开发，主工作区保持干净 `main`
 - [ ] 手工维护源码文件均 ≤ 500 物理行
+- [ ] 已对照 `docs/standards/git-and-issue-workflow.md` §4.5 变更—文档同步矩阵更新受影响文档，且 `pnpm check:docs` 通过
 - [ ] 严格遵守 1A 去主题化红线：零商业桌游/平台名、零官方图片/模型、零 `inputs/` / `data/` / `*.local.*` / `*.sqlite` 泄漏
 - [ ] 已确认无残留本地 `packages/server` 或 `vite` 后台测试进程

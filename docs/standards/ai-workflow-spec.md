@@ -19,7 +19,8 @@
 依据项目根宪章 [AGENTS.md](../../AGENTS.md) 的最高项目级优先级，本仓库将能力明确划分为「工作流自动按需启用」与「严格显式授权启用」两层：
 
 1. **自动按需启用（工作流自治，无需每次点名授权）**：
-   - **6 个本仓流水线内部 Skill**：`raw-asset-intake`、`rulebook-to-spec`、`tabletop-rules-verifier`、`tabletop-interactive-prototype`、`asset-contract-and-mock`、`tabletop-ui-smoke-test`（全流程受 `pipeline/cli/` 状态机、双审批锁与熔断器强约束）；
+   - **7 个本仓流水线内部 Skill**：`tabletop-game-orchestrator`（顶层入口总控与意图分诊）、`raw-asset-intake`、`rulebook-to-spec`、`tabletop-rules-verifier`、`tabletop-interactive-prototype`、`asset-contract-and-mock`、`tabletop-ui-smoke-test`（全流程受 `pipeline/cli/` 状态机、双审批锁与熔断器强约束）；
+   - **新会话意图分诊与口头审批代执行铁律**：纯问答或方案咨询直接答复，禁止强行创建 Issue/Worktree、运行 CLI 或套用全局 `brainstorming`；新游戏或续跑/迭代任务由 `tabletop-game-orchestrator` 自动探测本机已登记私有仓（`list-mod-repos`）、`.worktrees/` 与 `.pipeline-state.json` 并路由至对应阶段 Skill；在 5 处人工触点（阶段 0 确认点 #1/#2、审批门 Gate #1/#2/#3）由用户自然语言口头拍板后，**由 AI 代执行**对应 `tgf-pipeline` 签核命令（`intake-confirm-scope` / `intake-lock-glossary` / `resolve-ambiguity` / `approve-gate1/2/3`），绝不要求用户手敲命令行；
    - **Web/桌游领域白名单全局 Skill（13 项，可选优雅降级）**：若当前运行环境已安装对应全局 Skill，工作流可在命中对应子任务时按需读取，未安装时按仓库规范正常执行；其优先级**严格低于**本仓 `AGENTS.md`、三层解耦、1A 去主题与 `mountApp()` 契约：
      - Web 2D/3D 渲染栈（阶段 C2 按审批门 #1 选型择一加载）：`pixijs-rendering`、`phaser-core`、`threejs-scene-setup`、`threejs-gltf-loading`、`threejs-materials-lighting`；
      - 桌游核心机制与表现体验（阶段 B/C2 按需）：`card-game`、`game-feel`、`game-ui-ux`、`camera-systems`、`performance-optimization`；
@@ -35,7 +36,7 @@
    - 原生 `/swarm` 多代理群协作；
    - 阶段 0 / 阶段 A 可选联网检索补录（见 §3.3 与 §3.5）；
    - 其余一切未列入上述白名单的全局/第三方 Skill（含 `router`、`create-game-assets`、`prototype-fast`、`game-docs`、`save-systems`、`game-jam`、非 Web 引擎技能，以及交互访谈/独立编排类 `using-superpowers`、`brainstorming`、`writing-plans`、`executing-plans`、`subagent-driven-development`、`using-git-worktrees`、`finishing-a-development-branch`），防止打断免打扰流水线、跨引擎误加载或与本仓状态机冲突；
-   - **3 道人工审批门（Gate #1/#2/#3）**、**版本打标与发布（`git tag` / `gh release create`）**，以及**绝对禁止的破坏性操作（`git push --force`、直推 `main`、改写已发布历史、`git reset --hard`）**。
+   - **5 处人工触点（阶段 0 两处确认点 + Gate #1/#2/#3 三道审批门）**、**版本打标与发布（`git tag` / `gh release create`）**，以及**绝对禁止的破坏性操作（`git push --force`、直推 `main`、改写已发布历史、`git reset --hard`）**。
 
 ---
 
@@ -118,7 +119,7 @@
 
 - **防降级与公开仓保护**：`profile` 持久化于 `games/<id>/.pipeline-state.json`（禁止直接手改）。在含 `packages/portal` + `packages/server` 的公开平台仓中，CLI 硬拒绝 `init --profile private-mod` 与 `check-copyright --profile private-mod`，且任何仓库均禁止将已持久化的 `public-1a` 降级为 `private-mod`。
 - **私有游戏 Monorepo 脚手架与双向跨目录解耦（方案 C + `modRepos` 注册表）**：执行 `tgf-pipeline init-private-repo --target <dir> [--platform-root <dir>] [--register-mod-repo]` 可在**任意磁盘路径（无需与平台仓共用父目录）**初始化独立私有仓：Git 跟踪文件（`.tgf-repo.json`、根 `package.json`、`games/<id>/*/package.json`）仅保留标准 SemVer（如 `^0.1.0`），零跨仓相对路径，向前无缝兼容未来 npm/GitHub Packages 发布；本地研发期通过 `tgf-pipeline --repo-root . link-platform [--platform-root <dir>] [--save-user-default] [--alias <name>] [--set-default-mod-repo]` 一键完成双向本机绑定：
-  1. **`module -> factory`**：写入已忽略的 `.tgf-repo.local.json`（工作树自动镜像主仓）并维护 `.tgf-sdk/{core,asset-kit}` 软链供 `pnpm-workspace.yaml` `overrides` 接管；平台定位统一遵循 `--platform-root` > `TGF_PLATFORM_ROOT` > 自身为平台仓 > 仓内/主仓 `.tgf-repo.local.json` > `.tgf-sdk/` > `~/.config/tabletop-game-factory/config.json` > 旧 `.tgf-repo.json` > CLI 安装目录。
+  1. **`module -> factory`**：写入已忽略的 `.tgf-repo.local.json`（工作树自动镜像主仓），维护 `.tgf-sdk/{core,asset-kit}` 软链供 `pnpm-workspace.yaml` `overrides` 接管，并同步维护已忽略的 `.agents/skills` 与 `.agents/rules` 软链（私有仓零复制继承平台 Skill 与规则，零副本漂移）；平台定位统一遵循 `--platform-root` > `TGF_PLATFORM_ROOT` > 自身为平台仓 > 仓内/主仓 `.tgf-repo.local.json` > `.tgf-sdk/` > `~/.config/tabletop-game-factory/config.json` > 旧 `.tgf-repo.json` > CLI 安装目录。
   2. **`factory -> module`（由平台仓冷启动主导工作流）**：`link-platform` 默认将该私有仓的主仓根目录（自动规整 `.worktrees/<slug>`）登记到永不入库的用户级 `~/.config/tabletop-game-factory/config.json`（`TGF_USER_CONFIG_PATH`）`modRepos` 与 `defaultModRepo`；在公开平台仓主导流水线时，通过 `tgf-pipeline list-mod-repos` 发现本机已登记私有仓及活跃工作树，并使用 `tgf-pipeline --mod-repo <alias|default> [--worktree <slug>] ...` 或在 `run_workflow` 参数传入 `mod_repo` / `worktree` 直接操作目标私有仓，无需记忆或硬编码物理绝对路径。
 - **`.tgm` 一键打包与双重验证**：执行 `uv run --project pipeline/cli tgf-pipeline pack-mod --game <id> [--prototype-only] [--version <semver>]` 时，CLI 依次校验审批锁（C1 须过 Gate #1，完整 `app.mjs` 须过 Gate #2）、运行合规检查、调用 `scripts/pack-mod.mjs` 打包并扫描 `server/rules.mjs` 静态安全红线，再由 Python 侧独立复核 ZIP 路径、SHA-256、Profile 一致性与零二进制媒体，最终产出至已忽略的 `data/mods/<gameId>-v<version>.tgm`。
 
