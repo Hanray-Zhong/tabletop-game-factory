@@ -25,6 +25,7 @@ from tgf_pipeline.intake.validator import (
     render_completeness_markdown,
     validate_intake,
 )
+from tgf_pipeline.main import cli_main
 from tgf_pipeline.schemas.intake import (
     CompletenessItem,
     CompletenessReport,
@@ -1023,5 +1024,163 @@ def test_validate_checks_entity_provenance_and_untranslated_locked_terms(tmp_pat
     assert res_ok["errors"] == []
     assert res_ok["summary"]["localizedEntityCount"] == 1
     assert res_ok["summary"]["unwaivedL0Count"] == 0
+
+
+def _run_cli_json(
+    capsys: pytest.CaptureFixture[str], argv: list[str]
+) -> tuple[int, dict[str, object]]:
+    rc = cli_main([*argv, "--json"])
+    captured = capsys.readouterr()
+    raw = captured.out.strip() or captured.err.strip()
+    return rc, json.loads(raw)
+
+
+def test_cli_intake_full_lifecycle_and_rejects_symlink(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    source_dir = tmp_path / "raw-mod"
+    output_dir = tmp_path / "external-intake-out"
+    _build_workshop_fixture(source_dir)
+
+    rc_scan, scan_data = _run_cli_json(
+        capsys,
+        ["intake-scan", "--source", str(source_dir), "--output", str(output_dir)],
+    )
+    assert rc_scan == 0
+    assert scan_data["sourceKind"] == "workshop_mod"
+    docs = scan_data["documents"]
+    assert isinstance(docs, list)
+    pamphlet_doc = next(d for d in docs if d["title"] == "Mystery Pamphlet")
+
+    rc_scope, scope_data = _run_cli_json(
+        capsys,
+        [
+            "intake-confirm-scope",
+            "--output",
+            str(output_dir),
+            "--modules",
+            "shared,base-campaign",
+            "--doc-role",
+            f"{pamphlet_doc['docId']}=quickstart",
+        ],
+    )
+    assert rc_scope == 0
+    assert scope_data["scopeConfirmed"] is True
+    assert scope_data["selectedModules"] == ["shared", "base-campaign"]
+    assert scope_data["documentRoles"][pamphlet_doc["docId"]] == "quickstart"
+
+    rc_symlink = cli_main(
+        [
+            "intake-materialize",
+            "--output",
+            str(output_dir),
+            "--copy-mode",
+            "symlink",
+            "--json",
+        ]
+    )
+    capsys.readouterr()
+    assert rc_symlink != 0
+
+    rc_mat, mat_data = _run_cli_json(
+        capsys,
+        [
+            "intake-materialize",
+            "--output",
+            str(output_dir),
+            "--copy-mode",
+            "copy",
+        ],
+    )
+    assert rc_mat == 0
+    assert mat_data["effectiveCopyMode"] == "copy"
+    manifest = IntakeManifest.model_validate_json(
+        (output_dir / "intake-manifest.json").read_text(encoding="utf-8")
+    )
+
+    report = CompletenessReport(
+        sourceName=manifest.sourceName,
+        summary="发现 1 项核心数值卡缺失。",
+        items=[
+            CompletenessItem(
+                itemId="L0-01",
+                level="L0",
+                category="card_deck",
+                expected="12 张核心事件卡",
+                actual="11 张核心事件卡",
+                status="missing",
+            )
+        ],
+    )
+    _write_json_model(output_dir / "completeness-report.json", report)
+    _write_glossary(output_dir, source_name=manifest.sourceName)
+
+    rc_comp_blocked, comp_blocked = _run_cli_json(
+        capsys,
+        ["intake-record-completeness", "--output", str(output_dir)],
+    )
+    assert rc_comp_blocked == 1
+    assert comp_blocked["blocked"] is True
+    assert comp_blocked["unwaivedL0Count"] == 1
+
+    rc_comp, comp_data = _run_cli_json(
+        capsys,
+        [
+            "intake-record-completeness",
+            "--output",
+            str(output_dir),
+            "--waive-l0",
+            "L0-01=规则附录已完整覆盖数值",
+        ],
+    )
+    assert rc_comp == 0
+    assert comp_data["completenessRecorded"] is True
+    assert comp_data["waivedL0Count"] == 1
+    assert comp_data["blocked"] is False
+
+    rc_lock, lock_data = _run_cli_json(
+        capsys,
+        ["intake-lock-glossary", "--output", str(output_dir)],
+    )
+    assert rc_lock == 0
+    assert lock_data["glossaryLocked"] is True
+    glossary_hash = str(lock_data["glossaryHash"])
+    _write_catalog(output_dir, manifest, glossary_hash)
+
+    rc_val, val_data = _run_cli_json(
+        capsys,
+        ["intake-validate", "--output", str(output_dir)],
+    )
+    assert rc_val == 0
+    assert val_data["passed"] is True
+    assert val_data["errors"] == []
+
+    # Tamper glossary after lock -> intake-validate emits JSON to stdout and returns 1
+    glossary_path = output_dir / "glossary.json"
+    tampered = json.loads(glossary_path.read_text(encoding="utf-8"))
+    tampered["entries"][0]["zh"] = "操作点数"
+    glossary_path.write_text(
+        json.dumps(tampered, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+    rc_fail = cli_main(["intake-validate", "--output", str(output_dir), "--json"])
+    captured_fail = capsys.readouterr()
+    assert rc_fail == 1
+    fail_data = json.loads(captured_fail.out)
+    assert fail_data["passed"] is False
+    assert any("glossaryHash" in err for err in fail_data["errors"])
+
+    # intake-scan without --output resolves <repo_root>/inputs/<slug>
+    fake_repo = tmp_path / "fake-repo"
+    fake_repo.mkdir()
+    (fake_repo / "pnpm-workspace.yaml").write_text("packages: []\n", encoding="utf-8")
+    (fake_repo / "AGENTS.md").write_text("# Fake Repo\n", encoding="utf-8")
+    rc_default_out, default_scan = _run_cli_json(
+        capsys,
+        ["intake-scan", "--repo-root", str(fake_repo), "--source", str(source_dir)],
+    )
+    assert rc_default_out == 0
+    expected_out = (fake_repo / "inputs" / "raw-mod").resolve()
+    assert Path(str(default_scan["outputDir"])).resolve() == expected_out
+    assert (expected_out / "meta" / "intake-scan.json").is_file()
 
 

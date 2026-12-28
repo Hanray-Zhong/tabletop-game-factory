@@ -21,6 +21,11 @@ from tgf_pipeline.cli_handlers import (
     dispatch_workflow_command,
     register_workflow_subparsers,
 )
+from tgf_pipeline.cli_intake_handlers import (
+    INTAKE_COMMANDS,
+    dispatch_intake_command,
+    register_intake_subparsers,
+)
 from tgf_pipeline.cli_mod_handlers import (
     dispatch_init_private_repo,
     dispatch_link_platform,
@@ -175,18 +180,16 @@ def _build_parser() -> argparse.ArgumentParser:
     p_reset.add_argument("--game", required=True, help="Target gameId (UUID or kebab-case)")
     p_reset.add_argument("--reason", required=True, help="Manual justification for resetting halt")
 
-    register_workflow_subparsers(
-        subparsers,
-        lambda p, is_root: _add_common_flags(p, is_root=is_root),
-    )
-    register_mod_subparsers(
-        subparsers,
-        lambda p, is_root: _add_common_flags(p, is_root=is_root),
-    )
-    register_closure_subparsers(
-        subparsers,
-        lambda p, is_root: _add_common_flags(p, is_root=is_root),
-    )
+    def _add_flags(p: argparse.ArgumentParser, is_root: bool) -> None:
+        _add_common_flags(p, is_root=is_root)
+
+    for register_fn in (
+        register_workflow_subparsers,
+        register_mod_subparsers,
+        register_closure_subparsers,
+        register_intake_subparsers,
+    ):
+        register_fn(subparsers, _add_flags)
 
     return parser
 
@@ -286,6 +289,12 @@ def _dispatch(args: argparse.Namespace) -> int:
     if args.command == "init-private-repo":
         _reject_repo_targeting_flags(args)
         return dispatch_init_private_repo(
+            args,
+            lambda payload, is_json, lines: _emit(payload, as_json=is_json, plain_lines=lines),
+        )
+
+    if args.command in INTAKE_COMMANDS:
+        return dispatch_intake_command(
             args,
             lambda payload, is_json, lines: _emit(payload, as_json=is_json, plain_lines=lines),
         )
