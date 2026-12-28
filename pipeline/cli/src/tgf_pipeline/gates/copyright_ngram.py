@@ -166,42 +166,51 @@ def build_input_ngram_index(inputs_dir: Path) -> NgramIndex:
     if not inputs_dir.is_dir():
         return NgramIndex(frozenset(), frozenset(), ())
 
+    from tgf_pipeline.phase_a.intake_bridge import collect_intake_ngram_sources
+
+    resolved_root = inputs_dir.resolve()
+    manifest_sources = collect_intake_ngram_sources(resolved_root)
+    if manifest_sources is not None:
+        candidate_files = manifest_sources
+    else:
+        candidate_files = []
+        for dirpath, dirnames, filenames in os.walk(resolved_root):
+            dirnames[:] = sorted(
+                d
+                for d in dirnames
+                if d not in SKIPPED_SCAN_DIRS
+                and not d.startswith("._")
+                and not (Path(dirpath) / d).is_symlink()
+            )
+            for fname in sorted(filenames):
+                if fname.startswith("._"):
+                    continue
+                full = Path(dirpath) / fname
+                if full.is_symlink() or not full.is_file():
+                    continue
+                if full.suffix.lower() not in INPUT_TEXT_EXTENSIONS:
+                    continue
+                candidate_files.append(full)
+
     cjk_set: set[str] = set()
     latin_set: set[str] = set()
     sources: list[str] = []
+    for full in candidate_files:
+        text = _extract_file_text(full)
+        sources.append(full.relative_to(resolved_root).as_posix())
 
-    resolved_root = inputs_dir.resolve()
-    for dirpath, dirnames, filenames in os.walk(resolved_root):
-        dirnames[:] = sorted(
-            d
-            for d in dirnames
-            if d not in SKIPPED_SCAN_DIRS
-            and not d.startswith("._")
-            and not (Path(dirpath) / d).is_symlink()
-        )
-        for fname in sorted(filenames):
-            if fname.startswith("._"):
-                continue
-            full = Path(dirpath) / fname
-            if full.is_symlink() or not full.is_file():
-                continue
-            if full.suffix.lower() not in INPUT_TEXT_EXTENSIONS:
-                continue
-            text = _extract_file_text(full)
-            sources.append(full.relative_to(resolved_root).as_posix())
+        for run in extract_cjk_runs_with_lines(text):
+            chars = "".join(ch for ch, _ in run)
+            for idx in range(len(chars) - CJK_SHINGLE_LEN + 1):
+                cjk_set.add(chars[idx : idx + CJK_SHINGLE_LEN])
 
-            for run in extract_cjk_runs_with_lines(text):
-                chars = "".join(ch for ch, _ in run)
-                for idx in range(len(chars) - CJK_SHINGLE_LEN + 1):
-                    cjk_set.add(chars[idx : idx + CJK_SHINGLE_LEN])
-
-            for run in extract_latin_runs_with_lines(text):
-                words = [word for word, _ in run]
-                for idx in range(len(words) - LATIN_SHINGLE_LEN + 1):
-                    window = words[idx : idx + LATIN_SHINGLE_LEN]
-                    alpha_count = sum(1 for w in window if _ASCII_LETTER_RE.search(w))
-                    if alpha_count >= MIN_LATIN_ALPHA_WORDS:
-                        latin_set.add(" ".join(window))
+        for run in extract_latin_runs_with_lines(text):
+            words = [word for word, _ in run]
+            for idx in range(len(words) - LATIN_SHINGLE_LEN + 1):
+                window = words[idx : idx + LATIN_SHINGLE_LEN]
+                alpha_count = sum(1 for w in window if _ASCII_LETTER_RE.search(w))
+                if alpha_count >= MIN_LATIN_ALPHA_WORDS:
+                    latin_set.add(" ".join(window))
 
     return NgramIndex(
         cjk_shingles=frozenset(cjk_set),
