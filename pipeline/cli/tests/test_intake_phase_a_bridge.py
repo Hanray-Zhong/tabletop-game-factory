@@ -648,3 +648,77 @@ def test_manifest_path_traversal_and_symlink_guards(tmp_path: Path) -> None:
     symlink_ngram = collect_intake_ngram_sources(intake_out)
     assert symlink_ngram is not None
     assert outside_pdf.resolve() not in [p.resolve() for p in symlink_ngram]
+
+    # 3. Traversal narrativeDocuments[].materializedPath and slicedDecks[].sheetPath MUST NOT
+    #    be echoed into prepared/manifest.json or readiness output
+    clean_root = tmp_path / "narr-traversal"
+    clean_repo = _make_repo(clean_root)
+    clean_intake = _build_stage0_workshop_intake(clean_root)
+    clean_mp = clean_intake / "intake-manifest.json"
+    clean_raw = json.loads(clean_mp.read_text(encoding="utf-8"))
+    clean_raw["narrativeDocuments"][0]["materializedPath"] = "../outside.pdf"
+    clean_raw["slicedDecks"][0]["sheetPath"] = "../../evil.png"
+    clean_mp.write_text(json.dumps(clean_raw, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    r_out = check_readiness(input_dir=clean_intake, repo_root=clean_repo)
+    assert r_out["narrativeDocuments"][0]["path"] is None
+    assert "../../evil.png" not in r_out["l1Assets"]["spriteSheetGroups"][0]["files"]
+
+    gid2 = generate_game_uuid()
+    register_local_game(clean_repo, gid2, clean_intake)
+    p2 = GamePaths(clean_repo, gid2)
+    prep_out = prepare_inputs(p2, dpi=72)
+    assert prep_out["narrativeDocuments"][0]["path"] is None
+    manifest_text = (p2.work_dir / "prepared" / "manifest.json").read_text(encoding="utf-8")
+    assert "../outside.pdf" not in manifest_text
+    assert "../../evil.png" not in manifest_text
+
+    # When both sheetPath and cellsDir fail _resolve, readiness emits files=[] and cellsDir=None
+    clean_raw["slicedDecks"][0]["cellsDir"] = "../../evil-dir"
+    clean_mp.write_text(json.dumps(clean_raw, indent=2, ensure_ascii=False), encoding="utf-8")
+    r_bad_deck = check_readiness(input_dir=clean_intake, repo_root=clean_repo)
+    assert r_bad_deck["verdict"] == "BLOCKED"
+    assert r_bad_deck["l1Assets"]["spriteSheetGroups"][0]["cellsDir"] is None
+    assert r_bad_deck["l1Assets"]["spriteSheetGroups"][0]["files"] == []
+
+
+def test_orphan_localized_catalog_without_locked_glossary_is_blocked(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path)
+    intake_out = _build_stage0_workshop_intake(tmp_path)
+    manifest_obj = load_intake_manifest(intake_out)
+    assert manifest_obj is not None
+    first_card_id = manifest_obj.slicedDecks[0].cards[0].intakeAssetId
+
+    # Write localized-catalog.json WITHOUT glossary.json and with glossaryLocked=False
+    assert not (intake_out / "glossary.json").exists()
+    orphan_catalog = LocalizedCatalog(
+        sourceName="Synthetic Expedition Module",
+        glossaryHash="sha256:" + "0" * 64,
+        ruleSummaries=[
+            LocalizedRuleSummary(
+                sectionId="SEC-01",
+                titleZh="基础流程",
+                summaryZh="玩家每回合执行探索动作。",
+            )
+        ],
+        entities=[
+            LocalizedEntityEntry(
+                intakeAssetId=first_card_id,
+                deckId=manifest_obj.slicedDecks[0].deckId,
+                nameEn="Scout",
+                nameZh="斥候",
+                entityType="card",
+                rulesTextZh="查看相邻板块。",
+            )
+        ],
+    )
+    (intake_out / "localized-catalog.json").write_text(
+        orphan_catalog.model_dump_json(indent=2) + "\n", encoding="utf-8"
+    )
+
+    report = check_readiness(input_dir=intake_out, repo_root=repo)
+    assert report["ready"] is False
+    assert report["verdict"] == "BLOCKED"
+    assert report["stage0Locks"]["glossaryValid"] is False
+    assert any("localized-catalog.json" in msg for msg in report["missingL0"])
+

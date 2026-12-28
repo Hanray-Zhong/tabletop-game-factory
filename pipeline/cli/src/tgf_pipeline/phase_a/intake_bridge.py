@@ -108,9 +108,17 @@ def _check_locks(
         gloss_ok = False
         _fail(f"glossary.json {gerr or '未锁定或已被篡改'}", "intake-lock-glossary")
     cdoc, _, cerr = _load(root, "localized-catalog.json", sc.LocalizedCatalog, opt=True)
-    if cerr or (cdoc and state and state.glossaryHash and cdoc.glossaryHash != state.glossaryHash):
+    if cerr or (
+        cdoc and (
+            not state or not state.glossaryLocked or not state.glossaryHash
+            or gres is None or cdoc.glossaryHash != state.glossaryHash
+        )
+    ):
         gloss_ok = False
-        errs.append(f"localized-catalog.json 校验失败：{cerr or 'glossaryHash 不一致'}")
+        _fail(
+            f"localized-catalog.json 校验失败：{cerr or '缺少匹配的已锁定 glossary.json'}",
+            "intake-lock-glossary",
+        )
     comp, _, rerr = _load(root, "completeness-report.json", sc.CompletenessReport, opt=True)
     if rerr:
         errs.append(f"completeness-report.json 校验失败：{rerr}")
@@ -152,8 +160,11 @@ def _inspect_decks(
                        rows=d.rows, cellAspectRatio=d.cellAspectRatio, cellsDir=rel_fn(cdir),
                        sampleCells=samps, reusedFromIntake=True)
         else:
+            safe_sheet = d.sheetPath if sp is not None else None
+            safe_cdir = d.cellsDir if cdir is not None else None
+            files = [safe_sheet] if safe_sheet else ([safe_cdir] if safe_cdir else [])
             row.update(sheetCount=1, representativeSize=[sw, sh], grid=f"{d.cols}x{d.rows}",
-                       cellsDir=d.cellsDir, files=[d.sheetPath or d.cellsDir])
+                       cellsDir=safe_cdir, files=files)
         items.append(row)
     return items, total, errs
 
@@ -240,8 +251,13 @@ def evaluate_intake_readiness(
         f"uv run --project pipeline/cli tgf-pipeline prepare-inputs --game {game_id}" if game_id
         else f"uv run --project pipeline/cli tgf-pipeline init --input-dir {display_dir}")
     l2 = list(manifest.ignoredL2Files)
-    narr = [_doc_meta(d, d.materializedPath, skippedForPhaseARender=True)
-            for d in manifest.narrativeDocuments]
+    narr = [
+        _doc_meta(
+            d, d.materializedPath if _resolve(root, d.materializedPath)[0] else None,
+            skippedForPhaseARender=True,
+        )
+        for d in manifest.narrativeDocuments
+    ]
     return dict(
         gameId=game_id, inputDir=display_dir, ready=ready, verdict=verdict, intakeManifest=True,
         l0Checks=l0, missingL0=missing_l0, warnings=warnings, webSearchRecommended=web_rec,
@@ -296,8 +312,13 @@ def prepare_from_intake_manifest(
             ref_imgs.append(dict(intakeAssetId=a.intakeAssetId, category=a.category, path=_rel(ap),
                                  fileName=ap.name, width=w, height=h,
                                  aspectRatio=round(w / h, 4) if h else 0.0))
-    narr = [_doc_meta(d, _rel(np) if (np := _resolve(root, d.materializedPath)[0]) else
-                      d.materializedPath, rendered=False) for d in manifest.narrativeDocuments]
+    narr = [
+        _doc_meta(
+            d, _rel(np) if (np := _resolve(root, d.materializedPath)[0]) else None,
+            rendered=False,
+        )
+        for d in manifest.narrativeDocuments
+    ]
     gp, catp = _resolve(root, "glossary.json")[0], _resolve(root, "localized-catalog.json")[0]
     pt_p, cs_p = prep_dir / "pages-text.json", prep_dir / "components-summary.json"
     prep._write_json_atomic(pt_p, dict(gameId=paths.game_id, schemaVersion=1,
