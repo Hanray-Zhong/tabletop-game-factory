@@ -673,3 +673,58 @@ def test_confirm_scope_validation_and_order_independent_hash(tmp_path: Path) -> 
     with pytest.raises(ValueError, match="Unsupported copy_mode"):
         materialize_intake(output_dir, copy_mode="symlink")  # type: ignore[arg-type]
 
+
+def test_materialize_rejects_parent_traversal_in_tampered_scan_report(tmp_path: Path) -> None:
+    outside_secret = tmp_path / "outside_secret.png"
+    write_synthetic_png(outside_secret, 128, 128, color=(220, 20, 20))
+
+    source_dir = tmp_path / "fallback-raw"
+    output_dir = tmp_path / "intake-traversal-out"
+    write_synthetic_pdf(source_dir / "Core_Rulebook.pdf", ["Core Rulebook setup rules."])
+    write_synthetic_png(source_dir / "board.png", 256, 256, color=(40, 80, 120))
+
+    scan_raw_directory(source_dir, output_dir)
+    confirm_intake_scope(output_dir, modules=["all"])
+
+    # Tamper meta/intake-scan.json with a relative parent traversal path escaping source_dir
+    scan_file = output_dir / "meta" / "intake-scan.json"
+    scan_data = json.loads(scan_file.read_text(encoding="utf-8"))
+    scan_data["looseAssets"][0]["sourceRelPath"] = "../outside_secret.png"
+    scan_file.write_text(json.dumps(scan_data, indent=2), encoding="utf-8")
+
+    manifest = materialize_intake(output_dir, copy_mode="copy")
+    assert manifest.assets == []
+    assert any("../outside_secret.png" in w for w in manifest.warnings)
+    assert not any(
+        p.is_file() and p.read_bytes() == outside_secret.read_bytes()
+        for p in output_dir.rglob("*")
+    )
+
+
+def test_materialize_fallback_explicit_grid_override_does_not_reuse_stale_card_ids(
+    tmp_path: Path,
+) -> None:
+    source_dir = tmp_path / "fallback-grid-override"
+    output_dir = tmp_path / "intake-grid-override-out"
+    write_synthetic_pdf(source_dir / "Core_Rulebook.pdf", ["Core Rulebook rules."])
+    # Two identical 900x840 sheets -> auto scan infers 3x2 (cardIds 100..105 / 200..205)
+    _write_card_sheet_png(source_dir / "cards" / "sheet_a.png", 3, 2, seed_offset=0)
+    _write_card_sheet_png(source_dir / "cards" / "sheet_b.png", 3, 2, seed_offset=10)
+
+    scan_report, _ = scan_raw_directory(source_dir, output_dir)
+    assert len(scan_report.decks) == 2
+    assert all(d.numWidth == 3 and d.numHeight == 2 for d in scan_report.decks)
+    assert all(c.cardId is not None for d in scan_report.decks for c in d.cards)
+
+    confirm_intake_scope(output_dir, modules=["all"])
+
+    # Override with a different grid (2x2) -> must NOT reuse stale 3x2 cardIds
+    manifest = materialize_intake(output_dir, copy_mode="copy", sheet_grid=(2, 2))
+    assert len(manifest.slicedDecks) == 2
+    for deck in manifest.slicedDecks:
+        assert (deck.cols, deck.rows) == (2, 2)
+        assert deck.gridSource == "explicit"
+        assert deck.nonBlankCells == 4
+        assert all(c.cardId is None for c in deck.cards)
+
+

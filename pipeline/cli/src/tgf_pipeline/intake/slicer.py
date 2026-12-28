@@ -60,9 +60,20 @@ class IntakePlacer:
     def safe_source(self, rel_posix: str | None) -> Path | None:
         if not rel_posix:
             return None
-        candidate = self.source_dir / rel_posix
+        rel_path = Path(rel_posix)
+        if rel_path.is_absolute() or ".." in rel_path.parts:
+            self.warnings.append(
+                f"Skipped unsafe traversal source during materialization: {rel_posix}"
+            )
+            return None
+        candidate = self.source_dir / rel_path
         if fsu.has_symlink_component(self.source_dir, candidate):
             self.warnings.append(f"Skipped symlink source during materialization: {rel_posix}")
+            return None
+        if not candidate.resolve().is_relative_to(self.source_dir):
+            self.warnings.append(
+                f"Skipped out-of-root source during materialization: {rel_posix}"
+            )
             return None
         if not candidate.is_file():
             self.warnings.append(f"Missing source file during materialization: {rel_posix}")
@@ -299,7 +310,11 @@ class IntakePlacer:
                         grid_source=grid_src,
                         rel_fn=self.rel,
                     )
-                    prior = {(c.row, c.col): c for c in (prev_d.cards if prev_d else [])}
+                    same_grid = (
+                        prev_d is not None
+                        and (prev_d.numWidth, prev_d.numHeight) == (grp.cols, grp.rows)
+                    )
+                    prior = {(c.row, c.col): c for c in (prev_d.cards if same_grid else [])}
                     cards: list[sc.IntakeSlicedCardEntry] = []
                     for cf in sorted(cells_dir.glob("r*_c*.png")):
                         if m := _CELL_FILE_RE.fullmatch(cf.name):
