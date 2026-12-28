@@ -18,7 +18,24 @@ from tgf_pipeline.intake.materialize import (
     materialize_intake,
 )
 from tgf_pipeline.intake.tts_parser import normalize_mod_url_stem
-from tgf_pipeline.schemas.intake import IntakeManifest, IntakeState
+from tgf_pipeline.intake.validator import (
+    compute_file_sha256,
+    lock_glossary,
+    record_completeness,
+    render_completeness_markdown,
+    validate_intake,
+)
+from tgf_pipeline.schemas.intake import (
+    CompletenessItem,
+    CompletenessReport,
+    GlossaryEntry,
+    GlossaryFile,
+    IntakeManifest,
+    IntakeState,
+    LocalizedCatalog,
+    LocalizedEntityEntry,
+    LocalizedRuleSummary,
+)
 
 
 def _write_card_sheet_png(
@@ -726,5 +743,285 @@ def test_materialize_fallback_explicit_grid_override_does_not_reuse_stale_card_i
         assert deck.gridSource == "explicit"
         assert deck.nonBlankCells == 4
         assert all(c.cardId is None for c in deck.cards)
+
+
+def _prepare_materialized_intake(tmp_path: Path) -> tuple[Path, IntakeManifest]:
+    source_dir = tmp_path / "raw-mod"
+    output_dir = tmp_path / "intake-out"
+    _build_workshop_fixture(source_dir)
+    scan_raw_directory(source_dir, output_dir)
+    confirm_intake_scope(output_dir, modules=["shared", "base-campaign"])
+    manifest = materialize_intake(output_dir, copy_mode="copy")
+    return output_dir, manifest
+
+
+def _write_json_model(path: Path, model: object) -> None:
+    payload = model.model_dump(mode="json")  # type: ignore[attr-defined]
+    path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def _write_glossary(output_dir: Path, *, source_name: str) -> None:
+    glossary = GlossaryFile(
+        sourceName=source_name,
+        entries=[
+            GlossaryEntry(
+                canonicalEn="Action Point",
+                zh="行动点",
+                category="resource",
+                aliasesEn=["AP"],
+                allowEnglishInZh=False,
+                locked=False,
+            ),
+            GlossaryEntry(
+                canonicalEn="Strike",
+                zh="重击",
+                category="action",
+                aliasesEn=["Power Strike"],
+                allowEnglishInZh=False,
+                locked=False,
+            ),
+            GlossaryEntry(
+                canonicalEn="HP",
+                zh="生命值",
+                category="stat",
+                allowEnglishInZh=True,
+                locked=False,
+            ),
+        ],
+    )
+    _write_json_model(output_dir / "glossary.json", glossary)
+
+
+def _write_catalog(
+    output_dir: Path,
+    manifest: IntakeManifest,
+    glossary_hash: str,
+    *,
+    asset_id: str | None = None,
+    rules_text_zh: str = "消耗1点行动点造成2点伤害，恢复2点HP。",
+    summary_zh: str = "玩家每回合分配行动点执行重击或防御，查看MAP图例规划路线。",
+) -> None:
+    first_card = manifest.slicedDecks[0].cards[0]
+    chosen_id = asset_id or first_card.intakeAssetId
+    catalog = LocalizedCatalog(
+        sourceName=manifest.sourceName,
+        glossaryHash=glossary_hash,
+        ruleSummaries=[
+            LocalizedRuleSummary(
+                sectionId="turn-flow",
+                titleZh="回合流程",
+                summaryZh=summary_zh,
+                sourceDocId=manifest.coreDocuments[0].docId if manifest.coreDocuments else None,
+            )
+        ],
+        entities=[
+            LocalizedEntityEntry(
+                intakeAssetId=chosen_id,
+                deckId=manifest.slicedDecks[0].deckId,
+                nameEn="Strike",
+                nameZh="重击",
+                entityType="action_card",
+                rulesTextZh=rules_text_zh,
+                stats={"damage": 2},
+                copyCount=first_card.copyCount,
+            )
+        ],
+        narrativeIndexNotes=["探索日志按场景编号延迟查阅。"],
+    )
+    _write_json_model(output_dir / "localized-catalog.json", catalog)
+
+
+def test_completeness_blocks_unwaived_l0_and_allows_explicit_waiver(tmp_path: Path) -> None:
+    output_dir, manifest = _prepare_materialized_intake(tmp_path)
+    report = CompletenessReport(
+        sourceName=manifest.sourceName,
+        summary="发现 1 项核心数值卡缺失与 1 项 3D 模型降级。",
+        items=[
+            CompletenessItem(
+                itemId="L0-01",
+                level="L0",
+                category="card_deck",
+                expected="12 张核心事件卡",
+                actual="11 张核心事件卡",
+                status="missing",
+                notes="缺少编号 12 事件卡正面图",
+            ),
+            CompletenessItem(
+                itemId="L0-02",
+                level="L0",
+                category="rulebook",
+                expected="核心规则书",
+                actual="核心规则书（文本层完整）",
+                status="present",
+            ),
+            CompletenessItem(
+                itemId="L1-01",
+                level="L1",
+                category="model_3d",
+                expected="地形模型",
+                actual="legacy .unity3d（可降级为 2D 指示物）",
+                status="degraded",
+            ),
+        ],
+    )
+    _write_json_model(output_dir / "completeness-report.json", report)
+    _write_glossary(output_dir, source_name=manifest.sourceName)
+    lock_result = lock_glossary(output_dir)
+    _write_catalog(output_dir, manifest, lock_result["glossaryHash"])
+
+    # Without waiver -> completeness-report.md rendered, unwaivedL0Count == 1, validate blocked
+    rec_blocked = record_completeness(output_dir)
+    md_path = output_dir / "completeness-report.md"
+    assert md_path.is_file()
+    md_text = md_path.read_text(encoding="utf-8")
+    assert "L0-01" in md_text and "L1-01" in md_text
+    assert rec_blocked["unwaivedL0Count"] == 1
+    assert rec_blocked["blocked"] is True
+
+    res_blocked = validate_intake(output_dir)
+    assert res_blocked["passed"] is False
+    assert any("L0-01" in err for err in res_blocked["errors"])
+
+    # Invalid waivers rejected
+    with pytest.raises(ValueError, match="L0"):
+        record_completeness(output_dir, waive_l0=[("L1-01", "非 L0 项不应豁免")])
+    with pytest.raises(ValueError, match="理由"):
+        record_completeness(output_dir, waive_l0=[("L0-01", "   ")])
+
+    # Explicit L0 waiver clears blocker and records warning
+    rec_waived = record_completeness(
+        output_dir, waive_l0=[("L0-01", "规则附录已完整覆盖数值")]
+    )
+    assert rec_waived["unwaivedL0Count"] == 0
+    assert rec_waived["waivedL0Count"] == 1
+    assert rec_waived["blocked"] is False
+    assert "规则附录已完整覆盖数值" in md_path.read_text(encoding="utf-8")
+
+    state = IntakeState.model_validate_json(
+        (output_dir / "meta" / "intake-state.json").read_text(encoding="utf-8")
+    )
+    assert state.completenessRecorded is True
+    assert len(state.waivedL0) == 1
+    assert state.waivedL0[0].itemId == "L0-01"
+    assert render_completeness_markdown(report, state.waivedL0).startswith("# ")
+
+    res_passed = validate_intake(output_dir)
+    assert res_passed["passed"] is True
+    assert res_passed["errors"] == []
+    assert any("L0-01" in w and "规则附录已完整覆盖数值" in w for w in res_passed["warnings"])
+
+
+def test_validate_blocks_stale_scope_or_tampered_glossary_hash(tmp_path: Path) -> None:
+    output_dir, manifest = _prepare_materialized_intake(tmp_path)
+    report = CompletenessReport(
+        sourceName=manifest.sourceName,
+        summary="核心配件完整。",
+        items=[
+            CompletenessItem(
+                itemId="L0-01",
+                level="L0",
+                category="rulebook",
+                expected="核心规则书",
+                actual="核心规则书",
+                status="present",
+            )
+        ],
+    )
+    _write_json_model(output_dir / "completeness-report.json", report)
+    record_completeness(output_dir)
+
+    _write_glossary(output_dir, source_name=manifest.sourceName)
+    lock_res = lock_glossary(output_dir)
+    glossary_path = output_dir / "glossary.json"
+    assert lock_res["glossaryLocked"] is True
+    assert lock_res["glossaryHash"] == compute_file_sha256(glossary_path)
+
+    # Verify CRLF -> LF hash normalization equivalence
+    crlf_copy = tmp_path / "glossary_crlf.json"
+    crlf_copy.write_bytes(glossary_path.read_bytes().replace(b"\n", b"\r\n"))
+    assert compute_file_sha256(crlf_copy) == lock_res["glossaryHash"]
+
+    _write_catalog(output_dir, manifest, lock_res["glossaryHash"])
+    assert validate_intake(output_dir)["passed"] is True
+
+    # Tamper glossary.json after lock -> glossaryHash drift error with repair command
+    tampered = json.loads(glossary_path.read_text(encoding="utf-8"))
+    tampered["entries"][0]["zh"] = "操作点数"
+    glossary_path.write_text(
+        json.dumps(tampered, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+
+    res_tampered = validate_intake(output_dir)
+    assert res_tampered["passed"] is False
+    assert any(
+        "glossaryHash" in err and "intake-lock-glossary" in err
+        for err in res_tampered["errors"]
+    )
+
+    # Re-lock glossary and refresh catalog glossaryHash -> passes again
+    relocked = lock_glossary(output_dir)
+    _write_catalog(output_dir, manifest, relocked["glossaryHash"])
+    assert validate_intake(output_dir)["passed"] is True
+
+    # Re-confirm scope changing modules without re-running materialize -> stale scopeHash error
+    confirm_intake_scope(output_dir, modules=["all"])
+    res_stale = validate_intake(output_dir)
+    assert res_stale["passed"] is False
+    assert any(
+        "scopeHash" in err and "intake-materialize" in err
+        for err in res_stale["errors"]
+    )
+
+
+def test_validate_checks_entity_provenance_and_untranslated_locked_terms(tmp_path: Path) -> None:
+    output_dir, manifest = _prepare_materialized_intake(tmp_path)
+    report = CompletenessReport(
+        sourceName=manifest.sourceName,
+        summary="核心配件完整。",
+        items=[
+            CompletenessItem(
+                itemId="L0-01",
+                level="L0",
+                category="rulebook",
+                expected="核心规则书",
+                actual="核心规则书",
+                status="present",
+            )
+        ],
+    )
+    _write_json_model(output_dir / "completeness-report.json", report)
+    record_completeness(output_dir)
+    _write_glossary(output_dir, source_name=manifest.sourceName)
+    lock_res = lock_glossary(output_dir)
+    g_hash = lock_res["glossaryHash"]
+
+    # Missing intakeAssetId provenance -> error
+    _write_catalog(output_dir, manifest, g_hash, asset_id="nonexistent-card-999")
+    res_missing_id = validate_intake(output_dir)
+    assert res_missing_id["passed"] is False
+    assert any("nonexistent-card-999" in err for err in res_missing_id["errors"])
+
+    # Untranslated locked English canonical term & alias embedded in Chinese text -> error
+    _write_catalog(
+        output_dir,
+        manifest,
+        g_hash,
+        rules_text_zh="消耗1点Action Point并立即执行Strike。",
+        summary_zh="每回合恢复2点AP并检查路线。",
+    )
+    res_untranslated = validate_intake(output_dir)
+    assert res_untranslated["passed"] is False
+    joined_errors = "\n".join(res_untranslated["errors"])
+    assert "Action Point" in joined_errors
+    assert "Strike" in joined_errors
+    assert "AP" in joined_errors
+
+    # Fully compliant catalog (HP allowed via allowEnglishInZh=True, MAP does not false-match AP)
+    _write_catalog(output_dir, manifest, g_hash)
+    res_ok = validate_intake(output_dir)
+    assert res_ok["passed"] is True
+    assert res_ok["errors"] == []
+    assert res_ok["summary"]["localizedEntityCount"] == 1
+    assert res_ok["summary"]["unwaivedL0Count"] == 0
 
 
