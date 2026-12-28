@@ -96,30 +96,47 @@ def _detect_profile(repo_root: Path, game_id: str, workflow_args: dict[str, Any]
     return "public-1a"
 
 
+def _format_narrative_docs(narrative_docs: list[dict[str, Any]]) -> str:
+    return "\n".join(
+        f"- `{doc.get('docId', '')}`（role=`{doc.get('role', 'narrative_book')}`, "
+        f"title=`{doc.get('title', '')}`, pageCount={doc.get('pageCount', 0)}, "
+        f"rendered={doc.get('rendered', False)}）"
+        for doc in narrative_docs
+    )
+
+
 def _stage0_guidance_block(
     manifest: dict[str, Any], repo_root: Path | None, profile: str
 ) -> str:
     glossary_rel = manifest.get("glossaryPath")
     catalog_rel = manifest.get("localizedCatalogPath")
-    if not glossary_rel and not catalog_rel:
+    narrative_docs: list[dict[str, Any]] = list(manifest.get("narrativeDocuments") or [])
+    if not glossary_rel and not catalog_rel and not narrative_docs:
         return ""
-    lines = ["\n阶段 0 中文化与术语契约参考（自动检测到 Stage 0 产物）："]
-    if isinstance(glossary_rel, str) and glossary_rel:
-        lines.append(f"- 锁定术语表：`{_fmt_repo_path(repo_root, glossary_rel)}`")
-    if isinstance(catalog_rel, str) and catalog_rel:
-        lines.append(f"- 中文化目录：`{_fmt_repo_path(repo_root, catalog_rel)}`")
-    if profile == "private-mod":
+    lines = ["\n阶段 0 产物参考（自动检测到 Stage 0 桥接信息）："]
+    if glossary_rel or catalog_rel:
+        if isinstance(glossary_rel, str) and glossary_rel:
+            lines.append(f"- 锁定术语表：`{_fmt_repo_path(repo_root, glossary_rel)}`")
+        if isinstance(catalog_rel, str) and catalog_rel:
+            lines.append(f"- 中文化目录：`{_fmt_repo_path(repo_root, catalog_rel)}`")
+        if profile == "private-mod":
+            lines.append(
+                "- 当前合规档位为 `private-mod`：直接复用锁定术语表中的正式中文译名与"
+                "中文化目录中的规则机制/卡牌参数，保持全套译名一致并保留 `StringResolver` 键结构；"
+                "仍严禁将任何官方图片、PDF 或 3D 模型写入可入库目录。"
+            )
+        else:
+            lines.append(
+                "- 当前合规档位为 `public-1a`：将锁定术语表中的官方英文词与中文译名全部归入 "
+                "`deThemeMap` / `deThemeMappings`（防止泄露），公共字段仅写去主题化中性中文与 "
+                "`{{KEY}}` 占位；可借助中文化目录提取机制与数值，严禁在公共字段保留原版专有名词。"
+            )
+    if narrative_docs:
         lines.append(
-            "- 当前合规档位为 `private-mod`：直接复用锁定术语表中的正式中文译名与"
-            "中文化目录中的规则机制/卡牌参数，保持全套译名一致并保留 `StringResolver` 键结构；"
-            "仍严禁将任何官方图片、PDF 或 3D 模型写入可入库目录。"
+            "- 以下叙事/剧本/战役类文档已由阶段 0 刻意跳过逐页渲染（`rendered=False`），"
+            "**不得误报为缺失规则书**，仅在必要时作索引参考："
         )
-    else:
-        lines.append(
-            "- 当前合规档位为 `public-1a`：将锁定术语表中的官方英文词与中文译名全部归入 "
-            "`deThemeMap` / `deThemeMappings`（防止泄露），公共字段仅写去主题化中性中文与 "
-            "`{{KEY}}` 占位；可借助中文化目录提取机制与数值，严禁在公共字段保留原版专有名词。"
-        )
+        lines.append(_format_narrative_docs(narrative_docs))
     return "\n".join(lines) + "\n"
 
 
@@ -138,6 +155,12 @@ def _build_chunk_prompt(
     )
     repo_line = f"目标仓库根目录：`{repo_root}`\n" if repo_root is not None else ""
     stage0_block = _stage0_guidance_block(manifest, repo_root, profile)
+    compliance_tail = (
+        "当前为 `private-mod` 档位：允许复用锁定术语表中的正式中文译名，但仍严禁照搬原书长句、"
+        "严禁将官方媒体入库，且严禁修改 `games/` 下任何文件。"
+        if profile == "private-mod"
+        else "严禁在公共字段中保留任何原版专有名词或照搬原书长句；严禁修改 `games/` 下任何文件。"
+    )
     return (
         f"你是阶段 A 第 {chunk['chunkIndex']} 分片规则提取专员（gameId=`{game_id}`）。\n"
         f"{repo_line}负责页码范围：全局第 {chunk['startPage']}–{chunk['endPage']} 页"
@@ -155,7 +178,7 @@ def _build_chunk_prompt(
         "   - `deThemeMappings`: 本分片出现的商业原词 -> 中性 `{{KEY}}` 映射及禁词；\n"
         "   - `defaultStrings`: 本分片用到的全部 `{{KEY}}` 简体中文默认文本。\n"
         "4. 完成后调用 `finish` 工具返回结构化摘要。\n"
-        "严禁在公共字段中保留任何原版专有名词或照搬原书长句；严禁修改 `games/` 下任何文件。"
+        f"{compliance_tail}"
     )
 
 
@@ -224,6 +247,12 @@ def _build_merge_prompt(
         )
         or "- (无 3D 模型)"
     )
+    narrative_docs: list[dict[str, Any]] = list(manifest.get("narrativeDocuments") or [])
+    narrative_list = (
+        _format_narrative_docs(narrative_docs)
+        if narrative_docs
+        else "- (无未拆页叙事/剧本/战役文档)"
+    )
     repo_line = f"目标仓库根目录：`{repo_root}`\n" if repo_root is not None else ""
     stage0_block = _stage0_guidance_block(manifest, repo_root, profile)
     draft_target = _fmt_repo_path(repo_root, draft_rel)
@@ -234,6 +263,8 @@ def _build_merge_prompt(
         f"以及 {len(sheet_paths)} 份卡表图集分片：\n{sheet_list}\n\n"
         f"独立视觉参考图：\n{ref_list}\n\n"
         f"3D 模型清单（如有）：\n{model_list}\n\n"
+        f"未拆页叙事/剧本/战役文档（阶段 0 已刻意跳过逐页渲染，不得误报为缺失规则书）：\n"
+        f"{narrative_list}\n\n"
         "对照 `.agents/skills/rulebook-to-spec/references/phase-a-draft-schema.md` 契约，"
         f"合并生成唯一强类型草案 `{draft_target}`（`PhaseADraftBundle`）：\n"
         "1. 去重并统一 `clauseId`、`ambiguityId`、`slotId` 与 `{{KEY}}` 命名空间；\n"

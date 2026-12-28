@@ -42,7 +42,7 @@ description: 流水线阶段 A 自动启用（遵循 AGENTS.md 与 ai-workflow-s
   uv run --project pipeline/cli tgf-pipeline prepare-inputs --game <game-id>
   ```
   - 若卡表图集网格需显式指定，附加 `--sheet-grid <列>x<行>`（如 `--sheet-grid 6x3`）。
-- [ ] 使用 `read_file` 查看 `data/pipeline/<game-id>/prepared/manifest.json`、`components-summary.json` 与 `pages-text.json`，记录 `totalPages`、`totalSpriteSheetCells`、`orchestrationHint` 与 `chunkPlan`。
+- [ ] 使用 `read_file` 查看 `data/pipeline/<game-id>/prepared/manifest.json`、`components-summary.json` 与 `pages-text.json`，记录 `totalPages`、`totalSpriteSheetCells`、`orchestrationHint`、`chunkPlan`，以及阶段 0 透传的 `narrativeDocuments`（已刻意跳过逐页渲染，不得误报为缺失规则书）、`glossaryPath` 与 `localizedCatalogPath`。
 
 ### Step 2：多模态页图/卡面阅读与可选联网补录
 - [ ] **轻中体量（`orchestrationHint === "sequential"`，即页数 `< 16` 且无卡表图集）**：在当前会话直接用 `read_file` 逐页读取 `data/pipeline/<uuid>/prepared/pages/*.png` 与 `referenceImages`，提取全部规则机制、边界条件、配件列表、版图热区与歧义点。

@@ -1250,6 +1250,15 @@ def test_phase_a_parallel_extract_injects_stage0_profile_guidance(
         "componentsSummaryPath": f"data/pipeline/{paths.game_id}/prepared/components-summary.json",
         "glossaryPath": "inputs/sample/glossary.json",
         "localizedCatalogPath": "inputs/sample/localized-catalog.json",
+        "narrativeDocuments": [
+            {
+                "docId": "doc-narr-01",
+                "role": "narrative_book",
+                "title": "Campaign Chronicle",
+                "pageCount": 64,
+                "rendered": False,
+            }
+        ],
         "referenceImages": [],
         "models3d": [],
         "chunkPlan": [
@@ -1285,6 +1294,12 @@ def test_phase_a_parallel_extract_injects_stage0_profile_guidance(
         assert "inputs/sample/localized-catalog.json" in text
         assert "deThemeMap" in text
         assert "public-1a" in text
+        assert "doc-narr-01" in text
+        assert "narrative_book" in text
+        assert "Campaign Chronicle" in text
+        assert "rendered=False" in text
+        assert "不得误报" in text
+    assert "严禁在公共字段中保留任何原版专有名词" in chunk_pub
 
     chunk_priv = ns_a["_build_chunk_prompt"](
         paths.game_id, manifest["chunkPlan"][0], manifest, "c1.json", profile="private-mod"
@@ -1303,6 +1318,39 @@ def test_phase_a_parallel_extract_injects_stage0_profile_guidance(
         assert "inputs/sample/glossary.json" in text
         assert "inputs/sample/localized-catalog.json" in text
         assert "private-mod" in text
+        assert "doc-narr-01" in text
+        assert "rendered=False" in text
+        assert "不得误报" in text
+    # private-mod chunk tail MUST NOT contradict glossary reuse guidance
+    assert "严禁在公共字段中保留任何原版专有名词" not in chunk_priv
+    assert "允许复用锁定术语表中的正式中文译名" in chunk_priv
+    assert "严禁照搬原书长句" in chunk_priv
+    assert "严禁修改 `games/`" in chunk_priv
+
+    # Narrative-only manifest (no glossaryPath / localizedCatalogPath) still surfaces guidance
+    narr_only_manifest = {
+        **manifest,
+        "glossaryPath": None,
+        "localizedCatalogPath": None,
+    }
+    for text in (
+        ns_a["_build_chunk_prompt"](
+            paths.game_id, narr_only_manifest["chunkPlan"][0], narr_only_manifest, "c1.json"
+        ),
+        ns_a["_build_sheet_batch_prompt"](
+            paths.game_id,
+            {"batchIndex": 1, "sheets": narr_only_manifest["spriteSheets"], "totalCells": 4},
+            narr_only_manifest,
+            "s1.json",
+        ),
+        ns_a["_build_merge_prompt"](
+            paths.game_id, narr_only_manifest, ["c1.json"], ["s1.json"], "draft.json"
+        ),
+    ):
+        assert "doc-narr-01" in text
+        assert "narrative_book" in text
+        assert "rendered=False" in text
+        assert "不得误报" in text
 
     # End-to-end main() reads profile from games/<id>/.pipeline-state.json automatically
     prepared_dir = paths.work_dir / "prepared"
