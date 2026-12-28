@@ -19,7 +19,7 @@
 依据项目根宪章 [AGENTS.md](../../AGENTS.md) 的最高项目级优先级，本仓库将能力明确划分为「工作流自动按需启用」与「严格显式授权启用」两层：
 
 1. **自动按需启用（工作流自治，无需每次点名授权）**：
-   - **5 个本仓流水线内部 Skill**：`rulebook-to-spec`、`tabletop-rules-verifier`、`tabletop-interactive-prototype`、`asset-contract-and-mock`、`tabletop-ui-smoke-test`（全流程受 `pipeline/cli/` 状态机、双审批锁与熔断器强约束）；
+   - **6 个本仓流水线内部 Skill**：`raw-asset-intake`、`rulebook-to-spec`、`tabletop-rules-verifier`、`tabletop-interactive-prototype`、`asset-contract-and-mock`、`tabletop-ui-smoke-test`（全流程受 `pipeline/cli/` 状态机、双审批锁与熔断器强约束）；
    - **Web/桌游领域白名单全局 Skill（13 项，可选优雅降级）**：若当前运行环境已安装对应全局 Skill，工作流可在命中对应子任务时按需读取，未安装时按仓库规范正常执行；其优先级**严格低于**本仓 `AGENTS.md`、三层解耦、1A 去主题与 `mountApp()` 契约：
      - Web 2D/3D 渲染栈（阶段 C2 按审批门 #1 选型择一加载）：`pixijs-rendering`、`phaser-core`、`threejs-scene-setup`、`threejs-gltf-loading`、`threejs-materials-lighting`；
      - 桌游核心机制与表现体验（阶段 B/C2 按需）：`card-game`、`game-feel`、`game-ui-ux`、`camera-systems`、`performance-optimization`；
@@ -33,7 +33,7 @@
 2. **严格默认禁用 / 严守人工边界（仅用户显式授权或绝对禁止）**：
    - `/browser`（内置浏览器子代理）与项目 Skill [browser-playtest](../../.agents/skills/browser-playtest/SKILL.md)；
    - 原生 `/swarm` 多代理群协作；
-   - 阶段 A 可选联网检索补录（见 §3.3）；
+   - 阶段 0 / 阶段 A 可选联网检索补录（见 §3.3 与 §3.5）；
    - 其余一切未列入上述白名单的全局/第三方 Skill（含 `router`、`create-game-assets`、`prototype-fast`、`game-docs`、`save-systems`、`game-jam`、非 Web 引擎技能，以及交互访谈/独立编排类 `using-superpowers`、`brainstorming`、`writing-plans`、`executing-plans`、`subagent-driven-development`、`using-git-worktrees`、`finishing-a-development-branch`），防止打断免打扰流水线、跨引擎误加载或与本仓状态机冲突；
    - **3 道人工审批门（Gate #1/#2/#3）**、**版本打标与发布（`git tag` / `gh release create`）**，以及**绝对禁止的破坏性操作（`git push --force`、直推 `main`、改写已发布历史、`git reset --hard`）**。
 
@@ -69,7 +69,8 @@
 
 | 阶段 | 输入源 | 强制产出物 | 自动化门禁 | 人工门禁 |
 | :--- | :--- | :--- | :--- | :--- |
-| **阶段 A：多源解析与选型** | 私有输入目录（经 `data/pipeline/game-registry.local.json` 映射至 UUID `gameId`，兼容 `rulebook/components/reference` 与实机 `rule-book/assets` 目录布局） | 去主题化 `rules/kb/{clauses,ambiguities,public-summary}.json`、`assets/slots.json`、本地私有 `de-theme-map.local.json` / `index.local.sqlite` / `web-research.local.json`（可选）、`approval/phase-a-review.md`（含状态机图、缺失配件清单、歧义清单、联网补录核验清单、**渲染框架选型推荐**与复杂度评估） | `check-readiness` L0/L1/L2 预检、JSON Schema 校验、1A 去主题查重、配件完整性交叉核对 | **🚧 审批门 #1（必填）**：裁决歧义、复核联网补录（如有）、补录缺失配件、确认渲染框架选型，CLI 写 `gate1Hash` 锁 |
+| **阶段 0：原始资源采集与中文化** | 原始桌面模拟模组（`Workshop/*.json` + 本地缓存）或通用原始桌游目录 | `inputs/<slug>/` 下私有 `meta/intake-{scan,state}.json`、`intake-manifest.json`、规范化 `rulebook/`/`components/`/`assets/`（含已切单卡）、`completeness-report.{json,md}`、`glossary.json` 与 `localized-catalog.json` | `intake-scan` → `intake-materialize` → `intake-record-completeness` → `intake-lock-glossary` → `intake-validate`（5 重门禁：范围锁、L0 完整性、术语锁、资产溯源、锁词零漏译） | **轻量确认点 #1**（模块范围/PDF 角色/联网授权）与 **轻量确认点 #2**（术语表锁词） |
+| **阶段 A：多源解析与选型** | 私有输入目录（经 `data/pipeline/game-registry.local.json` 映射至 UUID `gameId`，自动优先桥接阶段 0 `intake-manifest.json`，同时兼容 `rulebook/components/reference` 与实机 `rule-book/assets` 目录布局） | 去主题化 `rules/kb/{clauses,ambiguities,public-summary}.json`、`assets/slots.json`、本地私有 `de-theme-map.local.json` / `index.local.sqlite` / `web-research.local.json`（可选）、`approval/phase-a-review.md`（含状态机图、缺失配件清单、歧义清单、联网补录核验清单、**渲染框架选型推荐**与复杂度评估） | `check-readiness` L0/L1/L2 预检、JSON Schema 校验、1A 去主题查重、配件完整性交叉核对 | **🚧 审批门 #1（必填）**：裁决歧义、复核联网补录（如有）、补录缺失配件、确认渲染框架选型，CLI 写 `gate1Hash` 锁 |
 | **阶段 B：规则引擎与全量验证** | 审批锁 #1 + `rules/kb/` | `games/<id>/rules/src/` + `rules/tests/` | `build` + `typecheck` + `lint` + 条款 100% 覆盖 + 1,000 局 Fuzz 零失败 + Replay 确定性 + 版权/文本相似度查重 | 全自动闭环（仅熔断时升级人工） |
 | **阶段 C1：空间灰盒桌游原型** | 已过门禁的 `rules/` | `games/<id>/prototype/`（挂载 `/prototype/:gameId`；**必须是单屏零滚动、可直观游玩的空间灰盒桌游桌面**，禁止退化为网页表单或无样式裸按钮，支持单机 Bot、视角切换、拖拽/点选高亮空间落位、独立详尽规则弹窗、**同步内置固定流程高亮锁定式全流程交互教程**、`playtest-scenarios`、浮层调试抽屉与 Replay/诊断包导出） | 原型组件单测（含教程脚本全步骤引擎校验）+ `run-gate --stage C1`（`private-mod` 仓自动串联 `pack-mod --prototype-only` + 真实货架 `.tgm` Playwright E2E 与 `c1-screenshots/` ≥ 4 张非空截图校验）+ **`/browser` 教程交互实机检查与缺陷迭代闭环（获授权时产出并过 `validate-browser-playtest` 绑定 `prototypeHash` 与截图 SHA-256 的 `c1-browser-playtest.json`）** + **原生多模态截图自审与独立只读 Verifier `PASS`** + 里程碑提交 | **🚧 审批门 #2（必填）**：人工在 `http://127.0.0.1:3001/prototype/:gameId` 实操（含跟随交互教程与查阅多态截图 / 显式授权 `/browser`）确认规则手感与空间布局，CLI 验签 `c1-browser-playtest.json`（存在或传 `--require-browser-playtest` 时硬拦截过期/篡改证据）并写 `gate2Hash` 锁 |
 | **阶段 C2：1B 独立正式游戏** | 审批锁 #2 + `rules/` + `assets/slots.json` | 占位渲染器 + 3 套合成 Mock `.tgp` + 独立全视口 `games/<id>/app/`（按选定渲染栈实现 `mountApp` 返回 `{ update, unmount }`，完整承接**固定流程交互式教程**并支持 `playtest-scenarios` 与 `diagnostics-bundle.json` 导出） | 全仓 `build` + `typecheck` + `lint` + 版权查重 + Playwright 全链路（依 `browser-playtest-spec.md` 7 大场景族覆盖 `guided-tutorial` 教程闭环、`?scenario=` 快进、全视口零滚动、双模式/残缺/篡改/卸载、联机隐藏信息隔离与重连、前后端 `data/logs/` 零报错）+ **`/browser` 教程与全流程实机闭环（获授权时必跑）** + **Antigravity 原生多模态反网页表单视觉验收**（CLI 绑定 `appHash` 与截图校验 `visual-review.json`） | 全自动闭环（仅熔断时升级人工） |
@@ -121,6 +122,15 @@
   2. **`factory -> module`（由平台仓冷启动主导工作流）**：`link-platform` 默认将该私有仓的主仓根目录（自动规整 `.worktrees/<slug>`）登记到永不入库的用户级 `~/.config/tabletop-game-factory/config.json`（`TGF_USER_CONFIG_PATH`）`modRepos` 与 `defaultModRepo`；在公开平台仓主导流水线时，通过 `tgf-pipeline list-mod-repos` 发现本机已登记私有仓及活跃工作树，并使用 `tgf-pipeline --mod-repo <alias|default> [--worktree <slug>] ...` 或在 `run_workflow` 参数传入 `mod_repo` / `worktree` 直接操作目标私有仓，无需记忆或硬编码物理绝对路径。
 - **`.tgm` 一键打包与双重验证**：执行 `uv run --project pipeline/cli tgf-pipeline pack-mod --game <id> [--prototype-only] [--version <semver>]` 时，CLI 依次校验审批锁（C1 须过 Gate #1，完整 `app.mjs` 须过 Gate #2）、运行合规检查、调用 `scripts/pack-mod.mjs` 打包并扫描 `server/rules.mjs` 静态安全红线，再由 Python 侧独立复核 ZIP 路径、SHA-256、Profile 一致性与零二进制媒体，最终产出至已忽略的 `data/mods/<gameId>-v<version>.tgm`。
 
+### 3.5 阶段 0：原始桌游资源采集、完整性核验与锁定术语汉化
+
+面对混杂多模块、多份 PDF（含叙事/剧本大书）与整张卡表图集的原始桌游目录，流水线在阶段 A 前置提供自动启用的 [raw-asset-intake](../../.agents/skills/raw-asset-intake/SKILL.md) 阶段 0 工作流，所有产物严格隔离于已忽略的 `inputs/<slug>/`：
+
+1. **扫描与确认点 #1**：执行 `tgf-pipeline intake-scan --source <raw-dir>` 识别桌面模拟模组（`Workshop/*.json` + 缓存资源）或通用目录，产出模块清单与 PDF 角色分类；经用户确认模块范围、PDF 角色与本会话是否授权联网（默认关闭）后，执行 `intake-confirm-scope` 与 `intake-materialize`（默认 `hardlink`、跨盘降级 `copy`，自动切分牌组单卡，隔离叙事/剧本 PDF 不进入阶段 A 拆页）。
+2. **完整性核验与 L0 豁免**：交叉比对本地清单（及已获授权时的社区配件表）生成 `completeness-report.json`，由 `intake-record-completeness` 渲染 `completeness-report.md`；任何未豁免 `L0` 缺失均阻断进入下游，仅允许补齐或人工附理由 `--waive-l0`。
+3. **术语锁词（确认点 #2）与并行汉化**：经用户审定 `glossary.json` 后执行 `intake-lock-glossary` 固化 `glossaryHash`；核心规则 `>= 16` 页或待汉化实体 `>= 40` 项时调用 `run_workflow` 执行 `intake_localize.py` 分片并行汉化并生成 `localized-catalog.json`，最后经 `intake-validate` 校验 5 重硬门禁。
+4. **无缝桥接阶段 A**：`check-readiness`、`prepare-inputs` 与 `check-copyright` 自动识别 `intake-manifest.json`，零重复切卡、跳过叙事 PDF 渲染并按合规档位消费 `glossary.json` 与 `localized-catalog.json`（`private-mod` 直接复用锁定中文译名与机制；`public-1a` 将官方中英原词全量写入 `deThemeMap` 防泄露、公共字段仅写中性中文 `{{KEY}}`）。
+
 ---
 
 ## 4. 状态机、双审批锁与硬熔断规范
@@ -151,7 +161,7 @@
 1. **Antigravity 原生多模态驱动 + Python CLI 确定性 `prepare/ingest/validate` 契约（零外部 API Key）**：`pipeline/cli/`（Python 3.13 + `uv`）负责确定性预处理与强门禁（`prepare-inputs` PDF 拆页与文本提取、SQLite FTS5 索引构建、Pydantic 契约校验、1A 版权与 n-gram 文本查重、`prepare-visual-review` / `validate-visual-review` 截图绑定校验、统一 `run-gate` 与熔断器）；规则书多模态页图解析与 C2 截图视觉评审由 Antigravity 会话 / `run_workflow` 子代理按专属 Skill 直接读图产出强类型 JSON 交由 CLI 入库验收，同时保留未来零重构外接 `google-genai` / `google-adk` 的无状态扩展口。
 2. **标准编码与动态并发（默认无人值守引擎）**：
    - 平台建设与有序强耦合任务：采用 `Subagent-driven`（每任务独立实现子代理 + 独立审阅子代理 + 终审单波修复）；
-   - M2 桌游生产与审批门打回后的迭代整改：CLI 根据规则与槽位规模自动判别——轻中体量顺序执行；中大型复杂桌游（如页数 ≥ 16、含卡表图集、卡牌/实体 ≥ 30 或独立交互模块 ≥ 5）在阶段 A/B/C1/C2 及审批门反馈迭代阶段（`mode="iterate"`）自动使用 Antigravity `run_workflow`（`parallel()` + `pipeline()`，原生通过 `.tgf-repo.json` 兼容 `private-mod` 独立仓）按卡组/子模块分片并发，并由独立只读 `research` Verifier（C1/C2 同步看图复审）收口验收。严禁因用户提出小改反馈而脱离 `run_workflow` + `run-gate` 退回手工脚本硬改。
+   - M2 桌游生产与审批门打回后的迭代整改：CLI 根据规则与槽位规模自动判别——轻中体量顺序执行；中大型复杂桌游（如阶段 0 核心规则 `>= 16` 页或待汉化实体 `>= 40` 项，以及阶段 A/B/C1/C2 页数 `>= 16`、含卡表图集、卡牌/实体 `>= 30` 或独立交互模块 `>= 5`）自动使用 Antigravity `run_workflow`（`intake_localize.py` / `phase_a_parallel_extract.py` / `phase_b_c_parallel_build.py`，通过 `parallel()` + `pipeline()` 原生兼容 `private-mod` 独立仓）分片并发，并由独立只读 `research` Verifier（C1/C2 同步看图复审）收口验收。严禁因用户提出小改反馈而脱离 `run_workflow` + `run-gate` 退回手工脚本硬改。
 3. **重火力协作模式（原生 `/swarm` — 仅人工显式授权启用）**：
    - 阶段 A CLI 在 `approval/phase-a-review.md` 中对超大型复杂桌游给出启用建议；
    - 严禁模型静默自启 `/swarm`，仅在用户显式输入 `/swarm` 或点名授权专属调度 Skill 时启用；

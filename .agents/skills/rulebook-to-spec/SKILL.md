@@ -12,6 +12,7 @@ description: 流水线阶段 A 自动启用（遵循 AGENTS.md 与 ai-workflow-s
 
 ## 核心依据
 
+- 前置原始资源采集：[raw-asset-intake](../raw-asset-intake/SKILL.md)（若输入为未整理的桌面模拟模组或混杂原始文件夹，先走阶段 0）
 - 流水线与 1A 规范：[ai-workflow-spec.md](../../../docs/standards/ai-workflow-spec.md)、[pipeline/AGENTS.md](../../../pipeline/AGENTS.md)
 - 渲染栈选型矩阵：[game-presentation-spec.md](../../../docs/standards/game-presentation-spec.md) §2
 - 草案契约参考：[phase-a-draft-schema.md](./references/phase-a-draft-schema.md)
@@ -25,7 +26,8 @@ description: 流水线阶段 A 自动启用（遵循 AGENTS.md 与 ai-workflow-s
 - [ ] 在创建 Worktree 前，先将 1A 脱敏主追踪 Issue 正文写入当前会话 `scratch/` 临时文件，再通过 `gh issue create --body-file <path>` 落地（标签 `type:new-game,status:ai-in-progress`，含五阶段 Checklist；严禁内联含反引号的 `--body "..."`，严禁泄露原版商业名或 `inputs/` 路径），并可按阶段拆建子 Issue 通过 `gh api .../issues/<parent>/sub_issues` 绑定父子层级。
 - [ ] 从干净 `main` 创建独立 Worktree（如 `git worktree add .worktrees/game-<uuid8> -b game/<uuid8> main`），严禁在主工作区直接改动。
 
-### Step 1：L0/L1/L2 预检、合规档位初始化与确定性输入预处理
+### Step 1：阶段 0 衔接、L0/L1/L2 预检、合规档位初始化与确定性输入预处理
+- [ ] **阶段 0 衔接（按需）**：若原始目录尚未规范化，先按 [raw-asset-intake](../raw-asset-intake/SKILL.md) 完成 `intake-scan` → `intake-confirm-scope` → `intake-materialize` → `intake-record-completeness` → `intake-lock-glossary` → `intake-validate`；阶段 A 的 `check-readiness` 与 `prepare-inputs` 会自动检测 `intake-manifest.json`，跳过叙事 PDF 拆页、零重复切卡复用单卡图，并在 `prepared/manifest.json` 注入 `glossaryPath` 与 `localizedCatalogPath`。
 - [ ] 先对私有输入目录执行只读完备度检查（验证 L0 规则文本与卡牌/实体数据齐备；L1 缺失自动降级占位；L2 封面/缩略图自动跳过）：
   ```bash
   uv run --project pipeline/cli tgf-pipeline check-readiness --input-dir <private-input-dir>
@@ -44,6 +46,9 @@ description: 流水线阶段 A 自动启用（遵循 AGENTS.md 与 ai-workflow-s
 
 ### Step 2：多模态页图/卡面阅读与可选联网补录
 - [ ] **轻中体量（`orchestrationHint === "sequential"`，即页数 `< 16` 且无卡表图集）**：在当前会话直接用 `read_file` 逐页读取 `data/pipeline/<uuid>/prepared/pages/*.png` 与 `referenceImages`，提取全部规则机制、边界条件、配件列表、版图热区与歧义点。
+- [ ] **阶段 0 产物双档位消费**：当 `prepared/manifest.json` 含 `glossaryPath` 与 `localizedCatalogPath` 时（`phase_a_parallel_extract.py` 自动注入以下指引）：
+  - `private-mod`：直接复用锁定 `glossary.json` 的正式中文译名与 `localized-catalog.json` 机制数据，保持术语统一并保留 `StringResolver` 键结构；
+  - `public-1a`：将 `glossary.json` 中全部官方英文词与中文译名归入 `deThemeMap` 防泄露，仅借 `localized-catalog.json` 辅助提取机制数值，公共字段严禁保留任何原版专有名词。
 - [ ] **中大型/含卡表图集（`orchestrationHint === "run_workflow_parallel"`，即页数 `>= 16` 或存在 `spriteSheets`）**：通过 `run_workflow` 工具执行 [phase_a_parallel_extract.py](../../../pipeline/antigravity/workflows/phase_a_parallel_extract.py)（务必传入与 Worktree 一致的 `Cwd` 与 `repo_root`），按 `manifest["chunkPlan"]` 与 `manifest["spriteSheets"]` 分片派发 `flash` 级子代理并行读图提取，再由高推理档汇总去主题合并。
 - [ ] **可选联网检索补录（默认关闭）**：仅当用户在当前会话**显式授权联网搜索**时，才可针对官方 FAQ/勘误、规则边界或缺失配件表执行最小检索；严禁下载官方图片/模型或照搬原句；将每条联网结论按 `webResearchNotes` 写入草案（`neutralSummary` 严禁含 URL 与商业专有名词；`query`/`url` 由 CLI 隔离落盘至 `data/pipeline/<uuid>/web-research.local.json`）。
 

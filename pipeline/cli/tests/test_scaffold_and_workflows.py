@@ -954,3 +954,371 @@ def test_run_workflow_templates_match_real_antigravity_primitives(
         priv_wt.resolve() / "data/pipeline/demo-mod/c1-screenshots/01-open.png"
     ).as_posix()
     assert expected_shot in iter_visual["prompt"]
+
+
+def test_intake_localize_workflow_sharding_and_dry_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, _ = _make_repo(tmp_path)
+    output_dir = repo / "inputs" / "sample-intake"
+    (output_dir / "meta").mkdir(parents=True, exist_ok=True)
+
+    intake_manifest: dict[str, Any] = {
+        "schemaVersion": 1,
+        "sourceKind": "workshop_mod",
+        "sourceName": "sample-intake",
+        "selectedModules": ["core"],
+        "scopeHash": "sha256:scope123",
+        "requestedCopyMode": "hardlink",
+        "effectiveCopyMode": "hardlink",
+        "coreDocuments": [
+            {
+                "docId": "doc-core-01",
+                "title": "Core Rules",
+                "sourceRelPath": "rules.pdf",
+                "moduleId": "core",
+                "role": "core_rulebook",
+                "confidence": "high",
+                "reason": "core",
+                "pageCount": 20,
+                "extractableChars": 12000,
+                "materializedPath": "rulebook/doc-core-01.pdf",
+            }
+        ],
+        "narrativeDocuments": [
+            {
+                "docId": "doc-narr-01",
+                "title": "Story Book",
+                "sourceRelPath": "story.pdf",
+                "moduleId": "core",
+                "role": "narrative_book",
+                "confidence": "high",
+                "reason": "narrative",
+                "pageCount": 60,
+                "extractableChars": 30000,
+                "materializedPath": "rulebook/narrative/doc-narr-01.pdf",
+            }
+        ],
+        "slicedDecks": [
+            {
+                "deckId": "deck-1",
+                "slug": "action-deck",
+                "name": "Action Deck",
+                "moduleId": "core",
+                "cols": 2,
+                "rows": 2,
+                "gridSource": "tts_manifest",
+                "uniqueBack": False,
+                "sheetPath": "assets/cards/sheets/deck-1.png",
+                "sharedBackPath": "assets/cards/backs/deck-1.png",
+                "cellsDir": "assets/cards/sliced/action-deck",
+                "cellAspectRatio": 0.714,
+                "nonBlankCells": 3,
+                "totalCardCopies": 5,
+                "cards": [
+                    {
+                        "intakeAssetId": f"card-{idx}",
+                        "cardId": idx,
+                        "row": 0,
+                        "col": idx - 1,
+                        "copyCount": 1,
+                        "nickname": f"Card {idx}",
+                        "description": f"Effect {idx}",
+                        "facePath": f"assets/cards/sliced/action-deck/r00_c0{idx - 1}.png",
+                    }
+                    for idx in range(1, 4)
+                ],
+            }
+        ],
+        "assets": [
+            {
+                "intakeAssetId": "board-main",
+                "name": "Main Board",
+                "moduleId": "core",
+                "category": "board",
+                "sourceRelPath": "board.png",
+                "sha256": "sha256:abc",
+                "ext": ".png",
+                "materializedPath": "assets/boards/board-main.png",
+            },
+            {
+                "intakeAssetId": "cover-l2",
+                "name": "Box Cover",
+                "moduleId": "core",
+                "category": "ignored_l2",
+                "sourceRelPath": "cover.png",
+                "sha256": "sha256:def",
+                "ext": ".png",
+                "materializedPath": "assets/ignored-l2/cover.png",
+            },
+        ],
+        "componentFiles": ["components/cards.csv"],
+        "unsupported3dFiles": [],
+        "ignoredL2Files": ["assets/ignored-l2/cover.png"],
+    }
+    (output_dir / "intake-manifest.json").write_text(
+        json.dumps(intake_manifest, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
+    (output_dir / "glossary.json").write_text(
+        json.dumps(
+            {
+                "schemaVersion": 1,
+                "sourceName": "sample-intake",
+                "entries": [
+                    {
+                        "canonicalEn": "Action Point",
+                        "zh": "行动点",
+                        "category": "resource",
+                        "locked": True,
+                    }
+                ],
+            },
+            indent=2,
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    (output_dir / "meta" / "intake-state.json").write_text(
+        json.dumps(
+            {
+                "schemaVersion": 1,
+                "sourceDir": "/tmp/raw",
+                "sourceKind": "workshop_mod",
+                "scopeConfirmed": True,
+                "selectedModules": ["core"],
+                "documentRoles": {"doc-core-01": "core_rulebook"},
+                "scopeHash": "sha256:scope123",
+                "materializedScopeHash": "sha256:scope123",
+                "glossaryLocked": True,
+                "glossaryHash": "sha256:gloss999",
+            },
+            indent=2,
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    recorded_agents: list[dict[str, Any]] = []
+    recorded_phases: list[str] = []
+
+    def mock_agent(
+        prompt: str | None = None,
+        schema: dict[str, Any] | str | None = None,
+        role: str | None = None,
+        type_name: str = "self",
+        workspace: str = "inherit",
+        model: str | None = None,
+    ) -> Any:
+        assert prompt and schema is not None
+        recorded_agents.append({"role": role, "model": model, "prompt": prompt})
+
+        async def _run() -> dict[str, Any]:
+            if role and "Merge" in role:
+                return {
+                    "catalogPath": str(output_dir / "localized-catalog.json"),
+                    "ruleSummaryCount": 2,
+                    "entityCount": 4,
+                    "summary": "merged catalog",
+                }
+            return {"outputPath": "shard.json", "itemCount": 2, "summary": "localized"}
+
+        return _run()
+
+    async def mock_parallel(items: list[Any], fn: Any) -> list[Any]:
+        return list(await asyncio.gather(*(fn(item) for item in items)))
+
+    runtime = {
+        "agent": mock_agent,
+        "parallel": mock_parallel,
+        "phase": lambda name: recorded_phases.append(name),
+        "log": lambda *_a: None,
+    }
+
+    wf_intake_path = WORKTREE_ROOT / "pipeline" / "antigravity" / "workflows" / "intake_localize.py"
+    ns_intake = _load_workflow_module(wf_intake_path, runtime)
+
+    assert ns_intake["PARALLEL_CORE_PAGES_THRESHOLD"] == 16
+    assert ns_intake["PARALLEL_ENTITY_THRESHOLD"] == 40
+
+    # Sharding excludes ignored_l2 assets and splits into requested shard_size
+    shards_2 = ns_intake["build_entity_shards"](intake_manifest, shard_size=2)
+    assert len(shards_2) == 2
+    assert sum(s["entityCount"] for s in shards_2) == 4
+    all_ids = [item["intakeAssetId"] for s in shards_2 for item in s["items"]]
+    assert all_ids == ["card-1", "card-2", "card-3", "board-main"]
+    assert "cover-l2" not in all_ids
+
+    monkeypatch.chdir(repo)
+
+    validate_calls: list[Path] = []
+    ns_intake["_run_intake_validate"] = lambda _r, out_dir, **_kw: (
+        validate_calls.append(out_dir) or (0, {"passed": True, "errors": [], "warnings": []})
+    )
+
+    res = asyncio.run(
+        ns_intake["main"](
+            {
+                "output_dir": str(output_dir),
+                "repo_root": str(repo),
+                "shard_size": 2,
+            }
+        )
+    )
+    assert res["ruleShardCount"] == 1
+    assert res["entityShardCount"] == 2
+    assert res["totalEntities"] == 4
+    assert res["glossaryHash"] == "sha256:gloss999"
+    assert res["validateExitCode"] == 0
+    assert res["nextAction"] == "INTAKE_VALIDATED"
+    assert validate_calls == [output_dir.resolve()]
+    merge_agent = next(a for a in recorded_agents if a["role"] == "Intake-Catalog-Merge")
+    assert merge_agent["model"] == "pro"
+    assert "sha256:gloss999" in merge_agent["prompt"]
+    assert "narrative_book" in merge_agent["prompt"] or "doc-narr-01" in merge_agent["prompt"]
+
+    # Validation failure yields FIX_INTAKE_VALIDATION
+    ns_intake["_run_intake_validate"] = lambda _r, _out, **_kw: (
+        1,
+        {"passed": False, "errors": ["untranslated term"], "warnings": []},
+    )
+    res_fail = asyncio.run(
+        ns_intake["main"]({"output_dir": str(output_dir), "repo_root": str(repo), "shard_size": 2})
+    )
+    assert res_fail["validateExitCode"] == 1
+    assert res_fail["nextAction"] == "FIX_INTAKE_VALIDATION"
+
+    # Unlocked glossary fails fast
+    (output_dir / "meta" / "intake-state.json").write_text(
+        json.dumps(
+            {
+                "schemaVersion": 1,
+                "sourceDir": "/tmp/raw",
+                "sourceKind": "workshop_mod",
+                "scopeConfirmed": True,
+                "glossaryLocked": False,
+                "glossaryHash": None,
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(RuntimeError, match="glossary"):
+        asyncio.run(ns_intake["main"]({"output_dir": str(output_dir), "repo_root": str(repo)}))
+
+
+def test_phase_a_parallel_extract_injects_stage0_profile_guidance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, paths = _make_repo(tmp_path)
+    wf_a_path = (
+        WORKTREE_ROOT / "pipeline" / "antigravity" / "workflows" / "phase_a_parallel_extract.py"
+    )
+    recorded_agents: list[dict[str, Any]] = []
+
+    def mock_agent(
+        prompt: str | None = None,
+        schema: dict[str, Any] | str | None = None,
+        role: str | None = None,
+        type_name: str = "self",
+        workspace: str = "inherit",
+        model: str | None = None,
+    ) -> Any:
+        recorded_agents.append({"role": role, "model": model, "prompt": prompt or ""})
+
+        async def _run() -> dict[str, Any]:
+            if role and "Synthesis" in role:
+                return {"draftPath": "draft.json", "summary": "merged"}
+            return {"outputPath": "out.json", "summary": "done"}
+
+        return _run()
+
+    async def mock_parallel(items: list[Any], fn: Any) -> list[Any]:
+        return list(await asyncio.gather(*(fn(item) for item in items)))
+
+    ns_a = _load_workflow_module(
+        wf_a_path,
+        {
+            "agent": mock_agent,
+            "parallel": mock_parallel,
+            "phase": lambda _n: None,
+            "log": lambda *_a: None,
+        },
+    )
+    manifest = {
+        "gameId": paths.game_id,
+        "schemaVersion": 1,
+        "pagesTextPath": f"data/pipeline/{paths.game_id}/prepared/pages-text.json",
+        "componentsSummaryPath": f"data/pipeline/{paths.game_id}/prepared/components-summary.json",
+        "glossaryPath": "inputs/sample/glossary.json",
+        "localizedCatalogPath": "inputs/sample/localized-catalog.json",
+        "referenceImages": [],
+        "models3d": [],
+        "chunkPlan": [
+            {"chunkIndex": 1, "startPage": 1, "endPage": 4, "pages": [1], "imagePaths": ["p1.png"]}
+        ],
+        "spriteSheets": [
+            {
+                "sourcePath": "s1.png",
+                "cols": 2,
+                "rows": 2,
+                "nonBlankCells": 4,
+                "cellAspectRatio": 0.7,
+                "cellsDir": "inputs/sample/assets/cards/sliced/s1",
+            }
+        ],
+        "totalSpriteSheetCells": 4,
+    }
+    chunk_pub = ns_a["_build_chunk_prompt"](
+        paths.game_id, manifest["chunkPlan"][0], manifest, "c1.json", profile="public-1a"
+    )
+    sheet_pub = ns_a["_build_sheet_batch_prompt"](
+        paths.game_id,
+        {"batchIndex": 1, "sheets": manifest["spriteSheets"], "totalCells": 4},
+        manifest,
+        "s1.json",
+        profile="public-1a",
+    )
+    merge_pub = ns_a["_build_merge_prompt"](
+        paths.game_id, manifest, ["c1.json"], ["s1.json"], "draft.json", profile="public-1a"
+    )
+    for text in (chunk_pub, sheet_pub, merge_pub):
+        assert "inputs/sample/glossary.json" in text
+        assert "inputs/sample/localized-catalog.json" in text
+        assert "deThemeMap" in text
+        assert "public-1a" in text
+
+    chunk_priv = ns_a["_build_chunk_prompt"](
+        paths.game_id, manifest["chunkPlan"][0], manifest, "c1.json", profile="private-mod"
+    )
+    sheet_priv = ns_a["_build_sheet_batch_prompt"](
+        paths.game_id,
+        {"batchIndex": 1, "sheets": manifest["spriteSheets"], "totalCells": 4},
+        manifest,
+        "s1.json",
+        profile="private-mod",
+    )
+    merge_priv = ns_a["_build_merge_prompt"](
+        paths.game_id, manifest, ["c1.json"], ["s1.json"], "draft.json", profile="private-mod"
+    )
+    for text in (chunk_priv, sheet_priv, merge_priv):
+        assert "inputs/sample/glossary.json" in text
+        assert "inputs/sample/localized-catalog.json" in text
+        assert "private-mod" in text
+
+    # End-to-end main() reads profile from games/<id>/.pipeline-state.json automatically
+    prepared_dir = paths.work_dir / "prepared"
+    prepared_dir.mkdir(parents=True, exist_ok=True)
+    (prepared_dir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    paths.game_dir.mkdir(parents=True, exist_ok=True)
+    paths.state_file.write_text(
+        json.dumps({"gameId": paths.game_id, "profile": "private-mod"}), encoding="utf-8"
+    )
+    ns_a["_run_ingest_spec"] = lambda _r, gid, _d: {
+        "gameId": gid,
+        "clauseCount": 4,
+        "slotCount": 4,
+        "openAmbiguities": 0,
+    }
+    monkeypatch.chdir(repo)
+    asyncio.run(ns_a["main"]({"game_id": paths.game_id, "repo_root": str(repo)}))
+    assert all("private-mod" in a["prompt"] for a in recorded_agents)
+    assert all("inputs/sample/glossary.json" in a["prompt"] for a in recorded_agents)
