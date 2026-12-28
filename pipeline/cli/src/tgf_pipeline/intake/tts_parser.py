@@ -35,7 +35,7 @@ def normalize_mod_url_stem(url: str) -> str:
 def detect_workshop_json(source_dir: Path) -> Path | None:
     """Find a workshop mod JSON manifest in `Mods/Workshop`, `Workshop`, or root."""
     for folder in (source_dir / "Mods" / "Workshop", source_dir / "Workshop", source_dir):
-        if folder.is_symlink() or not folder.is_dir():
+        if fsu.has_symlink_component(source_dir, folder) or not folder.is_dir():
             continue
         for item in sorted(folder.iterdir(), key=lambda p: p.name.lower()):
             if item.suffix.lower() != ".json" or item.is_symlink() or not item.is_file():
@@ -273,7 +273,10 @@ class _WorkshopParser:
             s["CardID"] for s in states.values()
             if isinstance(s, dict) and isinstance(s.get("CardID"), int)
         )
-        eff_st = 1 if (st_idx is None and states and isinstance(obj.get("CardID"), int)) else st_idx
+        eff_st = st_idx
+        if st_idx is None and states and isinstance(obj.get("CardID"), int):
+            used_st = {int(k) for k in states if k.isdigit()}
+            eff_st = next(i for i in range(1, len(used_st) + 2) if i not in used_st)
         deck_ids = obj.get("DeckIDs")
         if obj_name in DECK_NAMES or isinstance(deck_ids, list):
             seen: Counter[int] = Counter()

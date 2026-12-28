@@ -55,6 +55,20 @@ def read_image_size(
         return None, None
 
 
+def has_symlink_component(root: Path, target: Path) -> bool:
+    """Return True if `target` or any ancestor below `root` is a symlink (or outside `root`)."""
+    try:
+        rel_parts = target.relative_to(root).parts
+    except ValueError:
+        return True
+    current = root
+    for part in rel_parts:
+        current = current / part
+        if current.is_symlink():
+            return True
+    return False
+
+
 def walk_non_symlink_files(source_dir: Path, warnings: list[str]) -> list[tuple[Path, str]]:
     """Walk `source_dir` without following symlinks, warning on any skipped links."""
     files: list[tuple[Path, str]] = []

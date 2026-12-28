@@ -784,3 +784,112 @@ def test_scan_fallback_directory_handles_stripped_mod_and_deduplicates(tmp_path:
     assert (output_dir / "meta" / "intake-state.json").is_file()
     assert state.sourceKind == "fallback_dir"
     assert state.scopeConfirmed is False
+
+
+def test_detect_workshop_json_skips_symlinked_mods_dir_with_warning(tmp_path: Path) -> None:
+    from tgf_pipeline.intake.fallback_scanner import scan_raw_directory
+    from tgf_pipeline.intake.tts_parser import detect_workshop_json
+
+    outside_mods = tmp_path / "external-mods"
+    ws_dir = outside_mods / "Workshop"
+    ws_dir.mkdir(parents=True)
+    external_manifest = {
+        "SaveName": "External Escaped Mod",
+        "ObjectStates": [
+            {"GUID": "ext001", "Name": "HandTrigger", "Nickname": "Escaped Trigger"},
+        ],
+    }
+    (ws_dir / "99002.json").write_text(json.dumps(external_manifest), encoding="utf-8")
+
+    source_dir = tmp_path / "raw-with-symlinked-mods"
+    source_dir.mkdir(parents=True)
+    (source_dir / "Mods").symlink_to(outside_mods)
+    write_synthetic_pdf(source_dir / "Core_Rulebook.pdf", ["Core Rulebook text."])
+
+    assert detect_workshop_json(source_dir) is None
+
+    output_dir = tmp_path / "intake-symlink-mods-out"
+    report, _ = scan_raw_directory(source_dir, output_dir)
+    assert report.sourceKind == "fallback_dir"
+    assert report.workshopJsonRelPath is None
+    assert any("Mods" in w and "symlink" in w.lower() for w in report.warnings)
+    assert all(a.name != "Escaped Trigger" for a in report.looseAssets)
+
+
+def test_workshop_states_active_card_saved_on_state_two_does_not_collide_with_state_one(
+    tmp_path: Path,
+) -> None:
+    from tgf_pipeline.intake.tts_parser import (
+        detect_workshop_json,
+        normalize_mod_url_stem,
+        parse_workshop_mod,
+    )
+
+    source_dir = tmp_path / "flipped-card-mod"
+    ws_dir = source_dir / "Mods" / "Workshop"
+    img_dir = source_dir / "Mods" / "Images"
+    ws_dir.mkdir(parents=True)
+    img_dir.mkdir(parents=True)
+
+    url_back = "https://cdn.example.invalid/mod/relic_back.png"
+    url_dormant = "https://cdn.example.invalid/mod/relic_dormant.png"
+    url_awakened = "https://cdn.example.invalid/mod/relic_awakened.png"
+    for url, color in (
+        (url_back, (30, 30, 30)),
+        (url_dormant, (60, 90, 120)),
+        (url_awakened, (160, 90, 40)),
+    ):
+        write_synthetic_png(
+            img_dir / f"{normalize_mod_url_stem(url)}.png", 300, 420, color=color
+        )
+
+    payload = {
+        "SaveName": "Flipped State Mod",
+        "ObjectStates": [
+            {
+                "GUID": "relic_s2",
+                "Name": "CardCustom",
+                "CardID": 601,
+                "Nickname": "Relic Awakened",
+                "Description": "Active state 2 on table",
+                "CustomDeck": {
+                    "6": {
+                        "FaceURL": url_awakened,
+                        "BackURL": url_back,
+                        "NumWidth": 1,
+                        "NumHeight": 1,
+                        "UniqueBack": False,
+                    }
+                },
+                "States": {
+                    "1": {
+                        "GUID": "relic_s1",
+                        "Name": "CardCustom",
+                        "CardID": 600,
+                        "Nickname": "Relic Dormant",
+                        "Description": "Inactive state 1",
+                        "CustomDeck": {
+                            "6": {
+                                "FaceURL": url_dormant,
+                                "BackURL": url_back,
+                                "NumWidth": 1,
+                                "NumHeight": 1,
+                                "UniqueBack": False,
+                            }
+                        },
+                    }
+                },
+            }
+        ],
+    }
+    manifest = ws_dir / "99003.json"
+    manifest.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+    detected = detect_workshop_json(source_dir)
+    assert detected == manifest
+    report = parse_workshop_mod(source_dir, detected)
+    cards = {c.cardId: c for d in report.decks for c in d.cards}
+    assert cards[601].stateIndex == 2
+    assert cards[601].altStateCardIds == [600]
+    assert cards[600].stateIndex == 1
+    assert cards[600].altStateCardIds == [601]
