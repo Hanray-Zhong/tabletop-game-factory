@@ -14,7 +14,10 @@ from tgf_pipeline.intake import fs_utils as fsu
 from tgf_pipeline.intake.pdf_classifier import classify_pdf_role, inspect_pdf_metrics
 from tgf_pipeline.schemas import intake as sc
 
-BAG_NAMES = frozenset({"Bag", "Custom_Model_Bag", "Infinite_Bag"})
+BAG_NAMES = frozenset({
+    "Bag", "Custom_Model_Bag", "Infinite_Bag",
+    "Custom_Assetbundle_Bag", "Custom_Model_Infinite_Bag",
+})
 DECK_NAMES = frozenset({"Deck", "DeckCustom", "DeckContained"})
 IGNORED_L2_NAMES = frozenset({"HandTrigger", "FogOfWarTrigger", "ScriptingTrigger"})
 IGNORED_L2_NICKS = frozenset({"flex table control", "flex table"})

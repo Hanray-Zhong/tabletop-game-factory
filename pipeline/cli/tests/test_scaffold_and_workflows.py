@@ -1175,6 +1175,8 @@ def test_intake_localize_workflow_sharding_and_dry_run(
     assert merge_agent["model"] == "pro"
     assert "sha256:gloss999" in merge_agent["prompt"]
     assert "narrative_book" in merge_agent["prompt"] or "doc-narr-01" in merge_agent["prompt"]
+    entity_agent = next(a for a in recorded_agents if a["role"] == "Intake-Entities-01")
+    assert "Effect 1" in entity_agent["prompt"]
 
     # Validation failure yields FIX_INTAKE_VALIDATION
     ns_intake["_run_intake_validate"] = lambda _r, _out, **_kw: (

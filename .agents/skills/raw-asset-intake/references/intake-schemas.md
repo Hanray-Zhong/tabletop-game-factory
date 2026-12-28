@@ -36,7 +36,7 @@
       "level": "L0",
       "category": "rulebook",
       "expected": "核心规则书 1 份（16 页）",
-      "actual": "已物化 rulebook/doc-core-01.pdf（16 页）",
+      "actual": "已物化 rulebook/core/doc-core-01.pdf（16 页）",
       "status": "present",
       "source": "local_cross_check",
       "notes": ""

@@ -360,6 +360,10 @@ def test_readiness_manifest_mode_separates_core_and_narrative_and_checks_locks(
     assert blocked_l0["verdict"] == "BLOCKED"
     assert any("L0-PROMO-DECK" in msg for msg in blocked_l0["missingL0"])
     assert any("intake-record-completeness" in msg for msg in blocked_l0["missingL0"])
+    assert any("--output " in msg for msg in blocked_l0["missingL0"])
+    assert all("--output-dir" not in msg for msg in blocked_l0["missingL0"])
+    assert "--output " in (blocked_l0["recommendedNextCommand"] or "")
+    assert "--output-dir" not in (blocked_l0["recommendedNextCommand"] or "")
 
     # 3. Waive L0 item -> READY_WITH_WARNINGS with waiver note
     record_completeness(intake_out, waive_l0=[("L0-PROMO-DECK", "基础局不启用附加事件卡")])
@@ -649,8 +653,9 @@ def test_manifest_path_traversal_and_symlink_guards(tmp_path: Path) -> None:
     assert symlink_ngram is not None
     assert outside_pdf.resolve() not in [p.resolve() for p in symlink_ngram]
 
-    # 3. Traversal narrativeDocuments[].materializedPath and slicedDecks[].sheetPath MUST NOT
-    #    be echoed into prepared/manifest.json or readiness output
+    # 3. Traversal narrativeDocuments[].materializedPath, slicedDecks[].sheetPath,
+    #    models3dNeedConversion, unsupported3dFiles, and ignoredL2Files MUST NOT
+    #    be echoed into prepared/manifest.json or readiness output (while safe virtual:* is kept)
     clean_root = tmp_path / "narr-traversal"
     clean_repo = _make_repo(clean_root)
     clean_intake = _build_stage0_workshop_intake(clean_root)
@@ -658,20 +663,43 @@ def test_manifest_path_traversal_and_symlink_guards(tmp_path: Path) -> None:
     clean_raw = json.loads(clean_mp.read_text(encoding="utf-8"))
     clean_raw["narrativeDocuments"][0]["materializedPath"] = "../outside.pdf"
     clean_raw["slicedDecks"][0]["sheetPath"] = "../../evil.png"
+    for asset in clean_raw["assets"]:
+        if asset["category"] == "model_3d":
+            asset["materializedPath"] = "../evil.obj"
+    clean_raw["unsupported3dFiles"].extend(["../evil.unity3d", "/etc/passwd"])
+    clean_raw["ignoredL2Files"].extend(
+        ["virtual:hand-trigger-01", "virtual:../evil-id", "../evil-l2.png", "/etc/passwd"]
+    )
     clean_mp.write_text(json.dumps(clean_raw, indent=2, ensure_ascii=False), encoding="utf-8")
 
     r_out = check_readiness(input_dir=clean_intake, repo_root=clean_repo)
     assert r_out["narrativeDocuments"][0]["path"] is None
     assert "../../evil.png" not in r_out["l1Assets"]["spriteSheetGroups"][0]["files"]
+    assert "../evil.obj" not in r_out["l1Assets"]["models3dNeedConversion"]
+    assert "../evil.unity3d" not in r_out["l1Assets"]["unsupported3dFiles"]
+    assert "/etc/passwd" not in r_out["l1Assets"]["unsupported3dFiles"]
+    assert "virtual:hand-trigger-01" in r_out["l2Ignored"]["files"]
+    assert "virtual:../evil-id" not in r_out["l2Ignored"]["files"]
+    assert "../evil-l2.png" not in r_out["l2Ignored"]["files"]
+    assert "/etc/passwd" not in r_out["l2Ignored"]["files"]
 
     gid2 = generate_game_uuid()
     register_local_game(clean_repo, gid2, clean_intake)
     p2 = GamePaths(clean_repo, gid2)
     prep_out = prepare_inputs(p2, dpi=72)
     assert prep_out["narrativeDocuments"][0]["path"] is None
+    assert "virtual:hand-trigger-01" in prep_out["ignoredL2Files"]
     manifest_text = (p2.work_dir / "prepared" / "manifest.json").read_text(encoding="utf-8")
-    assert "../outside.pdf" not in manifest_text
-    assert "../../evil.png" not in manifest_text
+    for evil in (
+        "../outside.pdf",
+        "../../evil.png",
+        "../evil.obj",
+        "../evil.unity3d",
+        "virtual:../evil-id",
+        "../evil-l2.png",
+        "/etc/passwd",
+    ):
+        assert evil not in manifest_text
 
     # When both sheetPath and cellsDir fail _resolve, readiness emits files=[] and cellsDir=None
     clean_raw["slicedDecks"][0]["cellsDir"] = "../../evil-dir"
@@ -721,4 +749,104 @@ def test_orphan_localized_catalog_without_locked_glossary_is_blocked(tmp_path: P
     assert report["verdict"] == "BLOCKED"
     assert report["stage0Locks"]["glossaryValid"] is False
     assert any("localized-catalog.json" in msg for msg in report["missingL0"])
+    assert all("--output-dir" not in msg for msg in report["missingL0"])
+
+
+def test_lock_repair_hints_for_missing_state_and_stale_catalog(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path)
+    intake_out = _build_stage0_workshop_intake(tmp_path)
+
+    # 1. Valid locked glossary + stale catalog -> suggest regenerating & intake-validate
+    _write_glossary(intake_out)
+    lock_glossary(intake_out)
+    manifest_obj = load_intake_manifest(intake_out)
+    assert manifest_obj is not None
+    stale_catalog = LocalizedCatalog(
+        sourceName="Synthetic Expedition Module",
+        glossaryHash="sha256:" + "f" * 64,
+        ruleSummaries=[
+            LocalizedRuleSummary(
+                sectionId="SEC-01",
+                titleZh="基础流程",
+                summaryZh="玩家每回合消耗行动力执行探索动作。",
+            )
+        ],
+        entities=[],
+    )
+    (intake_out / "localized-catalog.json").write_text(
+        stale_catalog.model_dump_json(indent=2) + "\n", encoding="utf-8"
+    )
+    stale_rep = check_readiness(input_dir=intake_out, repo_root=repo)
+    assert stale_rep["ready"] is False
+    assert any(
+        "localized-catalog.json" in msg and "intake-validate --output " in msg
+        for msg in stale_rep["missingL0"]
+    )
+    assert all("intake-lock-glossary" not in msg for msg in stale_rep["missingL0"])
+    assert all("--output-dir" not in msg for msg in stale_rep["missingL0"])
+
+    # 2. Missing meta/intake-state.json -> suggest intake-scan (not intake-materialize)
+    (intake_out / "meta" / "intake-state.json").unlink()
+    missing_state_rep = check_readiness(input_dir=intake_out, repo_root=repo)
+    assert missing_state_rep["ready"] is False
+    state_msgs = [m for m in missing_state_rep["missingL0"] if "intake-state.json" in m]
+    assert state_msgs
+    assert any("intake-scan --output " in m for m in state_msgs)
+    assert all("intake-materialize" not in m for m in state_msgs)
+    assert all("--output-dir" not in m for m in missing_state_rep["missingL0"])
+
+
+def test_single_rulebook_only_stage0_manifest_warns_and_recommends_web_search(
+    tmp_path: Path,
+) -> None:
+    repo = _make_repo(tmp_path)
+    raw_src = tmp_path / "single-rulebook-raw"
+    write_synthetic_pdf(
+        raw_src / "Core_Rulebook.pdf",
+        ["Core Rulebook Page 1: Basic turn structure and victory scoring rules."],
+    )
+    intake_out = repo / "inputs" / "single-rulebook-stage0"
+    scan_raw_directory(raw_src, intake_out)
+    confirm_intake_scope(intake_out, modules=["all"])
+    manifest = materialize_intake(intake_out, copy_mode="copy")
+    # materialize_intake always emits components/decks-raw.json even with 0 decks
+    assert "components/decks-raw.json" in manifest.componentFiles
+    assert manifest.slicedDecks == []
+
+    report = check_readiness(input_dir=intake_out, repo_root=repo)
+    assert report["ready"] is True
+    assert report["verdict"] == "READY_WITH_WARNINGS"
+    assert report["webSearchRecommended"] is True
+    ent_check = next(c for c in report["l0Checks"] if c["id"] == "entity_and_card_data")
+    assert ent_check["status"] == "warn"
+    assert ent_check["metrics"]["componentTablesCount"] == 0
+
+
+def test_prepare_preserves_existing_prepared_pages_when_manifest_validation_fails(
+    tmp_path: Path,
+) -> None:
+    repo = _make_repo(tmp_path)
+    intake_out = _build_stage0_workshop_intake(tmp_path)
+    gid = generate_game_uuid()
+    register_local_game(repo, gid, intake_out)
+    paths = GamePaths(repo, gid)
+
+    # Plant sentinel files inside prepared/pages and prepared/sheets
+    sentinel_page = paths.work_dir / "prepared" / "pages" / "sentinel.png"
+    sentinel_sheet = paths.work_dir / "prepared" / "sheets" / "sentinel.png"
+    write_synthetic_png(sentinel_page, 32, 32)
+    write_synthetic_png(sentinel_sheet, 32, 32)
+
+    # Tamper slicedDecks[0].cellsDir to trigger ValueError in prepare_inputs
+    mp = intake_out / "intake-manifest.json"
+    raw = json.loads(mp.read_text(encoding="utf-8"))
+    raw["slicedDecks"][0]["cellsDir"] = "../../escaped-dir"
+    mp.write_text(json.dumps(raw, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    with pytest.raises(ValueError):
+        prepare_inputs(paths, dpi=72)
+
+    assert sentinel_page.is_file()
+    assert sentinel_sheet.is_file()
+
 

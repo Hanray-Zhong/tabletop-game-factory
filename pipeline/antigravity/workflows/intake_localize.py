@@ -134,16 +134,22 @@ def _build_rule_doc_prompt(
     )
 
 
+def _fmt_shard_item(output_dir: Path, it: dict[str, Any]) -> str:
+    file_p = (output_dir / str(it["assetPath"])).as_posix() if it.get("assetPath") else ""
+    desc = " ".join(str(it.get("description") or "").split())
+    short_desc = f"{desc[:160]}…" if len(desc) > 160 else desc
+    desc_part = f", desc={short_desc!r}" if short_desc else ""
+    return (
+        f"- `{it['intakeAssetId']}`（kind={it['kind']}, deckId={it.get('deckId')}, "
+        f"name={it.get('name', '')!r}{desc_part}, copyCount={it['copyCount']}, file=`{file_p}`）"
+    )
+
+
 def _build_entity_shard_prompt(
     output_dir: Path, shard: dict[str, Any], out_path: Path, comps: list[str]
 ) -> str:
     comp_block = _fmt_list([output_dir / p for p in comps])
-    item_lines = "\n".join(
-        f"- `{it['intakeAssetId']}`（kind={it['kind']}, deckId={it.get('deckId')}, "
-        f"name={it.get('name', '')!r}, copyCount={it['copyCount']}, "
-        f"file=`{(output_dir / str(it['assetPath'])).as_posix() if it.get('assetPath') else ''}`）"
-        for it in shard["items"]
-    )
+    item_lines = "\n".join(_fmt_shard_item(output_dir, it) for it in shard["items"])
     return (
         f"你是阶段 0 第 {shard['shardIndex']} 分片卡牌/实体汉化专员（共 {shard['entityCount']} 项）。\n"
         f"1. 读取锁定术语表 `{(output_dir / 'glossary.json').as_posix()}` 与资产图：\n"

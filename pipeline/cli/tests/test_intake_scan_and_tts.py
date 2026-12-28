@@ -893,3 +893,101 @@ def test_workshop_states_active_card_saved_on_state_two_does_not_collide_with_st
     assert cards[601].altStateCardIds == [600]
     assert cards[600].stateIndex == 1
     assert cards[600].altStateCardIds == [601]
+
+
+def test_workshop_custom_assetbundle_and_model_infinite_bags_become_modules(
+    tmp_path: Path,
+) -> None:
+    from tgf_pipeline.intake.tts_parser import (
+        detect_workshop_json,
+        normalize_mod_url_stem,
+        parse_workshop_mod,
+    )
+
+    source_dir = tmp_path / "assetbundle-bag-mod"
+    ws_dir = source_dir / "Mods" / "Workshop"
+    pdf_dir = source_dir / "Mods" / "PDF"
+    img_dir = source_dir / "Mods" / "Images"
+    ws_dir.mkdir(parents=True)
+
+    url_pdf = "https://cdn.example.invalid/mod/campaign_box_rules.pdf"
+    url_face = "https://cdn.example.invalid/mod/campaign_box_deck.png"
+    url_back = "https://cdn.example.invalid/mod/campaign_box_back.png"
+    url_token = "https://cdn.example.invalid/mod/supply_token.png"
+
+    write_synthetic_pdf(
+        pdf_dir / f"{normalize_mod_url_stem(url_pdf)}.pdf",
+        ["Campaign Box Core Rules and Setup."],
+    )
+    _write_card_sheet_png(img_dir / f"{normalize_mod_url_stem(url_face)}.png", 2, 1)
+    write_synthetic_png(img_dir / f"{normalize_mod_url_stem(url_back)}.png", 300, 420)
+    write_synthetic_png(img_dir / f"{normalize_mod_url_stem(url_token)}.png", 128, 128)
+
+    payload = {
+        "SaveName": "Assetbundle Box Mod",
+        "ObjectStates": [
+            {
+                "GUID": "box01",
+                "Name": "Custom_Assetbundle_Bag",
+                "Nickname": "Campaign Expansion Box",
+                "ContainedObjects": [
+                    {
+                        "GUID": "pdf01",
+                        "Name": "Custom_PDF",
+                        "Nickname": "Campaign Rules",
+                        "CustomPDF": {"PDFUrl": url_pdf},
+                    },
+                    {
+                        "GUID": "dck01",
+                        "Name": "Deck",
+                        "Nickname": "Encounter Deck",
+                        "DeckIDs": [100, 101],
+                        "CustomDeck": {
+                            "1": {
+                                "FaceURL": url_face,
+                                "BackURL": url_back,
+                                "NumWidth": 2,
+                                "NumHeight": 1,
+                                "UniqueBack": False,
+                            }
+                        },
+                        "ContainedObjects": [
+                            {"GUID": "c100", "Name": "Card", "CardID": 100, "Nickname": "Ambush"},
+                            {"GUID": "c101", "Name": "Card", "CardID": 101, "Nickname": "Relic"},
+                        ],
+                    },
+                ],
+            },
+            {
+                "GUID": "tokbag01",
+                "Name": "Custom_Model_Infinite_Bag",
+                "Nickname": "Supply Token Tray",
+                "ContainedObjects": [
+                    {
+                        "GUID": "tok01",
+                        "Name": "Custom_Token",
+                        "Nickname": "Supply Token",
+                        "CustomImage": {"ImageURL": url_token},
+                    }
+                ],
+            },
+        ],
+    }
+    manifest = ws_dir / "99004.json"
+    manifest.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+    detected = detect_workshop_json(source_dir)
+    assert detected == manifest
+    report = parse_workshop_mod(source_dir, detected)
+
+    modules_by_id = {m.moduleId: m for m in report.modules}
+    assert "campaign-expansion-box" in modules_by_id
+    assert modules_by_id["campaign-expansion-box"].isSharedRoot is False
+    assert modules_by_id["campaign-expansion-box"].documentCount == 1
+    assert modules_by_id["campaign-expansion-box"].deckCount == 1
+    assert "supply-token-tray" in modules_by_id
+    assert modules_by_id["supply-token-tray"].isSharedRoot is False
+    assert modules_by_id["supply-token-tray"].assetCount == 1
+    assert report.documents[0].moduleId == "campaign-expansion-box"
+    assert report.decks[0].moduleId == "campaign-expansion-box"
+

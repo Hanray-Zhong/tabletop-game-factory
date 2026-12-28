@@ -15,6 +15,7 @@ from tgf_pipeline.intake.materialize import compute_scope_hash
 from tgf_pipeline.intake.validator import compute_file_sha256
 from tgf_pipeline.paths import GamePaths
 from tgf_pipeline.schemas import intake as sc
+from tgf_pipeline.schemas.kb import is_valid_slot_id
 from tgf_pipeline.schemas.state import StrictContractModel
 
 _NGRAM_EXTS = frozenset({".pdf", ".md", ".txt", ".csv"})
@@ -33,6 +34,12 @@ def _resolve(
         return None, f"禁止读取软链或越界路径：{rel}"
     ok = res.is_dir() if expect_dir else res.is_file()
     return (res, None) if ok else (None, f"{'目录' if expect_dir else '文件'}不存在：{rel}")
+
+
+def _is_safe_l2(root: Path, entry: str) -> bool:
+    if entry.startswith("virtual:"):
+        return is_valid_slot_id(entry.removeprefix("virtual:"))
+    return _resolve(root, entry)[0] is not None
 
 
 def _img_size(path: Path | None) -> tuple[int, int]:
@@ -81,13 +88,13 @@ def _check_locks(
     errs, fixes, unwaived, waived, scope_ok, gloss_ok = [], [], [], [], False, True
 
     def _fail(msg: str, sub: str, extra: str = "") -> None:
-        cmd = f"uv run --project pipeline/cli tgf-pipeline {sub} --output-dir {display_dir}{extra}"
+        cmd = f"uv run --project pipeline/cli tgf-pipeline {sub} --output {display_dir}{extra}"
         errs.append(f"{msg}；修复：{cmd}")
         fixes.append(cmd)
 
     state, _, s_err = _load(root, "meta/intake-state.json", sc.IntakeState)
     if state is None:
-        _fail(f"meta/intake-state.json 无效（{s_err}）", "intake-materialize")
+        _fail(f"meta/intake-state.json 无效（{s_err}）", "intake-scan", " --source <raw-dir>")
     elif not state.scopeConfirmed or state.scopeHash != (
         exp := compute_scope_hash(state.selectedModules, state.documentRoles)
     ):
@@ -108,17 +115,28 @@ def _check_locks(
         gloss_ok = False
         _fail(f"glossary.json {gerr or '未锁定或已被篡改'}", "intake-lock-glossary")
     cdoc, _, cerr = _load(root, "localized-catalog.json", sc.LocalizedCatalog, opt=True)
-    if cerr or (
+    gloss_ready = bool(
+        gloss_ok and state and state.glossaryLocked and state.glossaryHash and gres is not None
+    )
+    hash_mismatch = bool(
         cdoc and (
-            not state or not state.glossaryLocked or not state.glossaryHash
-            or gres is None or cdoc.glossaryHash != state.glossaryHash
+            not gloss_ready
+            or (state is not None and cdoc.glossaryHash != state.glossaryHash)
         )
-    ):
+    )
+    if cerr or hash_mismatch:
         gloss_ok = False
-        _fail(
-            f"localized-catalog.json 校验失败：{cerr or '缺少匹配的已锁定 glossary.json'}",
-            "intake-lock-glossary",
-        )
+        if gloss_ready:
+            _fail(
+                f"localized-catalog.json 校验失败（{cerr or 'glossaryHash 失配'}），"
+                "请重新生成 localized-catalog.json 后运行校验",
+                "intake-validate",
+            )
+        else:
+            _fail(
+                f"localized-catalog.json 校验失败：{cerr or '缺少匹配的已锁定 glossary.json'}",
+                "intake-lock-glossary",
+            )
     comp, _, rerr = _load(root, "completeness-report.json", sc.CompletenessReport, opt=True)
     if rerr:
         errs.append(f"completeness-report.json 校验失败：{rerr}")
@@ -220,16 +238,23 @@ def evaluate_intake_readiness(
     missing_l0.extend(deck_errs)
     stand = sum(1 for a in manifest.assets
                 if a.category not in _NON_REF and a.ext.lower() in IMAGE_EXTS)
-    m3d = [a for a in manifest.assets if a.category == "model_3d"]
+    m3d = [
+        a for a in manifest.assets
+        if a.category == "model_3d" and _resolve(root, a.materializedPath)[0] is not None
+    ]
     conv = [a.materializedPath for a in m3d if a.materializedPath and a.ext.lower() in _CONV_3D]
-    unsup = list(manifest.unsupported3dFiles)
+    unsup = [p for p in manifest.unsupported3dFiles if _resolve(root, p)[0] is not None]
     if conv:
         warnings.append(f"检测到 {len(conv)} 个 .obj/.fbx 模型，制作 .tgp 前需转为 .glb。")
     if unsup:
         warnings.append(f"检测到 {len(unsup)} 个 unsupported-3d 资源（.unity3d），降级占位。")
-    web_rec = not (manifest.componentFiles or groups or len(manifest.coreDocuments) >= 2)
+    real_comps = [
+        c for c in manifest.componentFiles
+        if (c != "components/decks-raw.json" or groups) and _resolve(root, c)[0] is not None
+    ]
+    web_rec = not (real_comps or groups or len(manifest.coreDocuments) >= 2)
     ent_st, ent_det = (
-        ("pass", f"配件 {len(manifest.componentFiles)} 份、牌组 {len(groups)} 组。") if not web_rec
+        ("pass", f"配件 {len(real_comps)} 份、牌组 {len(groups)} 组。") if not web_rec
         else (("warn", "仅检测到核心规则书，未发现配件表或已切卡牌组。") if rb_st == "pass"
               else ("fail", "缺少卡牌/实体机制数据来源。")))
     if ent_st != "pass":
@@ -241,7 +266,7 @@ def evaluate_intake_readiness(
         f"{len(l_diag['waivedL0Ids'])} 项 L0 已豁免。" if l_diag["waivedL0Ids"] else "锁校验通过。")
     l0 = [dict(id="rulebook_core", status=rb_st, detail=rb_det, metrics=rb_m),
           dict(id="entity_and_card_data", status=ent_st, detail=ent_det,
-               metrics=dict(componentTablesCount=len(manifest.componentFiles),
+               metrics=dict(componentTablesCount=len(real_comps),
                             spriteSheetFilesCount=len(groups), detectedCardCells=total_cells)),
           dict(id="stage0_locks_and_completeness", status=l_st, detail=l_det, metrics=l_diag)]
     ready = all(c["status"] != "fail" for c in l0) and not missing_l0
@@ -250,7 +275,7 @@ def evaluate_intake_readiness(
     next_cmd = (fixes[0] if fixes else None) if not ready else (
         f"uv run --project pipeline/cli tgf-pipeline prepare-inputs --game {game_id}" if game_id
         else f"uv run --project pipeline/cli tgf-pipeline init --input-dir {display_dir}")
-    l2 = list(manifest.ignoredL2Files)
+    l2 = [p for p in manifest.ignoredL2Files if _is_safe_l2(root, p)]
     narr = [
         _doc_meta(
             d, d.materializedPath if _resolve(root, d.materializedPath)[0] else None,
@@ -279,13 +304,6 @@ def prepare_from_intake_manifest(
     root = resolved_input_dir.expanduser().resolve()
     if (manifest := load_intake_manifest(root)) is None:
         raise ValueError(f"Missing intake-manifest.json in {root}")
-    prep_dir, pages_dir = paths.work_dir / "prepared", paths.work_dir / "prepared" / "pages"
-    pages_dir.mkdir(parents=True, exist_ok=True)
-    for stale in pages_dir.glob("*.png"):
-        stale.unlink(missing_ok=True)
-    if (sheets_dir := prep_dir / "sheets").exists():
-        shutil.rmtree(sheets_dir)
-
     def _rel(p: Path) -> str:
         return prep._safe_rel_posix(p, paths.repo_root)
 
@@ -295,10 +313,18 @@ def prepare_from_intake_manifest(
         return res[0]
 
     core_paths = tuple(_must(d.materializedPath, f"core {d.docId}") for d in manifest.coreDocuments)
-    pages_text, rb_man = prep._prepare_rulebook(paths, core_paths, pages_dir, dpi)
-    comp_pairs = [prep._parse_component_file(_must(r, f"comp {r}"), paths.repo_root)
-                  for r in manifest.componentFiles]
+    comp_paths = [_must(r, f"comp {r}") for r in manifest.componentFiles]
     sheets, total_cells, _ = _inspect_decks(root, manifest.slicedDecks, rel_fn=_rel, strict=True)
+
+    prep_dir, pages_dir = paths.work_dir / "prepared", paths.work_dir / "prepared" / "pages"
+    pages_dir.mkdir(parents=True, exist_ok=True)
+    for stale in pages_dir.glob("*.png"):
+        stale.unlink(missing_ok=True)
+    if (sheets_dir := prep_dir / "sheets").exists():
+        shutil.rmtree(sheets_dir)
+
+    pages_text, rb_man = prep._prepare_rulebook(paths, core_paths, pages_dir, dpi)
+    comp_pairs = [prep._parse_component_file(cp, paths.repo_root) for cp in comp_paths]
     ref_imgs, m3d = [], []
     for a in manifest.assets:
         if (ap := _resolve(root, a.materializedPath)[0]) is None:
@@ -333,8 +359,10 @@ def prepare_from_intake_manifest(
         narrativeDocuments=narr, totalPages=len(pages_text), rulebookFiles=rb_man,
         componentFiles=[b for _, b in comp_pairs], referenceImages=ref_imgs, skippedVisualFiles=[],
         spriteSheets=sheets, totalSpriteSheetCells=total_cells, models3d=m3d,
-        unsupported3dFiles=list(manifest.unsupported3dFiles),
-        ignoredL2Files=list(manifest.ignoredL2Files),
+        unsupported3dFiles=[
+            p for p in manifest.unsupported3dFiles if _resolve(root, p)[0] is not None
+        ],
+        ignoredL2Files=[p for p in manifest.ignoredL2Files if _is_safe_l2(root, p)],
         chunkPlan=prep._build_chunk_plan(pages_text, chunk_size),
         orchestrationHint=("run_workflow_parallel" if (
             len(pages_text) >= prep.PARALLEL_PAGE_THRESHOLD or sheets) else "sequential"))
