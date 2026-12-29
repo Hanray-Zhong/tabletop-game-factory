@@ -341,3 +341,27 @@ def build_cli_cmd(
         "--json",
         *cli_args,
     ]
+
+
+def build_python_cmd(
+    repo_root: Path,
+    py_args: list[str],
+    platform_root: Path | None = None,
+    *,
+    script_file: str | None = None,
+) -> list[str]:
+    """Construct an offline Python command using `pipeline/cli`'s virtualenv."""
+    plat = resolve_platform_root(repo_root, platform_root, script_file=script_file)
+    venv_py = plat / "pipeline" / "cli" / ".venv" / "bin" / "python"
+    if venv_py.is_file():
+        return [str(venv_py), *py_args]
+    return [
+        "uv",
+        "run",
+        "--offline",
+        "--frozen",
+        "--project",
+        str(plat / "pipeline" / "cli"),
+        "python",
+        *py_args,
+    ]

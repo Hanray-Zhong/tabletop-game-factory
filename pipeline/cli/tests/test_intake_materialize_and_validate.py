@@ -5,12 +5,15 @@ from __future__ import annotations
 import errno
 import json
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 from pdf_fixture import write_synthetic_pdf, write_synthetic_png
 from PIL import Image, ImageDraw
 
+from tgf_pipeline.intake.doc_extract import prepare_core_doc_inputs
 from tgf_pipeline.intake.fallback_scanner import scan_raw_directory
 from tgf_pipeline.intake.materialize import (
     compute_scope_hash,
@@ -1182,5 +1185,160 @@ def test_cli_intake_full_lifecycle_and_rejects_symlink(
     expected_out = (fake_repo / "inputs" / "raw-mod").resolve()
     assert Path(str(default_scan["outputDir"])).resolve() == expected_out
     assert (expected_out / "meta" / "intake-scan.json").is_file()
+
+
+def test_doc_extract_text_cache_scanned_render_and_cli(tmp_path: Path) -> None:
+    out_dir = tmp_path / "intake-docs"
+    (out_dir / "rulebook" / "core").mkdir(parents=True, exist_ok=True)
+    text_pdf = out_dir / "rulebook" / "core" / "doc-text.pdf"
+    scan_pdf = out_dir / "rulebook" / "core" / "doc-scan.pdf"
+    write_synthetic_pdf(text_pdf, ["Page One Rules: Setup.", "Page Two Rules: Scoring."])
+    write_synthetic_pdf(scan_pdf, ["", "", "", ""])
+
+    manifest = {
+        "schemaVersion": 1,
+        "sourceKind": "fallback_dir",
+        "sourceName": "sample-docs",
+        "selectedModules": ["core"],
+        "scopeHash": "sha256:abc",
+        "coreDocuments": [
+            {
+                "docId": "doc-text",
+                "title": "Text Rules",
+                "materializedPath": "rulebook/core/doc-text.pdf",
+                "pageCount": 2,
+            },
+            {
+                "docId": "doc-scan",
+                "title": "Scanned Guide",
+                "materializedPath": "rulebook/core/doc-scan.pdf",
+                "pageCount": 4,
+            },
+            {
+                "docId": "doc-missing",
+                "title": "Not On Disk",
+                "materializedPath": "rulebook/core/missing.pdf",
+                "pageCount": 1,
+            },
+        ],
+    }
+    (out_dir / "intake-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+    first = prepare_core_doc_inputs(out_dir, max_render_pages=2, large_pdf_bytes=100)
+    assert first["doc-text"]["mode"] == "text"
+    assert first["doc-text"]["cached"] is False
+    assert first["doc-text"]["oversized"] is True
+    assert first["doc-text"]["pageCount"] == 2
+    assert first["doc-text"]["charCount"] > 10
+    txt_file = out_dir / first["doc-text"]["textPath"]
+    assert txt_file.is_file()
+    txt_body = txt_file.read_text(encoding="utf-8")
+    assert "=== Page 1/2 ===" in txt_body and "Setup" in txt_body
+    assert "=== Page 2/2 ===" in txt_body and "Scoring" in txt_body
+
+    assert first["doc-scan"]["mode"] == "rendered_pages"
+    assert first["doc-scan"]["cached"] is False
+    assert first["doc-scan"]["pageCount"] == 4
+    assert first["doc-scan"]["renderedPages"] == 2
+    assert first["doc-scan"]["truncated"] is True
+    assert len(first["doc-scan"]["imagePaths"]) == 2
+    for rel_png in first["doc-scan"]["imagePaths"]:
+        assert (out_dir / rel_png).is_file()
+
+    assert first["doc-missing"]["mode"] == "missing"
+
+    # Second run reuses cache
+    second = prepare_core_doc_inputs(out_dir, max_render_pages=2, large_pdf_bytes=100)
+    assert second["doc-text"]["cached"] is True
+    assert second["doc-scan"]["cached"] is True
+
+    # Tampered cache index with '..' escape must be rejected and re-extracted safely
+    outside = tmp_path / "outside.txt"
+    outside.write_text("secret", encoding="utf-8")
+    idx_file = out_dir / "meta" / "localize-inputs" / "index.json"
+    tampered_idx = json.loads(idx_file.read_text(encoding="utf-8"))
+    tampered_idx["doc-text"]["result"]["textPath"] = "meta/localize-inputs/../../../outside.txt"
+    idx_file.write_text(json.dumps(tampered_idx), encoding="utf-8")
+    third = prepare_core_doc_inputs(out_dir, max_render_pages=2, large_pdf_bytes=100)
+    assert third["doc-text"]["cached"] is False
+    assert third["doc-text"]["textPath"] == "meta/localize-inputs/rule-doc-text.txt"
+
+    # Module CLI entrypoint emits valid JSON
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "tgf_pipeline.intake.doc_extract",
+            "--output",
+            str(out_dir),
+            "--max-render-pages",
+            "2",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    cli_payload = json.loads(proc.stdout)
+    assert set(cli_payload["docs"].keys()) == {"doc-text", "doc-scan", "doc-missing"}
+    assert cli_payload["docs"]["doc-text"]["mode"] == "text"
+    assert cli_payload["docs"]["doc-scan"]["mode"] == "rendered_pages"
+
+
+def test_validate_intake_warns_non_blocking_when_web_search_enabled_without_log(
+    tmp_path: Path,
+) -> None:
+    source_dir = tmp_path / "raw-web"
+    output_dir = tmp_path / "out-web"
+    _build_workshop_fixture(source_dir)
+    scan_raw_directory(source_dir, output_dir)
+    confirm_intake_scope(
+        output_dir,
+        modules=["shared", "base-campaign"],
+        allow_web_search=True,
+    )
+    manifest = materialize_intake(output_dir, copy_mode="copy")
+
+    report = CompletenessReport(
+        sourceName=manifest.sourceName,
+        summary="核心规则与配件齐备。",
+        items=[
+            CompletenessItem(
+                itemId="L0-CORE",
+                level="L0",
+                category="rulebook",
+                expected="核心规则书",
+                actual="已物化",
+                status="present",
+                source="community_web",
+            )
+        ],
+    )
+    _write_json_model(output_dir / "completeness-report.json", report)
+    record_completeness(output_dir)
+    _write_glossary(output_dir, source_name=manifest.sourceName)
+    lock_info = lock_glossary(output_dir)
+    _write_catalog(output_dir, manifest, str(lock_info["glossaryHash"]))
+
+    res_missing_log = validate_intake(output_dir)
+    assert res_missing_log["passed"] is True
+    assert res_missing_log["errors"] == []
+    assert any("web-research.local.json" in w for w in res_missing_log["warnings"])
+
+    # Writing provenance file clears the warning
+    (output_dir / "meta" / "web-research.local.json").write_text(
+        json.dumps(
+            {
+                "schemaVersion": 1,
+                "sourceName": manifest.sourceName,
+                "queries": [{"topic": "components", "url": "https://example.invalid/list"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    res_with_log = validate_intake(output_dir)
+    assert res_with_log["passed"] is True
+    assert not any("web-research.local.json" in w for w in res_with_log["warnings"])
+
 
 

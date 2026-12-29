@@ -5,10 +5,12 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import json
+import re
 from pathlib import Path
 from typing import Any
 
 import pytest
+from pdf_fixture import write_synthetic_pdf
 
 from tgf_pipeline.gates.copyright import run_copyright_check
 from tgf_pipeline.main import cli_main
@@ -997,7 +999,19 @@ def test_intake_localize_workflow_sharding_and_dry_run(
                 "pageCount": 60,
                 "extractableChars": 30000,
                 "materializedPath": "rulebook/narrative/doc-narr-01.pdf",
-            }
+            },
+            {
+                "docId": "doc-ap-02",
+                "title": "Action Point Chronicles",
+                "sourceRelPath": "ap-chronicles.pdf",
+                "moduleId": "core",
+                "role": "campaign_journal",
+                "confidence": "high",
+                "reason": "narrative",
+                "pageCount": 40,
+                "extractableChars": 12000,
+                "materializedPath": "rulebook/narrative/doc-ap-02.pdf",
+            },
         ],
         "slicedDecks": [
             {
@@ -1068,6 +1082,7 @@ def test_intake_localize_workflow_sharding_and_dry_run(
                     {
                         "canonicalEn": "Action Point",
                         "zh": "行动点",
+                        "aliasesEn": ["AP"],
                         "category": "resource",
                         "locked": True,
                     }
@@ -1101,6 +1116,14 @@ def test_intake_localize_workflow_sharding_and_dry_run(
     recorded_agents: list[dict[str, Any]] = []
     recorded_phases: list[str] = []
 
+    def _extract_target_path(prompt: str) -> Path:
+        m = re.search(r"写入 `([^`]+\.json)`", prompt)
+        assert m, f"Expected target json path in prompt: {prompt[:200]}"
+        return Path(m.group(1))
+
+    def _extract_expected_ids(prompt: str) -> list[str]:
+        return re.findall(r"^- `([^`]+)`（kind=", prompt, flags=re.MULTILINE)
+
     def mock_agent(
         prompt: str | None = None,
         schema: dict[str, Any] | str | None = None,
@@ -1113,14 +1136,49 @@ def test_intake_localize_workflow_sharding_and_dry_run(
         recorded_agents.append({"role": role, "model": model, "prompt": prompt})
 
         async def _run() -> dict[str, Any]:
-            if role and "Merge" in role:
+            if role and "Repair" in role:
                 return {
                     "catalogPath": str(output_dir / "localized-catalog.json"),
-                    "ruleSummaryCount": 2,
+                    "ruleSummaryCount": 1,
                     "entityCount": 4,
-                    "summary": "merged catalog",
+                    "summary": "repaired catalog",
                 }
-            return {"outputPath": "shard.json", "itemCount": 2, "summary": "localized"}
+            target = _extract_target_path(prompt)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if role and role.startswith("Intake-Rule-"):
+                target.write_text(
+                    json.dumps(
+                        {
+                            "ruleSummaries": [
+                                {
+                                    "sectionId": "S-TURN",
+                                    "titleZh": "回合流程",
+                                    "summaryZh": "每回合获得 3 点行动点。",
+                                    "sourceDocId": "doc-core-01",
+                                }
+                            ]
+                        },
+                        ensure_ascii=False,
+                    ),
+                    encoding="utf-8",
+                )
+                return {"outputPath": target.as_posix(), "itemCount": 1, "summary": "rules ok"}
+            ids = _extract_expected_ids(prompt)
+            ents = [
+                {
+                    "intakeAssetId": eid,
+                    "deckId": "deck-1" if eid.startswith("card-") else None,
+                    "nameEn": eid,
+                    "nameZh": f"中文-{eid}",
+                    "entityType": "card" if eid.startswith("card-") else "board",
+                    "rulesTextZh": f"消耗 1 点行动点触发 {eid} 效果。",
+                    "stats": {"cardColor": "crimson", "sheetRow": 0},
+                    "copyCount": 1,
+                }
+                for eid in ids
+            ]
+            target.write_text(json.dumps({"entities": ents}, ensure_ascii=False), encoding="utf-8")
+            return {"outputPath": target.as_posix(), "itemCount": len(ents), "summary": "ents ok"}
 
         return _run()
 
@@ -1139,14 +1197,20 @@ def test_intake_localize_workflow_sharding_and_dry_run(
 
     assert ns_intake["PARALLEL_CORE_PAGES_THRESHOLD"] == 16
     assert ns_intake["PARALLEL_ENTITY_THRESHOLD"] == 40
+    assert ns_intake["DEFAULT_BATCH_SIZE"] == 6
+    assert ns_intake["DEFAULT_DEPTH"] == "visual-mechanics"
 
-    # Sharding excludes ignored_l2 assets and splits into requested shard_size
+    # Sharding excludes ignored_l2 assets and enriches moduleId/row/col/sheetPath
     shards_2 = ns_intake["build_entity_shards"](intake_manifest, shard_size=2)
     assert len(shards_2) == 2
     assert sum(s["entityCount"] for s in shards_2) == 4
     all_ids = [item["intakeAssetId"] for s in shards_2 for item in s["items"]]
     assert all_ids == ["card-1", "card-2", "card-3", "board-main"]
     assert "cover-l2" not in all_ids
+    first_card = shards_2[0]["items"][0]
+    assert first_card["moduleId"] == "core"
+    assert first_card["row"] == 0 and first_card["col"] == 0
+    assert first_card["sheetPath"] == "assets/cards/sheets/deck-1.png"
 
     monkeypatch.chdir(repo)
 
@@ -1166,28 +1230,165 @@ def test_intake_localize_workflow_sharding_and_dry_run(
     )
     assert res["ruleShardCount"] == 1
     assert res["entityShardCount"] == 2
+    assert res["reusedRuleShards"] == 0
+    assert res["reusedEntityShards"] == 0
     assert res["totalEntities"] == 4
     assert res["glossaryHash"] == "sha256:gloss999"
+    assert res["depth"] == "visual-mechanics"
+    assert res["batchSize"] == 6
+    assert res["repairInvoked"] is False
     assert res["validateExitCode"] == 0
     assert res["nextAction"] == "INTAKE_VALIDATED"
     assert validate_calls == [output_dir.resolve()]
-    merge_agent = next(a for a in recorded_agents if a["role"] == "Intake-Catalog-Merge")
-    assert merge_agent["model"] == "pro"
-    assert "sha256:gloss999" in merge_agent["prompt"]
-    assert "narrative_book" in merge_agent["prompt"] or "doc-narr-01" in merge_agent["prompt"]
+    assert not any(a["model"] == "pro" for a in recorded_agents)
     entity_agent = next(a for a in recorded_agents if a["role"] == "Intake-Entities-01")
     assert "Effect 1" in entity_agent["prompt"]
+    assert "visual-mechanics" in entity_agent["prompt"]
 
-    # Validation failure yields FIX_INTAKE_VALIDATION
+    # Deterministic merge wrote normalized stats and locked-term-safe narrative notes
+    catalog = json.loads((output_dir / "localized-catalog.json").read_text(encoding="utf-8"))
+    assert catalog["glossaryHash"] == "sha256:gloss999"
+    assert len(catalog["ruleSummaries"]) == 1
+    assert len(catalog["entities"]) == 4
+    first_ent_stats = catalog["entities"][0]["stats"]
+    assert first_ent_stats["color"] == "crimson"
+    assert first_ent_stats["row"] == 0
+    assert "cardColor" not in first_ent_stats and "sheetRow" not in first_ent_stats
+    assert first_ent_stats["localizationDepth"] == "visual-mechanics"
+    joined_notes = "\n".join(catalog["narrativeIndexNotes"])
+    assert "doc-narr-01" in joined_notes
+    assert "叙事文档 #2" in joined_notes
+    assert "doc-ap-02" not in joined_notes.lower()
+
+    # Resume reuses valid shards without invoking flash agents again
+    recorded_agents.clear()
+    res_resume = asyncio.run(
+        ns_intake["main"](
+            {"output_dir": str(output_dir), "repo_root": str(repo), "shard_size": 2, "resume": True}
+        )
+    )
+    assert res_resume["reusedRuleShards"] == 1
+    assert res_resume["reusedEntityShards"] == 2
+    assert res_resume["repairInvoked"] is False
+    assert recorded_agents == []
+
+    # Switching depth with resume=True invalidates stale entity shards cleanly
+    res_depth_change = asyncio.run(
+        ns_intake["main"](
+            {
+                "output_dir": str(output_dir),
+                "repo_root": str(repo),
+                "shard_size": 2,
+                "depth": "index",
+                "resume": True,
+            }
+        )
+    )
+    assert res_depth_change["reusedRuleShards"] == 1
+    assert res_depth_change["reusedEntityShards"] == 0
+
+    # Non-string deckId is rejected by deterministic shard validation
+    bad_deck_path = output_dir / "meta" / "localize-shards" / "bad-deck.json"
+    bad_deck_path.write_text(
+        json.dumps(
+            {
+                "entities": [
+                    {
+                        "intakeAssetId": "card-1",
+                        "deckId": 123,
+                        "nameEn": "Card 1",
+                        "nameZh": "卡一",
+                        "entityType": "card",
+                        "rulesTextZh": "抽 1 张牌。",
+                        "copyCount": 1,
+                    }
+                ]
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    _, deck_errs = ns_intake["_validate_entity_shard"](
+        bad_deck_path, ["card-1"], [], depth="visual-mechanics"
+    )
+    assert any("deckId" in err for err in deck_errs)
+
+    # Malformed copyCount in a shard does not crash merge_localized_catalog before pro repair
+    bad_cc_path = output_dir / "meta" / "localize-shards" / "bad-cc.json"
+    bad_cc_path.write_text(
+        json.dumps(
+            {
+                "entities": [
+                    {
+                        "intakeAssetId": "card-1",
+                        "deckId": "deck-1",
+                        "nameEn": "Card 1",
+                        "nameZh": "卡一",
+                        "entityType": "card",
+                        "rulesTextZh": "抽 1 张牌。",
+                        "copyCount": "two",
+                    }
+                ]
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    merged_bad_cc = ns_intake["_merge_localized_catalog"](
+        output_dir,
+        intake_manifest,
+        "sha256:gloss999",
+        [],
+        [({"items": [{"intakeAssetId": "card-1", "kind": "card", "copyCount": 2}]}, bad_cc_path)],
+        "visual-mechanics",
+        [],
+    )
+    assert merged_bad_cc["entityCount"] == 1
+    bad_cc_catalog = json.loads((output_dir / "localized-catalog.json").read_text(encoding="utf-8"))
+    assert bad_cc_catalog["entities"][0]["copyCount"] == 2
+
+    # Initial validation failure triggers pro repair fallback and re-validates
+    val_seq = iter(
+        [
+            (1, {"passed": False, "errors": ["untranslated term"], "warnings": []}),
+            (0, {"passed": True, "errors": [], "warnings": []}),
+        ]
+    )
+    ns_intake["_run_intake_validate"] = lambda _r, _out, **_kw: next(val_seq)
+    res_repaired = asyncio.run(
+        ns_intake["main"]({"output_dir": str(output_dir), "repo_root": str(repo), "shard_size": 2})
+    )
+    assert res_repaired["repairInvoked"] is True
+    assert res_repaired["nextAction"] == "INTAKE_VALIDATED"
+    repair_agent = next(a for a in recorded_agents if a["role"] == "Intake-Catalog-Repair")
+    assert repair_agent["model"] == "pro"
+    assert "untranslated term" in repair_agent["prompt"]
+
+    # Persistent validation failure after repair yields FIX_INTAKE_VALIDATION
     ns_intake["_run_intake_validate"] = lambda _r, _out, **_kw: (
         1,
-        {"passed": False, "errors": ["untranslated term"], "warnings": []},
+        {"passed": False, "errors": ["still broken"], "warnings": []},
     )
     res_fail = asyncio.run(
         ns_intake["main"]({"output_dir": str(output_dir), "repo_root": str(repo), "shard_size": 2})
     )
+    assert res_fail["repairInvoked"] is True
     assert res_fail["validateExitCode"] == 1
     assert res_fail["nextAction"] == "FIX_INTAKE_VALIDATION"
+
+    # Invalid depth / batch_size fail fast
+    with pytest.raises(ValueError, match="depth"):
+        asyncio.run(
+            ns_intake["main"](
+                {"output_dir": str(output_dir), "repo_root": str(repo), "depth": "bad-mode"}
+            )
+        )
+    with pytest.raises(ValueError, match="batch_size"):
+        asyncio.run(
+            ns_intake["main"](
+                {"output_dir": str(output_dir), "repo_root": str(repo), "batch_size": 0}
+            )
+        )
 
     # Unlocked glossary fails fast
     (output_dir / "meta" / "intake-state.json").write_text(
@@ -1205,6 +1406,287 @@ def test_intake_localize_workflow_sharding_and_dry_run(
     )
     with pytest.raises(RuntimeError, match="glossary"):
         asyncio.run(ns_intake["main"]({"output_dir": str(output_dir), "repo_root": str(repo)}))
+
+
+def test_intake_localize_batching_retries_depth_and_pdf_extract(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, _ = _make_repo(tmp_path)
+    output_dir = repo / "inputs" / "batched-intake"
+    (output_dir / "meta").mkdir(parents=True, exist_ok=True)
+    (output_dir / "rulebook" / "core").mkdir(parents=True, exist_ok=True)
+
+    write_synthetic_pdf(
+        output_dir / "rulebook" / "core" / "doc-text.pdf",
+        ["Core Rules Page 1: Spend Action Point."],
+    )
+    write_synthetic_pdf(
+        output_dir / "rulebook" / "core" / "doc-scan.pdf",
+        ["", ""],
+    )
+
+    intake_manifest: dict[str, Any] = {
+        "schemaVersion": 1,
+        "sourceKind": "fallback_dir",
+        "sourceName": "batched-intake",
+        "selectedModules": ["core"],
+        "scopeHash": "sha256:scope456",
+        "requestedCopyMode": "copy",
+        "effectiveCopyMode": "copy",
+        "coreDocuments": [
+            {
+                "docId": "doc-text",
+                "title": "Text Rules",
+                "sourceRelPath": "text.pdf",
+                "moduleId": "core",
+                "role": "core_rulebook",
+                "confidence": "high",
+                "reason": "core",
+                "pageCount": 1,
+                "extractableChars": 40,
+                "materializedPath": "rulebook/core/doc-text.pdf",
+            },
+            {
+                "docId": "doc-scan",
+                "title": "Scan Guide",
+                "sourceRelPath": "scan.pdf",
+                "moduleId": "core",
+                "role": "quickstart",
+                "confidence": "high",
+                "reason": "scan",
+                "pageCount": 2,
+                "extractableChars": 0,
+                "materializedPath": "rulebook/core/doc-scan.pdf",
+            },
+        ],
+        "narrativeDocuments": [],
+        "slicedDecks": [
+            {
+                "deckId": "deck-1",
+                "slug": "d1",
+                "name": "Deck One",
+                "moduleId": "core",
+                "cols": 5,
+                "rows": 1,
+                "gridSource": "tts_manifest",
+                "uniqueBack": False,
+                "sheetPath": "assets/cards/sheets/d1.png",
+                "sharedBackPath": None,
+                "cellsDir": "assets/cards/sliced/d1",
+                "cellAspectRatio": 0.7,
+                "nonBlankCells": 5,
+                "totalCardCopies": 5,
+                "cards": [
+                    {
+                        "intakeAssetId": f"c-{idx}",
+                        "cardId": idx,
+                        "row": 0,
+                        "col": idx - 1,
+                        "copyCount": 1,
+                        "nickname": f"Card {idx}",
+                        "description": "",
+                        "facePath": f"assets/cards/sliced/d1/c{idx}.png",
+                    }
+                    for idx in range(1, 6)
+                ],
+            }
+        ],
+        "assets": [],
+        "componentFiles": [],
+        "unsupported3dFiles": [],
+        "ignoredL2Files": [],
+    }
+    (output_dir / "intake-manifest.json").write_text(
+        json.dumps(intake_manifest, indent=2), encoding="utf-8"
+    )
+    (output_dir / "glossary.json").write_text(
+        json.dumps(
+            {
+                "schemaVersion": 1,
+                "sourceName": "batched-intake",
+                "entries": [
+                    {
+                        "canonicalEn": "Action Point",
+                        "zh": "行动点",
+                        "aliasesEn": ["AP"],
+                        "locked": True,
+                    }
+                ],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    (output_dir / "meta" / "intake-state.json").write_text(
+        json.dumps(
+            {
+                "schemaVersion": 1,
+                "sourceDir": "/tmp/raw",
+                "sourceKind": "fallback_dir",
+                "scopeConfirmed": True,
+                "glossaryLocked": True,
+                "glossaryHash": "sha256:g456",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    batch_sizes_seen: list[int] = []
+    attempts_by_role: dict[str, int] = {}
+    prompts_by_role: dict[str, list[str]] = {}
+
+    def mock_agent(
+        prompt: str | None = None,
+        schema: dict[str, Any] | str | None = None,
+        role: str | None = None,
+        model: str | None = None,
+    ) -> Any:
+        assert prompt and schema is not None and role
+        attempts_by_role[role] = attempts_by_role.get(role, 0) + 1
+        prompts_by_role.setdefault(role, []).append(prompt)
+        attempt = attempts_by_role[role]
+        m = re.search(r"写入 `([^`]+\.json)`", prompt)
+        assert m
+        target = Path(m.group(1))
+        target.parent.mkdir(parents=True, exist_ok=True)
+
+        async def _run() -> dict[str, Any]:
+            if role.startswith("Intake-Rule-"):
+                doc_id = role.removeprefix("Intake-Rule-")
+                # Both docs share sectionId "S-01" to verify deterministic disambiguation
+                target.write_text(
+                    json.dumps(
+                        {
+                            "ruleSummaries": [
+                                {
+                                    "sectionId": "S-01",
+                                    "titleZh": f"章节-{doc_id}",
+                                    "summaryZh": "使用行动点推进。",
+                                    "sourceDocId": doc_id,
+                                }
+                            ]
+                        },
+                        ensure_ascii=False,
+                    ),
+                    encoding="utf-8",
+                )
+                return {"outputPath": target.as_posix(), "itemCount": 1, "summary": "ok"}
+
+            ids = re.findall(r"^- `([^`]+)`（kind=", prompt, flags=re.MULTILINE)
+            # First attempt of shard 01 fails validation (locked English + deferral text)
+            if role == "Intake-Entities-01" and attempt == 1:
+                bad = [
+                    {
+                        "intakeAssetId": ids[0],
+                        "deckId": "deck-1",
+                        "nameEn": "Card 1",
+                        "nameZh": "AP 卡",
+                        "entityType": "card",
+                        "rulesTextZh": "具体效果见牌面。",
+                        "stats": {},
+                        "copyCount": 1,
+                    }
+                ]
+                target.write_text(
+                    json.dumps({"entities": bad}, ensure_ascii=False), encoding="utf-8"
+                )
+                return {"outputPath": target.as_posix(), "itemCount": 1, "summary": "bad"}
+
+            good = [
+                {
+                    "intakeAssetId": eid,
+                    "deckId": "deck-1",
+                    "nameEn": eid,
+                    "nameZh": f"卡-{eid}",
+                    "entityType": "card",
+                    "rulesTextZh": f"消耗 1 点行动点生效（{eid}）。",
+                    "stats": {"expansionZh": "核心战役"},
+                    "copyCount": 1,
+                }
+                for eid in ids
+            ]
+            target.write_text(json.dumps({"entities": good}, ensure_ascii=False), encoding="utf-8")
+            return {"outputPath": target.as_posix(), "itemCount": len(good), "summary": "good"}
+
+        return _run()
+
+    async def mock_parallel(items: list[Any], fn: Any) -> list[Any]:
+        batch_sizes_seen.append(len(items))
+        return list(await asyncio.gather(*(fn(item) for item in items)))
+
+    wf_intake_path = WORKTREE_ROOT / "pipeline" / "antigravity" / "workflows" / "intake_localize.py"
+    ns_intake = _load_workflow_module(
+        wf_intake_path,
+        {
+            "agent": mock_agent,
+            "parallel": mock_parallel,
+            "phase": lambda _n: None,
+            "log": lambda *_a: None,
+        },
+    )
+    ns_intake["_run_intake_validate"] = lambda _r, _out, **_kw: (
+        0,
+        {"passed": True, "errors": [], "warnings": []},
+    )
+    monkeypatch.chdir(repo)
+
+    res = asyncio.run(
+        ns_intake["main"](
+            {
+                "output_dir": str(output_dir),
+                "repo_root": str(repo),
+                "platform_root": str(WORKTREE_ROOT),
+                "shard_size": 1,
+                "batch_size": 2,
+                "depth": "visual-mechanics",
+            }
+        )
+    )
+    assert res["nextAction"] == "INTAKE_VALIDATED"
+    assert res["repairInvoked"] is False
+    # 2 rule docs -> batch [2]; 5 entity shards -> batches [2, 2, 1]
+    assert batch_sizes_seen == [2, 2, 2, 1]
+    assert attempts_by_role["Intake-Entities-01"] == 2
+    retry_prompt = prompts_by_role["Intake-Entities-01"][1]
+    assert "校验修复指令" in retry_prompt
+    assert "见牌面" in retry_prompt
+    assert "AP" in retry_prompt
+
+    # Real PDF pre-extraction fed text file for doc-text and rendered PNGs for doc-scan
+    assert "meta/localize-inputs/rule-doc-text.txt" in prompts_by_role["Intake-Rule-doc-text"][0]
+    assert (
+        "meta/localize-inputs/pages-doc-scan/page-001.png"
+        in prompts_by_role["Intake-Rule-doc-scan"][0]
+    )
+
+    # Duplicate sectionId across two rule docs was deterministically disambiguated
+    catalog = json.loads((output_dir / "localized-catalog.json").read_text(encoding="utf-8"))
+    sec_ids = [s["sectionId"] for s in catalog["ruleSummaries"]]
+    assert len(sec_ids) == 2 and len(set(sec_ids)) == 2
+    assert catalog["entities"][0]["stats"]["campaign"] == "核心战役"
+    assert "expansionZh" not in catalog["entities"][0]["stats"]
+
+    # Index depth mode marks empty-description cards with needsVisualExtract=True
+    res_index = asyncio.run(
+        ns_intake["main"](
+            {
+                "output_dir": str(output_dir),
+                "repo_root": str(repo),
+                "platform_root": str(WORKTREE_ROOT),
+                "shard_size": 5,
+                "batch_size": 2,
+                "depth": "index",
+                "resume": False,
+            }
+        )
+    )
+    assert res_index["depth"] == "index"
+    idx_prompt = prompts_by_role["Intake-Entities-01"][-1]
+    assert "depth=`index`" in idx_prompt
+    assert "needsVisualExtract=true" in idx_prompt
+    idx_catalog = json.loads((output_dir / "localized-catalog.json").read_text(encoding="utf-8"))
+    assert idx_catalog["entities"][0]["stats"]["localizationDepth"] == "index"
+    assert idx_catalog["entities"][0]["stats"]["needsVisualExtract"] is True
 
 
 def test_phase_a_parallel_extract_injects_stage0_profile_guidance(
