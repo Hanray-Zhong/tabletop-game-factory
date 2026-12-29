@@ -1380,4 +1380,37 @@ describe('@factory/portal 平台外壳、货架、统一大厅与 1B 全视口�
       );
     });
   });
+
+  it('uses bounded independent scroll panes for both in-game asset manager modal and standalone /asset-manager route', async () => {
+    const user = userEvent.setup();
+    const storage = createMemoryPackStorage();
+    const guestFetch = createGuestFetchMock();
+
+    render(
+      <App
+        storage={storage}
+        fetchImpl={guestFetch}
+        initialEntries={['/games/reference-duel']}
+      />,
+    );
+
+    await user.click(screen.getByTestId('game-open-asset-manager'));
+    const dialog = screen.getByTestId('game-asset-manager-dialog');
+    expect(dialog.className).toContain('h-[92vh]');
+    expect(dialog.className).toContain('overflow-hidden');
+    expect(dialog.className).not.toContain('overflow-auto');
+    expect(screen.getByTestId('am-slot-list-scroll').style.overflowY).toBe('auto');
+    expect(screen.getByTestId('am-detail-pane').style.overflowY).toBe('auto');
+    cleanup();
+
+    render(
+      <App
+        storage={storage}
+        fetchImpl={guestFetch}
+        initialEntries={['/asset-manager/reference-duel']}
+      />,
+    );
+    expect(screen.getByTestId('am-slot-list-scroll').style.overflowY).toBe('auto');
+    expect(screen.getByTestId('am-detail-pane').style.overflowY).toBe('auto');
+  });
 });

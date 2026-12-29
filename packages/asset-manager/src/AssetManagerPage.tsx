@@ -65,51 +65,62 @@ export const AssetManagerPage: React.FC<AssetManagerPageProps> = ({
         color: '#f8fafc',
         display: 'flex',
         flexDirection: 'column',
-        gap: '14px',
+        gap: '12px',
+        height: '100%',
+        minHeight: 0,
+        overflow: 'hidden',
+        boxSizing: 'border-box',
       }}
     >
-      <LocalDirectoryBar
-        storageKind={storage.kind}
-        localPacksDir={localPacksDir}
-        isAuthenticated={isAuthenticated}
-        onSaveLocalPacksDir={onSaveLocalPacksDir}
-        onRequestLogin={onRequestLogin}
-        onReportError={state.setErrorMessage}
-      />
+      <div style={{ flexShrink: 0, display: 'flex', flexDirection: 'column', gap: '12px' }}>
+        <LocalDirectoryBar
+          storageKind={storage.kind}
+          localPacksDir={localPacksDir}
+          isAuthenticated={isAuthenticated}
+          onSaveLocalPacksDir={onSaveLocalPacksDir}
+          onRequestLogin={onRequestLogin}
+          onReportError={state.setErrorMessage}
+        />
 
-      <PackToolbar
-        games={games}
-        currentGame={currentGame}
-        activePack={state.activePack}
-        installedPacks={state.installedPacks}
-        draftPackName={state.draftPackName}
-        draftRenderMode={state.draftRenderMode}
-        errorMessage={state.errorMessage}
-        statusMessage={state.statusMessage}
-        onSelectGame={state.handleSelectGame}
-        onChangePackName={(name) => {
-          state.setStatusMessage(null);
-          state.setDraftPackName(name);
-          state.setDraftDirty(true);
-        }}
-        onChangeRenderMode={(mode) => {
-          state.setStatusMessage(null);
-          state.setDraftRenderMode(mode);
-          state.setDraftDirty(true);
-        }}
-        onActivatePack={() => void state.handleActivatePack()}
-        onExportTgp={() => void state.handleExportTgp()}
-        onUninstallActivePack={() => void state.handleUninstallActivePack()}
-        onImportTgp={(file) => void state.handleImportTgp(file)}
-        onSelectPack={(packId) => void state.handleSelectPack(packId)}
-      />
+        <PackToolbar
+          games={games}
+          currentGame={currentGame}
+          activePack={state.activePack}
+          installedPacks={state.installedPacks}
+          draftPackName={state.draftPackName}
+          draftRenderMode={state.draftRenderMode}
+          errorMessage={state.errorMessage}
+          statusMessage={state.statusMessage}
+          onSelectGame={state.handleSelectGame}
+          onChangePackName={(name) => {
+            state.setStatusMessage(null);
+            state.setDraftPackName(name);
+            state.setDraftDirty(true);
+          }}
+          onChangeRenderMode={(mode) => {
+            state.setStatusMessage(null);
+            state.setDraftRenderMode(mode);
+            state.setDraftDirty(true);
+          }}
+          onActivatePack={() => void state.handleActivatePack()}
+          onExportTgp={() => void state.handleExportTgp()}
+          onUninstallActivePack={() => void state.handleUninstallActivePack()}
+          onImportTgp={(file) => void state.handleImportTgp(file)}
+          onSelectPack={(packId) => void state.handleSelectPack(packId)}
+        />
+      </div>
 
       <div
+        data-testid="am-split-workspace"
         style={{
+          flex: '1 1 0',
+          minHeight: 0,
+          overflow: 'hidden',
           display: 'grid',
-          gridTemplateColumns: 'minmax(260px, 320px) minmax(320px, 1fr)',
+          gridTemplateColumns: 'minmax(270px, 330px) minmax(320px, 1fr)',
+          gridTemplateRows: 'minmax(0, 1fr)',
           gap: '14px',
-          alignItems: 'start',
+          alignItems: 'stretch',
         }}
       >
         <SlotList
@@ -122,7 +133,19 @@ export const AssetManagerPage: React.FC<AssetManagerPageProps> = ({
           onSelectSlot={state.setSelectedSlotId}
           onBatchUpload={(files) => void state.handleBatchUpload(files)}
         />
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+        <div
+          data-testid="am-detail-pane"
+          style={{
+            height: '100%',
+            minHeight: 0,
+            overflowY: 'auto',
+            paddingRight: '4px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '14px',
+            boxSizing: 'border-box',
+          }}
+        >
           <PreviewCompare
             game={currentGame}
             selectedSlotId={selectedSlot?.slotId ?? null}
