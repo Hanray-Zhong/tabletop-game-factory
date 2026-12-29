@@ -1723,4 +1723,26 @@ describe('@factory/asset-manager AssetManagerPage', () => {
       else Reflect.deleteProperty(URL, 'createObjectURL');
     }
   });
+
+  it('decouples independent vertical scrolling for left slot list and right detail pane', () => {
+    const storage = createMemoryPackStorage();
+    render(
+      <AssetManagerPage
+        games={SAMPLE_GAMES}
+        initialGameId="reference-duel"
+        storage={storage}
+      />,
+    );
+
+    const workspace = screen.getByTestId('am-split-workspace');
+    const slotPane = screen.getByTestId('am-slot-list-pane');
+    const slotScroll = screen.getByTestId('am-slot-list-scroll');
+    const detailPane = screen.getByTestId('am-detail-pane');
+
+    expect(workspace.style.overflow).toBe('hidden');
+    expect(slotPane.style.overflow).toBe('hidden');
+    expect(slotScroll.style.overflowY).toBe('auto');
+    expect(detailPane.style.overflowY).toBe('auto');
+    expect(slotScroll).not.toBe(detailPane);
+  });
 });

@@ -55,6 +55,8 @@ const PortalShell: React.FC<PortalShellProps> = ({
   const { mergedGames: games } = useMods();
   const isGameRoute = Boolean(useMatch('/games/:gameId'));
   const isPrototypeRoute = Boolean(useMatch('/prototype/:gameId'));
+  const isAssetManagerRoute =
+    Boolean(useMatch('/asset-manager')) || Boolean(useMatch('/asset-manager/:gameId'));
   const isFullViewportRoute = isGameRoute || isPrototypeRoute;
 
   const navLinkClass = ({ isActive }: { isActive: boolean }): string =>
@@ -67,11 +69,13 @@ const PortalShell: React.FC<PortalShellProps> = ({
       className={
         isFullViewportRoute
           ? 'h-screen w-screen overflow-hidden bg-slate-950 text-slate-100'
-          : 'min-h-screen bg-slate-950 text-slate-100'
+          : isAssetManagerRoute
+            ? 'flex h-screen w-screen flex-col overflow-hidden bg-slate-950 text-slate-100'
+            : 'min-h-screen bg-slate-950 text-slate-100'
       }
     >
       {!isFullViewportRoute ? (
-        <header className="border-b border-slate-800 bg-slate-900/90 backdrop-blur-xs">
+        <header className="shrink-0 border-b border-slate-800 bg-slate-900/90 backdrop-blur-xs">
           <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3">
             <div className="flex flex-wrap items-center gap-4">
               <Link to="/" className="flex items-center gap-2 text-sm font-bold text-white">
@@ -106,7 +110,15 @@ const PortalShell: React.FC<PortalShellProps> = ({
         </header>
       ) : null}
 
-      <main className={isFullViewportRoute ? 'h-full w-full overflow-hidden' : undefined}>
+      <main
+        className={
+          isFullViewportRoute
+            ? 'h-full w-full overflow-hidden'
+            : isAssetManagerRoute
+              ? 'min-h-0 flex-1 overflow-hidden'
+              : undefined
+        }
+      >
         <Routes>
           <Route
             path="/"

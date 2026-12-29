@@ -456,40 +456,31 @@ export const GameRoute: React.FC<GameRouteProps> = ({
           aria-label={portalI18n.t('gameModalTitle', { title: game.title })}
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm"
         >
-          <div className="max-h-[92vh] w-full max-w-5xl overflow-auto rounded-2xl border border-slate-700 bg-slate-950 shadow-2xl">
-            <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-slate-800 bg-slate-900 px-4 py-3">
-              <h3 className="text-sm font-bold text-white">
-                {portalI18n.t('gameModalTitle', { title: game.title })}
-              </h3>
+          <div data-testid="game-asset-manager-dialog" className="flex h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-700 bg-slate-950 shadow-2xl">
+            <div className="shrink-0 flex items-center justify-between gap-3 border-b border-slate-800 bg-slate-900 px-4 py-3">
+              <h3 className="text-sm font-bold text-white">{portalI18n.t('gameModalTitle', { title: game.title })}</h3>
               <div className="flex items-center gap-2">
-                <Link
-                  to={`/asset-manager/${game.gameId}`}
-                  className="rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:bg-slate-700"
-                >
+                <Link to={`/asset-manager/${game.gameId}`} className="rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:bg-slate-700">
                   {portalI18n.t('gameModalFullPageBtn')}
                 </Link>
-                <button
-                  type="button"
-                  data-testid="game-asset-manager-close"
-                  onClick={() => setModalOpen(false)}
-                  className="rounded bg-slate-800 px-3 py-1 text-xs font-semibold text-white hover:bg-slate-700"
-                >
+                <button type="button" data-testid="game-asset-manager-close" onClick={() => setModalOpen(false)} className="rounded bg-slate-800 px-3 py-1 text-xs font-semibold text-white hover:bg-slate-700">
                   {portalI18n.t('gameModalCloseBtn')}
                 </button>
               </div>
             </div>
-
-            <AssetManagerPage
-              key={isBrowserOpfs ? `opfs:${game.gameId}` : `${user?.id ?? 'guest'}:${user?.localPacksDir ?? ''}:${game.gameId}`}
-              games={assetManagerGames}
-              initialGameId={game.gameId}
-              storage={storage}
-              onPackActivated={handleModalPackActivated}
-              localPacksDir={isBrowserOpfs ? null : (user?.localPacksDir ?? null)}
-              isAuthenticated={isBrowserOpfs ? undefined : Boolean(user)}
-              onSaveLocalPacksDir={isBrowserOpfs ? undefined : handleSaveLocalDir}
-              onRequestLogin={isBrowserOpfs ? undefined : openAuthModal}
-            />
+            <div className="min-h-0 flex-1 overflow-hidden">
+              <AssetManagerPage
+                key={isBrowserOpfs ? `opfs:${game.gameId}` : `${user?.id ?? 'guest'}:${user?.localPacksDir ?? ''}:${game.gameId}`}
+                games={assetManagerGames}
+                initialGameId={game.gameId}
+                storage={storage}
+                onPackActivated={handleModalPackActivated}
+                localPacksDir={isBrowserOpfs ? null : (user?.localPacksDir ?? null)}
+                isAuthenticated={isBrowserOpfs ? undefined : Boolean(user)}
+                onSaveLocalPacksDir={isBrowserOpfs ? undefined : handleSaveLocalDir}
+                onRequestLogin={isBrowserOpfs ? undefined : openAuthModal}
+              />
+            </div>
           </div>
         </div>
       ) : null}
