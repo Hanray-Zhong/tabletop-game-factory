@@ -55,8 +55,9 @@ const PortalShell: React.FC<PortalShellProps> = ({
   const { mergedGames: games } = useMods();
   const isGameRoute = Boolean(useMatch('/games/:gameId'));
   const isPrototypeRoute = Boolean(useMatch('/prototype/:gameId'));
-  const isAssetManagerRoute =
-    Boolean(useMatch('/asset-manager')) || Boolean(useMatch('/asset-manager/:gameId'));
+  const assetManagerRootMatch = useMatch('/asset-manager');
+  const assetManagerGameMatch = useMatch('/asset-manager/:gameId');
+  const isAssetManagerRoute = Boolean(assetManagerRootMatch || assetManagerGameMatch);
   const isFullViewportRoute = isGameRoute || isPrototypeRoute;
 
   const navLinkClass = ({ isActive }: { isActive: boolean }): string =>
