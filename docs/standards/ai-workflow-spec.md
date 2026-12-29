@@ -30,7 +30,7 @@
    - **Worktree 与 GitHub 协作自治动作（I-A+）**：
      - **任务前置建单**：所有流水线任务启动前**必须**自主创建 1A 脱敏追踪 Issue（并可按阶段/模块拆建并关联子 Issue），随阶段推进自主更新进度与关闭已完成 Issue/子 Issue；
      - **里程碑本地提交**：在独立 `.worktrees/<slug>` 内自动执行依赖安装（`CI=true pnpm install --offline --no-frozen-lockfile`）、构建、测试、Playwright、`run-gate`、`run_workflow` 分片并行，并在每道阶段门禁通过后**必须**执行原子里程碑 `git commit`（带 `refs #<N>`）；
-     - **PR 全闭环自主合入与零残留收口**：全量门禁全绿、独立只读审阅 `PASS` 且已越过全部适用人工审批门（新游戏须过 Gate #1/#2/#3）后，工作流可自主推送非 `main` 特性分支、创建 PR（带 `Closes #<N>`）、合并 PR、将本地 `main` 快进同步、删除已合并 Worktree/分支并关闭关联 Issue，最终执行 `tgf-pipeline check-closure --check-github` 验签零残留；有任意 Worktree/分支/PR/Issue 残留即视为任务未完成。
+     - **PR 全闭环自主合入与零残留收口**：本地全量门禁（平台仓为 `pnpm verify:m2`，含 Playwright E2E）全绿、独立只读审阅 `PASS` 且已越过全部适用人工审批门（新游戏须过 Gate #1/#2/#3）后，工作流可自主推送非 `main` 特性分支并创建 PR（带 `Closes #<N>`）；**若目标仓库启用了 GitHub Actions CI，必须通过 `gh pr checks <PR> --watch` 等待远端 CI 全部 `pass` 后方可合并 PR（严禁创建 PR 后跳过远端 CI 检查直接秒合）**；合并后将本地 `main` 快进同步、删除已合并 Worktree/分支并关闭关联 Issue，最终执行 `tgf-pipeline check-closure --check-github` 验签零残留；有任意 Worktree/分支/PR/Issue 残留即视为任务未完成。
 2. **严格默认禁用 / 严守人工边界（仅用户显式授权或绝对禁止）**：
    - `/browser`（内置浏览器子代理）与项目 Skill [browser-playtest](../../.agents/skills/browser-playtest/SKILL.md)；
    - 原生 `/swarm` 多代理群协作；
@@ -60,7 +60,7 @@
 - **标准语言**：所有面向用户的界面文案与默认中性规则/槽位文本均以**简体中文（`zh-CN`）**为准，强制通过强类型 i18n 字典或 `StringResolver` 获取，暂不提供多语言切换 UI。
 - **代码规模**：手工维护的源代码文件不得超过 **500 物理行**（测试、文档、配置/数据、锁文件除外），按职责高内聚拆分，禁止无边界的机械拆分。
 - **TDD 与实证交付**：行为改动必须先写失败测试（RED）再实现最小代码（GREEN）；禁止未实际运行命令就宣称通过；任何启动过测试服务器或浏览器的任务必须在结束前核验零残留子进程。
-- **最小改动、前置追踪 Issue 与里程碑提交纪律**：仅修改与当前任务直接相关的文件；所有流水线任务执行前必须先落地 1A 脱敏追踪 Issue（支持子 Issue）；每通过一道阶段门禁必须在独立 `.worktrees/<slug>` 内完成里程碑 `git commit`（带 `refs #<N>`）；全量门禁、独立审阅与适用审批门（Gate #1/#2/#3）均通过后可自主推送非 `main` 分支、创建并合并 PR、关闭关联 Issue 并清理 Worktree；`git tag` / `gh release create` 须人工授权，严禁直推 `main` 或强推改写历史。
+- **最小改动、前置追踪 Issue 与里程碑提交纪律**：仅修改与当前任务直接相关的文件；所有流水线任务执行前必须先落地 1A 脱敏追踪 Issue（支持子 Issue）；每通过一道阶段门禁必须在独立 `.worktrees/<slug>` 内完成里程碑 `git commit`（带 `refs #<N>`）；本地全量门禁（平台仓含 `pnpm verify:m2`）、独立审阅与适用审批门（Gate #1/#2/#3）均通过后可自主推送非 `main` 分支并创建 PR，待远端 `gh pr checks <PR> --watch` 全绿后再合并 PR、关闭关联 Issue 并清理 Worktree；`git tag` / `gh release create` 须人工授权，严禁直推 `main` 或强推改写历史。
 
 ---
 

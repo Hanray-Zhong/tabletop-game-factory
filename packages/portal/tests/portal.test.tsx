@@ -1407,10 +1407,17 @@ describe('@factory/portal 平台外壳、货架、统一大厅与 1B 全视口�
       <App
         storage={storage}
         fetchImpl={guestFetch}
-        initialEntries={['/asset-manager/reference-duel']}
+        initialEntries={['/']}
       />,
     );
+    expect(screen.getByTestId('portal-shelf')).toBeInTheDocument();
+
+    // Navigate client-side from / -> /asset-manager -> / (verifies unconditional useMatch hooks, no React #300)
+    await user.click(screen.getByTestId('nav-asset-manager'));
     expect(screen.getByTestId('am-slot-list-scroll').style.overflowY).toBe('auto');
     expect(screen.getByTestId('am-detail-pane').style.overflowY).toBe('auto');
+
+    await user.click(screen.getByTestId('nav-shelf'));
+    expect(screen.getByTestId('portal-shelf')).toBeInTheDocument();
   });
 });

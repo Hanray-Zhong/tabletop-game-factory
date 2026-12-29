@@ -78,10 +78,12 @@ M1.1 随仓库落地 3 类模板：
    - 必须包含：关联 Issue（`Closes #<N>`）、改动摘要（按三层/模块列出）、实际运行的验证门禁结果（`build` / `typecheck` / `lint` / `clause-coverage` / `vitest` / `playwright`）、兼容性影响（是否涉及 `.tgp` `schemaVersion` 或 SQLite Schema 变更）、回滚说明。
 2. **合并门禁与策略**：
    - 一个 Issue / 一个聚焦里程碑对应一个 PR；
-   - 合并前置条件：全量门禁绿色（含 CI / 本地 `verify:m2` 或对应阶段门禁）+ 独立代码/视觉审阅无未解决 Critical/Important 缺陷 + 已越过全部适用人工审批门（新游戏上线须过 Gate #1/#2/#3）；
-   - 合并方式：推荐 **Squash Merge**（单 Issue 聚焦 PR）或 Linear/Merge Commit（保留多阶段里程碑提交历史），合并后立即删除远端特性分支、本地 `main` 快进同步（`git pull --ff-only`）并清理本地 Worktree。
+   - **本地全量预检前置条件**：公开平台仓涉及 UI / 运行时 / `packages/*` / `games/*` / `scripts/*` / `pipeline/*` 的改动，创建 PR 前**必须**本地跑通全量 `pnpm verify:m2`（含 `check:docs`、Vitest 与全部 Playwright E2E）；
+   - **远端 GitHub Actions CI 硬卡点（强制）**：执行 `gh pr create` 后，**严禁立即秒合 PR**；必须执行 `gh pr checks <PR> --watch` 等待远端 GitHub Actions CI 全部必检项（如 `Verify M2 + M1 Full Gate`）明确返回 `pass` 后，方可调用 `gh pr merge`；若 CI 失败，必须在同一分支排查修复并重新等绿，绝不合入红灯 PR；
+   - 合并前置条件汇总：本地全量门禁绿色 + 远端 `gh pr checks` 全部 `pass` + 独立代码/视觉审阅无未解决 Critical/Important 缺陷 + 已越过全部适用人工审批门（新游戏上线须过 Gate #1/#2/#3）；
+   - 合并方式：公开平台仓采用 Merge Commit（`gh pr merge <PR> --merge --delete-branch`），合并后立即删除远端特性分支、本地 `main` 快进同步（`git pull --ff-only`）、清理本地 Worktree，并核验 `main` 合并触发的 CI 绿灯。
 3. **远端协作自治边界（I-A+）**：
-   - **工作流自主执行（无需逐次审批）**：创建/更新/评论/关联/关闭 1A 脱敏追踪 Issue 与子 Issue；向远端推送非 `main` Worktree 分支（`git push -u origin <branch>`）；在满足第 2 条全部合并前置条件后自主执行 `gh pr create`（遵循 §3.3 第 4 条，Markdown 正文通过 `--body-file <path>` 传入）与 `gh pr merge` 并清理已合并分支与 Worktree；
+   - **工作流自主执行（无需逐次审批）**：创建/更新/评论/关联/关闭 1A 脱敏追踪 Issue 与子 Issue；向远端推送非 `main` Worktree 分支（`git push -u origin <branch>`）；在满足第 2 条全部合并前置条件后自主执行 `gh pr create`（遵循 §3.3 第 4 条，Markdown 正文通过 `--body-file <path>` 传入）、执行 `gh pr checks <PR> --watch` 确认远端 CI 全绿后执行 `gh pr merge` 并清理已合并分支与 Worktree；
    - **仍须人工明确授权或绝对禁止**：3 道人工审批门（Gate #1/#2/#3）、创建/推送 Annotated Tag（`git tag -a`）与发布 GitHub Release（`gh release create`）须用户明确授权；**严禁**直接推送 `main`、执行 `git push --force`/`-f`、改写已发布历史或 `git reset --hard`。
 4. **任务验收后零残留收口门禁（Definition of Done，强制）**：
    - **任何任务（平台升级、缺陷修复、文档治理或单款桌游完整交付）在未同步清理以下 4 项前一律视为「未完成」**：
