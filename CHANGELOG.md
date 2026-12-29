@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **新会话意图分诊总控、私有仓 Skill 软链继承与防文档漂移门禁（refs #36；`.tgp` `schemaVersion` 与 SQLite Schema 无变动）**：
+  - 新增自动启用顶层入口总控 Skill `.agents/skills/tabletop-game-orchestrator/SKILL.md` 并重构根 `AGENTS.md`（置顶第 0 节意图分诊与人机分工，保持 `< 6000` 字节），明确纯问答不触发 Worktree/CLI、5 处人工触点口头拍板由 AI 代执行 `tgf-pipeline` 签核。
+  - 扩展 `tgf-pipeline link-platform` 同步在独立私有仓维护已忽略的 `.agents/skills` 与 `.agents/rules` 软链（零副本漂移），拆分 `private_repo_templates.py` 并在 `copyright_isolation.py` 拦截私有仓误跟踪 `.agents/{skills,rules}`。
+  - 新增 1 页人类对话式快速上手指南 `docs/guides/quickstart-dialogue.md`，全面刷新 `README.md`，并在 `docs/standards/git-and-issue-workflow.md` §4.5 与 PR 模板落地变更—文档同步矩阵。
+  - 新增确定性防文档漂移门禁 `scripts/check-doc-sync.mjs`（`pnpm check:docs`），纳入 `tests/architecture/harness-hooks.test.mjs`、`scripts/verify-m2.mjs` 与 GitHub Actions CI。
 - **M2.1 自动化流水线底座（Antigravity 原生驱动，已完成）**：
   - 新增 `pipeline/cli/`（Python 3.13 + `uv`，依赖 `pydantic`、`pypdfium2`、`pillow`、`pytest`、`ruff`，零外部 API Key 依赖）与 `pipeline/AGENTS.md`：实现 `.pipeline-state.json` 状态机与三道审批锁、跨语言一致 SHA-256 哈希、5 轮上限 / 连续 2 轮同错硬熔断器、阶段 A `prepare-inputs`（PDF 拆页渲染与多源清单）/`ingest-spec`（失败自动回滚）/SQLite FTS5 中文检索/`approval/phase-a-review.md` 自动渲染、四重 1A 版权与 n-gram 查重门禁、阶段 C2 视觉评审校验、统一 `run-gate` 及阶段 D `ingest-bug-replay` 诊断回流。
   - 新增 `.agents/hooks/pipeline-gate-guard.mjs`（防篡改、大小写与符号链接绕过、双审批锁与熔断阻断）并为 `games/reference-duel/` 签发基线 `.pipeline-state.json`；扩展 `write-guard.mjs` 纳入 `pipeline/cli/src/**` 500 行检查。

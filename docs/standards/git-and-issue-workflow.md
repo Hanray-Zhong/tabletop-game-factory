@@ -99,6 +99,20 @@ M1.1 随仓库落地 3 类模板：
        --allow-worktree .worktrees/<slug> --allow-branch <branch>
      ```
 
+### 4.5 变更—文档同步矩阵与防漂移门禁（强制）
+
+为避免 `README.md`、`AGENTS.md` 与正式规范随代码演进而漂移，实行「**SSOT 唯一真源 + 机器校验 + PR 卡点 + 私有仓软链零复制**」四层防线。任何 PR 触及以下 7 类变更时，必须同步更新受影响文档，并在合并前运行 `pnpm check:docs`（已接入 `vitest`、`pnpm verify:m2` 与 GitHub CI）：
+
+| 变更类型 | 必须同步更新的文档 / 测试 | 机器校验保障 |
+| :--- | :--- | :--- |
+| 1. 新增 / 删改 `.agents/skills/*` | `AGENTS.md`、`docs/standards/ai-workflow-spec.md`、`README.md`、`tests/architecture/harness-hooks.test.mjs` | `check:docs` 比对磁盘 Skill 数量/分类与三份文档 |
+| 2. 新增 / 删改 `.agents/hooks/*` 或 `hooks.json` | `AGENTS.md`、`README.md`、`tests/architecture/harness-hooks.test.mjs` | `check:docs` 比对 `hooks.json` 与 `.mjs` 及文档清单 |
+| 3. 新增 / 删改 `pipeline/antigravity/workflows/*.py` | `pipeline/antigravity/workflows/README.md`、`docs/standards/ai-workflow-spec.md`、`pipeline/AGENTS.md` | `check:docs` 校验全部脚本名登记齐备 |
+| 4. 新增 / 变更 `package.json` 脚本或 `tgf-pipeline` 关键命令 | `README.md`、`AGENTS.md`、`pipeline/AGENTS.md` | `check:docs` 校验文档内所有 `pnpm <script>` 与 `scripts/*.mjs` 均真实存在 |
+| 5. 变更私有仓脚手架或软链契约（`private_repo*.py` / `platform_link.py`） | `docs/standards/ai-workflow-spec.md`、同步更新独立私有仓 `.gitignore` / `eslint.config.mjs` / `AGENTS.md` / `README.md` | `pytest` + 私有仓全量门禁（`pnpm build && pnpm typecheck && pnpm lint && pnpm test` 或仓内聚合脚本）+ `.agents/{skills,rules}` 软链零复制 |
+| 6. 变更架构红线、审批门或协作边界 | `AGENTS.md`、对应 `docs/standards/*.md`、`docs/guides/quickstart-dialogue.md` | `check:docs` 校验链接、体积上限与核心指南互链 |
+| 7. 里程碑推进或版本发布 | `README.md`、`CHANGELOG.md`（发版时新增 `docs/releases/vX.Y.Z.md`） | `check:docs` 拦截过期里程碑与历史矛盾措辞 |
+
 ---
 
 ## 5. 定时拉取 Issue 自动修复规范（绑定 GitHub 远端后于 M2 启用）

@@ -403,3 +403,108 @@ def test_link_platform_atomic_prevalidation_registry_warning_and_git_sdk_guard(
     assert any(
         f.check == "private-isolation" and ".tgf-sdk/core" in f.path for f in report.findings
     )
+
+
+def test_link_platform_symlinks_agent_skills_and_rules_with_atomic_precheck_and_git_guard(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    user_cfg = tmp_path / "agent-link-user" / "config.json"
+    monkeypatch.setenv(USER_CONFIG_ENV_VAR, str(user_cfg))
+    monkeypatch.delenv(PLATFORM_ROOT_ENV_VAR, raising=False)
+
+    # Scaffold private repo bound to real WORKTREE_ROOT (which has .agents/skills & .agents/rules)
+    priv = tmp_path / "standalone-agent-links"
+    init_res = init_private_repo(priv, platform_root=WORKTREE_ROOT)
+    assert init_res["ok"] is True
+
+    # Preserve existing private repo hooks under .agents/hooks/
+    hooks_dir = priv / ".agents" / "hooks"
+    hooks_dir.mkdir(parents=True, exist_ok=True)
+    hook_file = hooks_dir / "git-guard.mjs"
+    hook_file.write_text("// private hook\n", encoding="utf-8")
+
+    res = link_platform(priv, platform_root=WORKTREE_ROOT)
+    assert res["ok"] is True
+    assert set(res["agentLinks"].keys()) == {"skills", "rules"}
+    assert (priv / ".agents" / "skills").is_symlink()
+    assert (priv / ".agents" / "rules").is_symlink()
+    assert (priv / ".agents" / "skills").resolve() == (
+        WORKTREE_ROOT / ".agents" / "skills"
+    ).resolve()
+    assert (priv / ".agents" / "rules").resolve() == (
+        WORKTREE_ROOT / ".agents" / "rules"
+    ).resolve()
+    assert (
+        priv / ".agents" / "skills" / "tabletop-game-orchestrator" / "SKILL.md"
+    ).is_file()
+    assert hook_file.read_text(encoding="utf-8") == "// private hook\n"
+
+    # Verify .gitignore (no trailing slash) ignores .agents/skills & .agents/rules symlinks
+    subprocess.run(["git", "init", "-q"], cwd=priv, check=True)
+    status_proc = subprocess.run(
+        ["git", "status", "--porcelain", ".agents/skills", ".agents/rules"],
+        cwd=priv,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert status_proc.stdout.strip() == ""
+
+    # Force-adding .agents/skills or .agents/rules in a private repo MUST be caught
+    for bad_target in (".agents/skills", ".agents/rules"):
+        subprocess.run(["git", "add", "-f", bad_target], cwd=priv, check=True)
+        priv_cp = run_copyright_check(priv)
+        assert priv_cp.passed is False
+        assert any(
+            f.check == "private-isolation" and bad_target in f.path for f in priv_cp.findings
+        )
+        subprocess.run(["git", "rm", "--cached", "-q", bad_target], cwd=priv, check=True)
+    assert run_copyright_check(priv).passed is True
+
+    # Replacing a broken/dangling .agents/skills symlink succeeds cleanly
+    (priv / ".agents" / "skills").unlink()
+    (priv / ".agents" / "skills").symlink_to(tmp_path / "does-not-exist-skills")
+    repaired = link_platform(priv, platform_root=WORKTREE_ROOT)
+    assert (priv / ".agents" / "skills").resolve() == (
+        WORKTREE_ROOT / ".agents" / "skills"
+    ).resolve()
+    assert repaired["ok"] is True
+
+    # Public platform repo tracking .agents/skills remains 100% valid
+    assert run_copyright_check(WORKTREE_ROOT, game_id="reference-duel").passed is True
+
+    # Atomic precheck: non-symlink .agents/skills or .agents/rules dir refuses mutation
+    plat_other = _make_fake_platform(tmp_path / "plat-with-agents")
+    (plat_other / ".agents" / "skills").mkdir(parents=True, exist_ok=True)
+    (plat_other / ".agents" / "rules").mkdir(parents=True, exist_ok=True)
+    before_local_cfg = (priv / LOCAL_REPO_CONFIG_FILE).read_text(encoding="utf-8")
+
+    (priv / ".agents" / "skills").unlink()
+    (priv / ".agents" / "skills").mkdir()
+    with pytest.raises(ValueError, match="non-symlink"):
+        link_platform(priv, platform_root=plat_other)
+    assert (priv / LOCAL_REPO_CONFIG_FILE).read_text(encoding="utf-8") == before_local_cfg
+
+    (priv / ".agents" / "skills").rmdir()
+    (priv / ".agents" / "rules").unlink()
+    (priv / ".agents" / "rules").mkdir()
+    with pytest.raises(ValueError, match="non-symlink"):
+        link_platform(priv, platform_root=plat_other)
+    assert (priv / LOCAL_REPO_CONFIG_FILE).read_text(encoding="utf-8") == before_local_cfg
+
+    # Atomic precheck: regular-file .agents and symlinked .agents directory are both refused
+    (priv / ".agents" / "rules").rmdir()
+    hook_file.unlink()
+    hooks_dir.rmdir()
+    (priv / ".agents").rmdir()
+    (priv / ".agents").write_text("not a dir", encoding="utf-8")
+    with pytest.raises(ValueError, match="regular file"):
+        link_platform(priv, platform_root=plat_other)
+    assert (priv / LOCAL_REPO_CONFIG_FILE).read_text(encoding="utf-8") == before_local_cfg
+
+    (priv / ".agents").unlink()
+    (priv / ".agents").symlink_to(tmp_path / "outside-agents", target_is_directory=True)
+    with pytest.raises(ValueError, match="symlinked .agents"):
+        link_platform(priv, platform_root=plat_other)
+    assert (priv / LOCAL_REPO_CONFIG_FILE).read_text(encoding="utf-8") == before_local_cfg
+

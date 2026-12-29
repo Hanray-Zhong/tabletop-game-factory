@@ -727,10 +727,23 @@ def test_adversarial_security_bypasses_symlinks_nested_repo_out_guard_and_zip_ve
 
     # P1-3 & P2-3: Private repo scaffold has eslint.config.mjs, typescript-eslint & real SDK ver
     assert (priv_repo / "eslint.config.mjs").is_file()
+    eslint_txt = (priv_repo / "eslint.config.mjs").read_text(encoding="utf-8")
+    assert ".agents/skills/**" in eslint_txt
+    assert ".agents/rules/**" in eslint_txt
+    gitignore_lines = (priv_repo / ".gitignore").read_text(encoding="utf-8").splitlines()
+    assert ".agents/skills" in gitignore_lines
+    assert ".agents/rules" in gitignore_lines
+    assert ".agents/skills/" not in gitignore_lines
+    assert ".agents/rules/" not in gitignore_lines
+    agents_txt = (priv_repo / "AGENTS.md").read_text(encoding="utf-8")
+    assert "tabletop-game-orchestrator" in agents_txt
+    assert len(agents_txt.strip().splitlines()) <= 80
+    readme_txt = (priv_repo / "README.md").read_text(encoding="utf-8")
+    assert "--platform-root" in readme_txt
+    assert "30 秒通过对话开发私有桌游" in readme_txt
     pkg_json = json.loads((priv_repo / "package.json").read_text(encoding="utf-8"))
     assert "typescript-eslint" in pkg_json["devDependencies"]
     assert "--if-present" in pkg_json["scripts"]["build"]
-    assert "--platform-root" in (priv_repo / "README.md").read_text(encoding="utf-8")
 
     standalone_priv = tmp_path / "priv-no-platform"
     init_private_repo(standalone_priv)
