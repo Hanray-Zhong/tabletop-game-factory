@@ -280,6 +280,16 @@ def validate_intake(output_dir: Path) -> dict[str, Any]:
         if state is not None
         else (0, 0)
     )
+    if state is not None and state.allowWebSearch:
+        web_log = root / "meta" / "web-research.local.json"
+        if has_symlink_component(root, web_log):
+            warnings.append("忽略软链路径 meta/web-research.local.json。")
+        elif not web_log.is_file():
+            warnings.append(
+                "本会话已开启联网核对（allowWebSearch=true），但缺少 "
+                "meta/web-research.local.json 溯源记录；建议补录检索查询与来源 URL。"
+            )
+
     live_hash = compute_file_sha256(root / "glossary.json") if glossary is not None else None
     if glossary is not None:
         unlocked = [e.canonicalEn for e in glossary.entries if not e.locked]

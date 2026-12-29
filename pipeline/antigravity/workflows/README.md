@@ -8,10 +8,10 @@
 
 | 适用阶段 | 触发阈值（满足其一即建议并发） | 编排模板 | 模型分层策略 |
 | :--- | :--- | :--- | :--- |
-| **阶段 0（原始资源汉化）** | 核心规则文档合计 `>= 16` 页或待汉化实体 `>= 40` 项 | [intake_localize.py](./intake_localize.py) | 核心规则 + 实体分片汉化用 `flash`（`await parallel`）；汇总 `localized-catalog.json` 用 `pro`，最后跑 `intake-validate` |
+| **阶段 0（原始资源汉化）** | 核心规则文档合计 `>= 16` 页或待汉化实体 `>= 40` 项 | [intake_localize.py](./intake_localize.py) | 先自动预提取核心 PDF 文本/扫描页（`meta/localize-inputs/`），再按 `batch_size` 分批 `await parallel` 派发 `flash` 分片并支持断点复用与重试；支持 `depth`（`visual-mechanics`/`index`）与标准 `stats` 归一化；确定性 Python 合并后跑 `intake-validate`，仅在校验失败时触发 `pro` 修复回退 |
 | **阶段 A（多模态解析）** | `totalPages >= 16` 或存在 `spriteSheets` 卡表图集 | [phase_a_parallel_extract.py](./phase_a_parallel_extract.py) | 规则页分片 + 卡表图集分片用 `flash`（`await parallel(items, fn)`）；汇总去主题合并用 `pro`（自动按档位消费 Stage 0 `glossary.json` 与 `localized-catalog.json`） |
 | **阶段 B / C1 / C2（代码构建）** | `entityCount >= 30` 或 `interactiveModuleCount >= 5` | [phase_b_c_parallel_build.py](./phase_b_c_parallel_build.py) | 互不重叠分片实现用 `flash`；专职只读 `research` Verifier 核验用 `pro`（阶段 C1 同步对 `c1-screenshots/` 做多模态视觉复审） |
-| **轻中体量（低于阈值）** | `totalPages < 16` 且无多张卡表图集且 `entityCount < 30` 且 `interactiveModuleCount < 5` | 无需 `run_workflow` | 直接按对应领域 Skill 顺序执行 |
+| **轻中体量（低于阈值）** | 阶段 0 核心文档 `< 16` 页且实体 `< 40` 项；阶段 A/B/C `totalPages < 16` 且无多张卡表图集且 `entityCount < 30` 且 `interactiveModuleCount < 5` | 无需 `run_workflow` | 直接按对应领域 Skill 顺序执行 |
 
 ## 2. 严禁静默自启 `/swarm` 铁律
 
@@ -29,13 +29,17 @@
 ## 4. `run_workflow` 调用参数示例
 
 ### 阶段 0 分片并行汉化（`intake_localize.py`）
-- 需先完成确认点 #1（`intake-confirm-scope` + `intake-materialize`）与确认点 #2（`intake-lock-glossary`）；分片完成后自动运行 `tgf-pipeline intake-validate` 校验 5 道硬门禁：
+- 需先完成确认点 #1（`intake-confirm-scope` + `intake-materialize`）与确认点 #2（`intake-lock-glossary`）；
+- 自动预提取核心 PDF 纯文本或扫描页图至 `meta/localize-inputs/`，按 `batch_size`（默认 `6`）分批并发并支持 `resume` 断点复用与分片校验重试；`depth` 支持 `"visual-mechanics"`（默认，缺描述卡牌强制读图提取机制）或 `"index"`（快速编目索引并标 `needsVisualExtract`）；确定性 Python 合并后运行 `tgf-pipeline intake-validate`，仅在存在错误时触发 `pro` 修复回退：
 ```json
 {
   "output_dir": "inputs/sample-skirmish",
   "mod_repo": "default",
   "worktree": "feat-sample-skirmish",
-  "shard_size": 40
+  "shard_size": 40,
+  "batch_size": 6,
+  "depth": "visual-mechanics",
+  "resume": true
 }
 ```
 

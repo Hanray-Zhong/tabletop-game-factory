@@ -44,7 +44,8 @@ description: 流水线阶段 0 自动启用（遵循 AGENTS.md 与 ai-workflow-s
 - [ ] 使用 `read_file` 核查 `<inputs-dir>/intake-manifest.json`，确认 `coreDocuments`、`narrativeDocuments`（不参与阶段 A 拆页）、`slicedDecks`（已按网格切好单卡）、`assets`、`unsupported3dFiles` 与 `ignoredL2Files`。
 
 ### Step 2：L0/L1/L2 完整性核验与 L0 豁免（`intake-record-completeness`）
-- [ ] 交叉核对核心规则书配件清单、已物化 `slicedDecks`/`assets`/`componentFiles` 与 `unmatchedUrls`；仅当确认点 #1 用户已显式授权 `--allow-web-search` 时，方可最小化检索社区配件表佐证缺件（`source: "community_web"`），严禁下载官方媒体。
+- [ ] 交叉核对核心规则书配件清单、已物化 `slicedDecks`/`assets`/`componentFiles` 与 `unmatchedUrls`；仅当确认点 #1 用户已显式授权 `--allow-web-search`（或本会话已显式授权 `/browser`）时，方可最小化检索社区配件表或官方中文译名佐证（`source: "community_web"`），严禁下载官方媒体。
+- [ ] **联网溯源必落盘**：凡本会话启用了 `--allow-web-search` 或经授权的 `/browser` 核查，**必须**按 [intake-schemas.md](./references/intake-schemas.md) §5 将检索主题、查询词、来源 URL 与结论摘要写入 `<inputs-dir>/meta/web-research.local.json`（受 `inputs/` 忽略，严禁写入 `games/` 或提交至 Git）。
 - [ ] 按 [intake-schemas.md](./references/intake-schemas.md) 编写 `<inputs-dir>/completeness-report.json`（分级标出 `L0` 规则/卡牌机制、`L1` 可降级美术/模型、`L2` 忽略封面缩略图）。
 - [ ] 运行确定性记录与报告渲染命令：
   ```bash
@@ -59,10 +60,14 @@ description: 流水线阶段 0 自动启用（遵循 AGENTS.md 与 ai-workflow-s
   uv run --project pipeline/cli tgf-pipeline intake-lock-glossary --output <inputs-dir>
   ```
   - CLI 将全部词条置 `locked: true` 并将实时 `glossaryHash` 持久化到 `meta/intake-state.json`。
+- [ ] **锁词后同步完整性报告**：若确认点 #2 修订了中文译名（与 Step 2 草案不同），**必须**同步用锁定译名更新 `<inputs-dir>/completeness-report.json` 并重跑 `tgf-pipeline intake-record-completeness --output <inputs-dir>`（完整保留已有的 `--waive-l0` 参数），消除 `completeness-report.md` 术语漂移。
 
 ### Step 4：规则与实体汉化及确定性五重门禁（`intake_localize.py` + `intake-validate`）
-- [ ] **轻中体量**（`coreDocuments` 合计 `< 16` 页且本地化实体 `< 40` 项）：按锁定术语表直接生成 `<inputs-dir>/localized-catalog.json`（严格匹配 [intake-schemas.md](./references/intake-schemas.md) `LocalizedCatalog` 契约，含 `glossaryHash`、`ruleSummaries`、`entities` 与 `narrativeIndexNotes`）。
-- [ ] **中大型体量**（`coreDocuments` 合计 `>= 16` 页或待汉化实体 `>= 40` 项）：通过 `run_workflow` 执行 [intake_localize.py](../../../pipeline/antigravity/workflows/intake_localize.py)（传入 `output_dir` 与工作区一致的 `Cwd`/`repo_root` 或 `mod_repo`/`worktree`），按文档与每 40 项实体分片派发 `flash` 子代理并行汉化，再由 `pro` 合并生成 `localized-catalog.json` 并自动触发校验。
+- [ ] **轻中体量**（`coreDocuments` 合计 `< 16` 页且本地化实体 `< 40` 项）：按锁定术语表与标准 `stats` 键名直接生成 `<inputs-dir>/localized-catalog.json`（严格匹配 [intake-schemas.md](./references/intake-schemas.md) `LocalizedCatalog` 契约，含 `glossaryHash`、`ruleSummaries`、`entities` 与 `narrativeIndexNotes`）。
+- [ ] **中大型体量**（`coreDocuments` 合计 `>= 16` 页或待汉化实体 `>= 40` 项）：**必须直接通过 `run_workflow` 调用仓内模板** [intake_localize.py](../../../pipeline/antigravity/workflows/intake_localize.py)（严禁手写一次性临时脚本绕开模板），传入 `output_dir`、工作区一致的 `Cwd`/`repo_root`（或 `mod_repo`/`worktree`）、`batch_size`（默认 `6`）与汉化深度 `depth`：
+  - `depth: "visual-mechanics"`（默认，进入开发前的推荐模式）：对缺 `description` 卡牌强制读取切卡 PNG 提取具体数值与效果（禁止写“见牌面/以卡面为准”）；
+  - `depth: "index"`（可选，适用于上千张卡牌的跨战役大归档快速编目）：翻译名称与已有描述，并自动标记 `stats.localizationDepth = "index"` 与 `stats.needsVisualExtract = true`，供下游阶段 A 精准识别待读图卡牌；
+  - 模板内置核心 PDF 文本/扫描页预提取（`meta/localize-inputs/`，避免直读超大 PDF）、分批并发（`batch_size`）、断点复用（`resume: true`）、分片确定性校验重试、标准 `stats` 别名归一化、确定性 Python 合并与校验失败时的 `pro` 修复回退。
 - [ ] 运行确定性五重门禁校验（校验 `scopeHash`、L0 完整性、术语锁与 `glossaryHash`、全部实体 `intakeAssetId` 溯源、锁词零残留英文）：
   ```bash
   uv run --project pipeline/cli tgf-pipeline intake-validate --output <inputs-dir>

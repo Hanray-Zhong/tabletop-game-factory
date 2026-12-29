@@ -162,6 +162,23 @@
 }
 ```
 
+### 3.1 推荐标准 `stats` 键名与汉化深度标记
+
+`LocalizedEntityEntry.stats` 在 Schema 层允许扩展键值，但为避免多并行分片各自发明同义键名，所有分片与合并脚本统一优先采用以下标准键名：
+
+| 键名 | 类型 | 含义说明 |
+| :--- | :--- | :--- |
+| `moduleId` | `string` | 所属模块 ID（如 `core`、`exp-alpha`） |
+| `deckName` | `string` | 所属牌组名称（中文或规范牌组标签） |
+| `row` / `col` | `integer` | 卡表图集切卡坐标（0 基行/列） |
+| `campaign` | `string` | 所属战役/扩展包名称 |
+| `character` | `string` | 所属角色/派系名称 |
+| `color` / `tier` | `string \| integer` | 卡牌色系/类型或等级/阶位 |
+| `locationNumber` / `chapter` / `part` / `secretNumber` | `string \| integer` | 地点编号、章节、分部或秘密编号 |
+| `cost` | `integer \| string` | 行动点/资源费用（也可并存 `power`/`health`/`armor`/`points`/`tags` 等机制数值） |
+| `localizationDepth` | `"visual-mechanics" \| "index"` | 本条目汉化深度：逐卡读图完整机制提取或快速编目索引 |
+| `needsVisualExtract` | `boolean` | 仅在 `index` 模式下对无原始 `description` 卡牌置 `true`，提示阶段 A 补做多模态读图 |
+
 ---
 
 ## 4. `intake-validate` 五重硬门禁速查
@@ -171,3 +188,33 @@
 3. **术语锁完整性**：`glossaryLocked=true`、`glossary.json` 全部词条 `locked=true`，且实时 SHA-256 与 `meta/intake-state.json` 的 `glossaryHash` 一致。
 4. **目录溯源与哈希绑定**：`localized-catalog.json` 的 `glossaryHash` 与锁定值一致，且全部 `entities[].intakeAssetId` 均存在于 `intake-manifest.json`。
 5. **锁词一致性扫描**：扫描 `ruleSummaries`、`entities.{nameZh,rulesTextZh}` 与 `narrativeIndexNotes`，严禁残留 `locked=true` 且 `allowEnglishInZh=false` 的 `canonicalEn` / `aliasesEn` 英文原词。
+
+---
+
+## 5. `meta/web-research.local.json`（联网检索溯源记录）
+
+当确认点 #1 显式开启 `--allow-web-search`（或经授权使用 `/browser`）核对社区配件表与官方中文译名时，将检索记录写入已忽略的 `<inputs-dir>/meta/web-research.local.json`（未落盘时 `intake-validate` 会给出非阻断告警提醒）：
+
+| 字段 | 类型 | 说明 |
+| :--- | :--- | :--- |
+| `schemaVersion` | `1` | 固定整数 `1` |
+| `sourceName` | `string` | 来源名称，与 `intake-manifest.json` 一致 |
+| `updatedAt` | `string` | ISO-8601 UTC 时间戳 |
+| `queries` | `object[]` | 每项包含 `topic`（`components`/`glossary`/`errata`）、`query`、`url`、`authority`（`official_zh`/`community_consensus`）与 `summaryZh` |
+
+```json
+{
+  "schemaVersion": 1,
+  "sourceName": "sample-skirmish",
+  "updatedAt": "2026-12-29T12:00:00Z",
+  "queries": [
+    {
+      "topic": "glossary",
+      "query": "官方中文版 术语对照表",
+      "url": "https://example.invalid/community/glossary",
+      "authority": "official_zh",
+      "summaryZh": "核实核心资源与阶段译名，已合入 glossary.json。"
+    }
+  ]
+}
+```

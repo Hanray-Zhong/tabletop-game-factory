@@ -129,7 +129,7 @@
 
 1. **扫描与确认点 #1**：执行 `tgf-pipeline intake-scan --source <raw-dir>` 识别桌面模拟模组（`Workshop/*.json` + 缓存资源）或通用目录，产出模块清单与 PDF 角色分类；经用户确认模块范围、PDF 角色与本会话是否授权联网（默认关闭）后，执行 `intake-confirm-scope` 与 `intake-materialize`（默认 `hardlink`、跨盘降级 `copy`，自动切分牌组单卡，隔离叙事/剧本 PDF 不进入阶段 A 拆页）。
 2. **完整性核验与 L0 豁免**：交叉比对本地清单（及已获授权时的社区配件表）生成 `completeness-report.json`，由 `intake-record-completeness` 渲染 `completeness-report.md`；任何未豁免 `L0` 缺失均阻断进入下游，仅允许补齐或人工附理由 `--waive-l0`。
-3. **术语锁词（确认点 #2）与并行汉化**：经用户审定 `glossary.json` 后执行 `intake-lock-glossary` 固化 `glossaryHash`；核心规则 `>= 16` 页或待汉化实体 `>= 40` 项时调用 `run_workflow` 执行 `intake_localize.py` 分片并行汉化并生成 `localized-catalog.json`，最后经 `intake-validate` 校验 5 重硬门禁。
+3. **术语锁词（确认点 #2）与并行汉化**：经用户审定 `glossary.json` 后执行 `intake-lock-glossary` 固化 `glossaryHash`（若修订了中文译名须同步刷新 `completeness-report.json/.md`；启用联网核查时须留存私有 `meta/web-research.local.json` 溯源）；核心规则 `>= 16` 页或待汉化实体 `>= 40` 项时调用 `run_workflow` 执行 `intake_localize.py`（内置核心 PDF 文本/扫描页预提取、`batch_size` 分批断点续跑、`visual-mechanics`/`index` 深度模式、确定性合并与 `pro` 修复回退）生成 `localized-catalog.json`，最后经 `intake-validate` 校验 5 重硬门禁。
 4. **无缝桥接阶段 A**：`check-readiness`、`prepare-inputs` 与 `check-copyright` 自动识别 `intake-manifest.json`，零重复切卡、跳过叙事 PDF 渲染并按合规档位消费 `glossary.json` 与 `localized-catalog.json`（`private-mod` 直接复用锁定中文译名与机制；`public-1a` 将官方中英原词全量写入 `deThemeMap` 防泄露、公共字段仅写中性中文 `{{KEY}}`）。
 
 ---
