@@ -6,7 +6,7 @@ description: 流水线阶段 C2/D 自动启用（遵循 AGENTS.md 与 ai-workflo
 # 阶段 C2 / 阶段 D：1B 全视口应用、Playwright 与视觉验收（项目 Skill）
 
 > **治理与安全铁律**：
-> 1. 遵循 `AGENTS.md` 与 [ai-workflow-spec.md](../../../docs/standards/ai-workflow-spec.md) §1.2，本 Skill 在流水线阶段 C2/D **由工作流自动启用**；可按审批门 #1 选定的渲染栈按需读取白名单全局 Skill（`pixijs-rendering` / `phaser-core` / `threejs-*` + `game-feel` / `game-ui-ux` / `camera-systems` / `performance-optimization` / `audio-design` / `shader-programming`，若环境已安装），但须严格服从 `mountApp()` 与 1A/1B 规范。
+> 1. 遵循 `AGENTS.md` 与 [ai-workflow-spec.md](../../../docs/standards/ai-workflow-spec.md) §1.2，本 Skill 在流水线阶段 C2/D **由工作流自动启用**；按审批门 #1 选定的渲染栈按需读取本仓 `.agents/skills/` 中的工作区领域 Skill（`pixijs-rendering` / `phaser-core` / `threejs-*` + `game-feel` / `game-ui-ux` / `input-systems` / `camera-systems` / `performance-optimization` / `audio-design` / `shader-programming`，零全局依赖），但须严格服从 `mountApp()` 与 1A/1B 规范。
 > 2. 需启动 `/browser` 实机复核时，**必须另获用户显式授权**后方可启用 [browser-playtest](../browser-playtest/SKILL.md)。
 > 3. 严禁未过 Gate #2 写入 `app/`、严禁篡改 `.pipeline-state.json` 或伪造 `visual-review.json` 截图哈希。
 

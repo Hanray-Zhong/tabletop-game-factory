@@ -31,7 +31,7 @@
 2. **阶段 0 + 五阶段自动化流水线与双轨 `private-mod` 解耦（零外部 API Key）**
    - `pipeline/cli/`（Python 3.13 + `uv`）承担全部确定性重活与强门禁：阶段 0 原始模组/目录扫描切卡与锁定术语汉化（`intake-*`）、L0/L1/L2 完备度预检、PDF 拆页与 SQLite FTS5 本地检索、双轨合规与 n-gram 查重、跨语言一致双审批锁（`specHash` / `prototypeHash`）、5 轮上限与连续 2 轮同错硬熔断器、`.tgm` 双端打包校验（`pack-mod`）及零残留收口验签（`check-closure`）。
    - **双向跨目录解耦与 Skill 零复制继承**：独立私有仓通过 `tgf-pipeline link-platform` 维护已忽略的 `.tgf-repo.local.json`、`.tgf-sdk/{core,asset-kit}` 与 `.agents/{skills,rules}` 软链（私有仓零副本漂移），同时自动登记至用户级 `modRepos` 注册表，平台仓冷启动即可经 `list-mod-repos` 与 `--mod-repo` 跨目录联动。
-   - 配套 **4 个确定性 Hooks**（`write-guard`、`pipeline-gate-guard`、`git-guard`、`stop-process-guard`）、**7 个自动启用流水线 Skills**（入口总控 `tabletop-game-orchestrator` + 阶段 0~D 6 项）与 **1 个显式授权 `browser-playtest` Skill**，以及 **3 份 `run_workflow` 并发编排模板**（`pipeline/antigravity/workflows/`）。
+   - 配套 **4 个确定性 Hooks**（`write-guard`、`pipeline-gate-guard`、`git-guard`、`stop-process-guard`）、**7 个自动启用流水线 Skills**（入口总控 `tabletop-game-orchestrator` + 阶段 0~D 6 项）、**1 个显式授权 `browser-playtest` Skill**、**18 个工作区 Web/桌游领域 Skills**（源自 `awesome-gamedev-agent-skills` Apache-2.0 精选子集，见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)，零全局依赖并随 `.agents/skills` 软链自动被私有仓继承），以及 **3 份 `run_workflow` 并发编排模板**（`pipeline/antigravity/workflows/`）。
 3. **内置实机测试、全链路脱敏诊断与防文档漂移门禁**
    - 支持受控合法剧本快进（`?scenario=`）、一键导出脱敏 `DiagnosticsBundle` / `bug-replay.json`、前后端脱敏 JSONL 日志（`data/logs/`）及 `scripts/collect-ai-logs.mjs` 聚合排障。
    - 新增确定性防文档漂移校验 `scripts/check-doc-sync.mjs`（`pnpm check:docs`，已纳入 `pnpm verify:m2` 与 GitHub CI），自动比对磁盘上的 Skills、Hooks、Workflows、`package.json` 脚本及相对链接与文档声明，杜绝 `README.md` 与架构实况漂移。
@@ -77,7 +77,7 @@ tabletop-game-factory/
 ├── .agents/
 │   ├── hooks/               # write-guard、pipeline-gate-guard、git-guard、stop-process-guard
 │   ├── rules/               # model_decision 按需披露规则（1A 去主题化、三层边界）
-│   └── skills/              # 7 个自动启用流水线 Skills（含 tabletop-game-orchestrator）+ 1 个显式授权 browser-playtest Skill
+│   └── skills/              # 7 个自动启用流水线 Skills + 1 个显式授权 browser-playtest Skill + 18 个工作区 Web/桌游领域 Skills（零全局依赖）
 ├── docs/
 │   ├── guides/              # 人类友好上手文档（含 30 秒对话式快速上手指南）
 │   ├── standards/           # 四大正式工程与验收规范（SSOT 真源）

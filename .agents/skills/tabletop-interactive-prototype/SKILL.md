@@ -6,7 +6,7 @@ description: 流水线阶段 C1 自动启用（遵循 AGENTS.md 与 ai-workflow-
 # 阶段 C1：空间灰盒桌游原型与审批门 #2 移交（项目 Skill）
 
 > **治理与安全铁律**：
-> 1. 遵循 `AGENTS.md` 与 [ai-workflow-spec.md](../../../docs/standards/ai-workflow-spec.md) §1.2，本 Skill 在流水线阶段 C1 **由工作流自动启用**。
+> 1. 遵循 `AGENTS.md` 与 [ai-workflow-spec.md](../../../docs/standards/ai-workflow-spec.md) §1.2，本 Skill 在流水线阶段 C1 **由工作流自动启用**；设计单屏空间布局、拖拽交互与反馈手感时，按需读取本仓 `.agents/skills/` 中的工作区领域 Skill（`game-ui-ux`、`game-feel`、`input-systems`，零全局依赖），但须严格服从本仓三层边界与 1A/双轨规范。
 > 2. 阶段 C1 虽无需正式美术插画与特效，但**必须是可直观游玩的空间灰盒桌游桌面（Spatial Greybox Tabletop）**，**严禁退化为白底纯文本表单、无样式裸按钮或暴露内部实例 ID**；**严禁在 `prototype/` 中私写规则裁决逻辑**，且**严禁自行签核审批门 #2**。
 > 3. 若需使用 `/browser` 进行实机点玩，必须额外获得用户在当前会话的显式授权。
 

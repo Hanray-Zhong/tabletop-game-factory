@@ -65,7 +65,8 @@ PRIVATE_AGENTS_MD = """# 私有桌游 Mod 仓库宪章（`private-mod`）
 1. **纯问答 / 咨询**：直接简洁回答，**禁止**强行建 Issue、建 Worktree、执行 CLI 或套用全局
    `brainstorming`。
 2. **新游戏 / 续跑 / 迭代**：自动启用经 `link-platform` 软链继承的
-   `.agents/skills/tabletop-game-orchestrator/SKILL.md` 及 6 个阶段 Skill（项目级覆盖全局默认；
+   `.agents/skills/tabletop-game-orchestrator/SKILL.md`、6 个阶段 Skill 与
+   18 个工作区 Web/桌游领域 Skill（零全局依赖，项目级覆盖全局默认；
    仅 `/browser`、`/swarm`、联网检索、Tag/Release 及非白名单全局 Skill 需人工授权，
    破坏性 Git 操作绝对禁止）。
 3. **口头确认即放行**：5 处人工触点（阶段 0 确认点 #1/#2 + 审批门 #1/#2/#3）由用户口头拍板，
@@ -195,8 +196,8 @@ PRIVATE_README_MD = """# {repo_name}
 ## 30 秒通过对话开发私有桌游
 
 日常开发与迭代**无需手敲 `tgf-pipeline` 命令行**：完成首次 `link-platform` 后，
-本仓会自动通过软链继承平台仓的 `.agents/skills`（含入口总控 `tabletop-game-orchestrator`）
-与 `.agents/rules`。
+本仓会自动通过软链继承平台仓的 `.agents/skills`（含入口总控 `tabletop-game-orchestrator`、
+6 个阶段 Skill 与 18 个工作区 Web/桌游领域 Skill）与 `.agents/rules`。
 无论你在本私有仓还是公开平台仓开启新对话，直接提出需求（如“把 `inputs/<slug>` 做成新桌游”
 或“放行 Gate #1”）即可，AI 会自动探测状态机、跑门禁并代执行签核。
 

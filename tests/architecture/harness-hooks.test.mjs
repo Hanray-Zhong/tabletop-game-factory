@@ -838,7 +838,7 @@ describe('Antigravity native harness hooks', () => {
     }
   });
 
-  it('requires all 8 project skills under .agents/skills/ with valid frontmatter, tiered auth rules, and <= 180 lines', () => {
+  it('requires all 8 project skills and 18 workspace domain skills under .agents/skills/ with valid frontmatter, limits, and attribution', () => {
     const explicitAuthSkills = ['browser-playtest'];
     const autoPipelineSkills = [
       'tabletop-game-orchestrator',
@@ -848,6 +848,26 @@ describe('Antigravity native harness hooks', () => {
       'tabletop-interactive-prototype',
       'asset-contract-and-mock',
       'tabletop-ui-smoke-test',
+    ];
+    const workspaceDomainSkills = [
+      'pixijs-rendering',
+      'phaser-core',
+      'threejs-scene-setup',
+      'threejs-gltf-loading',
+      'threejs-materials-lighting',
+      'card-game',
+      'game-feel',
+      'game-ui-ux',
+      'camera-systems',
+      'performance-optimization',
+      'input-systems',
+      'procedural-gen',
+      'puzzle',
+      'dialogue-systems',
+      'audio-design',
+      'shader-programming',
+      'ai-behavior-trees-utility-ai',
+      'game-ai',
     ];
     for (const skillName of [...explicitAuthSkills, ...autoPipelineSkills]) {
       const skillPath = `.agents/skills/${skillName}/SKILL.md`;
@@ -871,6 +891,32 @@ describe('Antigravity native harness hooks', () => {
       expect(physicalLines.length, `${skillPath} must be <= 180 lines`).toBeLessThanOrEqual(180);
     }
 
+    for (const skillName of workspaceDomainSkills) {
+      const skillPath = `.agents/skills/${skillName}/SKILL.md`;
+      expect(fs.existsSync(skillPath), `${skillPath} must exist`).toBe(true);
+      const skillText = fs.readFileSync(skillPath, 'utf8');
+      const fmMatch = skillText.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+      expect(fmMatch, `${skillPath} must contain YAML frontmatter`).not.toBeNull();
+      expect(fmMatch[1]).toMatch(new RegExp(`^name:\\s*${skillName}\\s*$`, 'm'));
+      expect(fmMatch[1]).toMatch(/^description:\s*.+/m);
+      expect(fmMatch[1]).toMatch(/^license:\s*Apache-2\.0\s*$/m);
+      expect(fmMatch[1]).toMatch(/^\s*upstream:\s*gamedev-skills\/awesome-gamedev-agent-skills\s*$/m);
+      expect(fmMatch[1]).toMatch(/^\s*tier:\s*workspace-domain\s*$/m);
+
+      const physicalLines = skillText.replace(/\r?\n$/, '').split(/\r?\n/);
+      expect(physicalLines.length, `${skillPath} must be <= 500 lines`).toBeLessThanOrEqual(500);
+      const bodyBytes = Buffer.byteLength(skillText.slice(fmMatch[0].length), 'utf8');
+      expect(bodyBytes, `${skillPath} body must be <= 24000 bytes`).toBeLessThanOrEqual(24000);
+    }
+
+    for (const attributionPath of [
+      'THIRD_PARTY_NOTICES.md',
+      'docs/third-party/awesome-gamedev-agent-skills/LICENSE',
+      'docs/third-party/awesome-gamedev-agent-skills/NOTICE',
+    ]) {
+      expect(fs.existsSync(attributionPath), `${attributionPath} must exist`).toBe(true);
+    }
+
     const workflowSpec = fs.readFileSync('docs/standards/ai-workflow-spec.md', 'utf8');
     for (const token of [
       'pixijs-rendering',
@@ -878,6 +924,10 @@ describe('Antigravity native harness hooks', () => {
       'card-game',
       'game-feel',
       'game-ui-ux',
+      'input-systems',
+      'procedural-gen',
+      'puzzle',
+      'dialogue-systems',
       'test-driven-development',
       'systematic-debugging',
       'verification-before-completion',
@@ -953,6 +1003,7 @@ describe('Antigravity native harness hooks', () => {
       'CONTRIBUTING.md',
       'SECURITY.md',
       'CODE_OF_CONDUCT.md',
+      'THIRD_PARTY_NOTICES.md',
       ...(fs.existsSync('docs/guides')
         ? fs
             .readdirSync('docs/guides')
@@ -996,7 +1047,7 @@ describe('Antigravity native harness hooks', () => {
 
   it('keeps standards docs, skills, AGENTS, CHANGELOG, templates, and M1.1/M1.2 specs/plans strictly free of commercial names and personal paths', () => {
     const commercialNameRe =
-      /(?:\b(?:steam|epic\s+games|itch\.io|boardgamearena|bga|tabletopia|tabletop\s+simulator|roll20|foundry\s*vtt|magic:\s*the\s*gathering|mtg|hearthstone|slay\s+the\s+spire|gloomhaven|catan|carcassonne|wingspan|terraforming\s+mars|scythe|arkham|dominion|splendor|azul|monopoly|warhammer|yu-gi-oh|pokemon|dungeons\s*&\s*dragons|d&d)\b|万智牌|炉石传说|杀戮尖塔|卡坦岛|幽港迷城|展翅翱翔|火星改造|大富翁|三国杀|游戏王|宝可梦|战锤|桌游模拟器|桌游竞技场)/i;
+      /(?:(?<![a-z0-9])steam(?![a-z0-9])|\b(?:epic\s+games|itch\.io|boardgamearena|bga|tabletopia|tabletop\s+simulator|roll20|foundry\s*vtt|magic:\s*the\s*gathering|mtg|hearthstone|slay\s+the\s+spire|balatro|candy\s*crush|picross|baba\s+is\s+you|gloomhaven|catan|carcassonne|wingspan|terraforming\s+mars|scythe|arkham|dominion|splendor|azul|monopoly|warhammer|yu-gi-oh|pokemon|dungeons\s*&\s*dragons|d&d)\b|万智牌|炉石传说|杀戮尖塔|卡坦岛|幽港迷城|展翅翱翔|火星改造|大富翁|三国杀|游戏王|宝可梦|战锤|桌游模拟器|桌游竞技场)/i;
 
     const listMd = (dir) =>
       fs.existsSync(dir)
@@ -1048,6 +1099,7 @@ describe('Antigravity native harness hooks', () => {
       'CONTRIBUTING.md',
       'SECURITY.md',
       'CODE_OF_CONDUCT.md',
+      'THIRD_PARTY_NOTICES.md',
       'AGENTS.md',
       ...subDomainAgents,
       'CHANGELOG.md',
@@ -1076,6 +1128,7 @@ describe('Antigravity native harness hooks', () => {
       'CONTRIBUTING.md',
       'SECURITY.md',
       'CODE_OF_CONDUCT.md',
+      'THIRD_PARTY_NOTICES.md',
       'AGENTS.md',
       ...subDomainAgents,
       'CHANGELOG.md',
@@ -1104,6 +1157,17 @@ describe('Antigravity native harness hooks', () => {
     expect(liveResult.passed).toBe(true);
     expect(liveResult.checks.autoSkills).toContain('tabletop-game-orchestrator');
     expect(liveResult.checks.explicitSkills).toEqual(['browser-playtest']);
+    expect(liveResult.checks.domainSkills).toHaveLength(18);
+    expect(liveResult.checks.domainSkills).toEqual(
+      expect.arrayContaining([
+        'card-game',
+        'pixijs-rendering',
+        'input-systems',
+        'procedural-gen',
+        'puzzle',
+        'dialogue-systems',
+      ]),
+    );
 
     // Negative test: copy minimal synced repo into tmp and inject README drift + bogus pnpm command
     const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'doc-sync-neg-'));
@@ -1123,6 +1187,7 @@ describe('Antigravity native harness hooks', () => {
         'CONTRIBUTING.md',
         'SECURITY.md',
         'CODE_OF_CONDUCT.md',
+        'THIRD_PARTY_NOTICES.md',
         'LICENSE',
         'CHANGELOG.md',
         '.github/pull_request_template.md',
@@ -1134,6 +1199,7 @@ describe('Antigravity native harness hooks', () => {
       copyDir('.agents');
       copyDir('docs/guides');
       copyDir('docs/standards');
+      copyDir('docs/third-party');
       copyDir('pipeline/antigravity/workflows');
       copyDir('scripts');
 
