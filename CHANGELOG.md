@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **阶段 0 全页图文双轨对照提取、独立 AI 多模态复审与按需剧情书解析（refs #48；`.tgp` `schemaVersion` 与 SQLite Schema 无变动）**：
+  - 新增纯标准库 `doc_quality.py` 逐页质量体检（空页、低字数、乱码/私用区字体、多栏碎片布局），升级 `doc_extract.py` 默认全页 `render_mode="hybrid"`（同步产出全页无损 PNG + 逐页文本 + 体检摘要，支持 `auto`/`scanned_only` 与 `--include-narrative`/`--narrative-render-mode`，升级缓存版本校验）。
+  - 扩展 `LocalizedCatalog.narrativeSummaries`（向下兼容默认 `[]`）并在 `validator.py` 纳入术语锁扫描。
+  - 升级 `localize_shards.py`、`localize_ops.py`、新增 `localize_prompts.py` 并升级 `intake_localize.py`：分片自动配对页段文本切片、无损页图与异常页告警，默认对全部核心规则页派发只读 `research` 多模态复审代理（`Intake-Rule-Verify-*`、`verify_model="pro"`），Fail-Closed 拦截矛盾结论并带精确页码自动回炉重试，落盘 `meta/localize-shards/verification-report.json`；支持 `include_narrative=true` 按需走同一管线提取剧情书并保持已有实体分片断点复用。
 - **新会话意图分诊总控、私有仓 Skill 软链继承与防文档漂移门禁（refs #36；`.tgp` `schemaVersion` 与 SQLite Schema 无变动）**：
   - 新增自动启用顶层入口总控 Skill `.agents/skills/tabletop-game-orchestrator/SKILL.md` 并重构根 `AGENTS.md`（置顶第 0 节意图分诊与人机分工，保持 `< 6000` 字节），明确纯问答不触发 Worktree/CLI、5 处人工触点口头拍板由 AI 代执行 `tgf-pipeline` 签核。
   - 扩展 `tgf-pipeline link-platform` 同步在独立私有仓维护已忽略的 `.agents/skills` 与 `.agents/rules` 软链（零副本漂移），拆分 `private_repo_templates.py` 并在 `copyright_isolation.py` 拦截私有仓误跟踪 `.agents/{skills,rules}`。

@@ -1,9 +1,10 @@
 """Antigravity `run_workflow` script for Stage 0 parallel rulebook & entity localization.
 
 Triggered when Stage 0 core documents total `>= 16` pages or localizable entities `>= 40`.
-Features deterministic core PDF pre-extraction, batched resumable sharding with in-place
-validation retries, depth-controlled localization, canonical `stats` normalization,
-deterministic catalog merge, and conditional `pro` repair fallback on validation failure.
+Features deterministic hybrid PDF pre-extraction (full-page lossless PNG + text + per-page
+quality diagnostics), independent read-only multimodal verification with bounded auto-retry,
+opt-in narrative document extraction, batched resumable sharding, canonical `stats`
+normalization, deterministic catalog merge, and conditional `pro` repair fallback.
 """
 
 from __future__ import annotations
@@ -11,7 +12,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import subprocess
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
@@ -23,23 +24,6 @@ DEFAULT_BATCH_SIZE = 6
 MAX_SHARD_RETRIES = 2
 DEFAULT_MAX_RENDER_PAGES: int | None = None
 DEFAULT_RULE_PAGE_CHUNK_SIZE = 20
-
-SHARD_RESULT_SCHEMA: dict[str, Any] = {
-    "type": "object",
-    "properties": {
-        "outputPath": {"type": "string"}, "itemCount": {"type": "integer"},
-        "summary": {"type": "string"},
-    },
-    "required": ["outputPath", "summary"],
-}
-MERGE_CATALOG_SCHEMA: dict[str, Any] = {
-    "type": "object",
-    "properties": {
-        "catalogPath": {"type": "string"}, "ruleSummaryCount": {"type": "integer"},
-        "entityCount": {"type": "integer"}, "summary": {"type": "string"},
-    },
-    "required": ["catalogPath", "summary"],
-}
 
 
 def _load_sibling_module(mod_name: str, candidates: list[Path | None], label: str) -> Any:
@@ -75,13 +59,36 @@ def _load_localize_ops() -> Any:
 
 _DISCOVERY, _OPS = _load_repo_discovery(), _load_localize_ops()
 VALID_DEPTHS, DEFAULT_DEPTH = _OPS.VALID_DEPTHS, _OPS.DEFAULT_DEPTH
-CANONICAL_STATS_KEYS, build_entity_shards = _OPS.CANONICAL_STATS_KEYS, _OPS.build_entity_shards
-build_rule_shards = _OPS.build_rule_shards
+VALID_RENDER_MODES, DEFAULT_RENDER_MODE = _OPS.VALID_RENDER_MODES, _OPS.DEFAULT_RENDER_MODE
+VALID_VERIFY_SCOPES, DEFAULT_VERIFY_SCOPE = _OPS.VALID_VERIFY_SCOPES, _OPS.DEFAULT_VERIFY_SCOPE
+VALID_VERIFY_MODELS, DEFAULT_VERIFY_MODEL = _OPS.VALID_VERIFY_MODELS, _OPS.DEFAULT_VERIFY_MODEL
+SHARD_RESULT_SCHEMA = _OPS.SHARD_RESULT_SCHEMA
+RULE_VERIFIER_SCHEMA = _OPS.RULE_VERIFIER_SCHEMA
+MERGE_CATALOG_SCHEMA = _OPS.MERGE_CATALOG_SCHEMA
+CANONICAL_STATS_KEYS = _OPS.CANONICAL_STATS_KEYS
+build_entity_shards, build_rule_shards = _OPS.build_entity_shards, _OPS.build_rule_shards
 _build_locked_term_patterns = _OPS.build_locked_term_patterns
 _validate_rule_shard, _validate_entity_shard = _OPS.validate_rule_shard, _OPS.validate_entity_shard
 _normalize_entity_stats = _OPS.normalize_entity_stats
 _build_safe_narrative_notes = _OPS.build_safe_narrative_notes
 _merge_localized_catalog = _OPS.merge_localized_catalog
+_format_verifier_findings = _OPS.format_verifier_findings
+_build_rule_doc_prompt = _OPS.build_rule_doc_prompt
+_build_rule_verifier_prompt = _OPS.build_rule_verifier_prompt
+_build_repair_catalog_prompt = _OPS.build_repair_catalog_prompt
+_should_verify_shard = _OPS.should_verify_shard
+_build_rule_fingerprint = _OPS.build_rule_fingerprint
+_build_verify_report_entry = _OPS.build_verify_report_entry
+_resolve_glossary_context = _OPS.resolve_glossary_context
+
+
+def _build_entity_shard_prompt(
+    output_dir: Path, shard: dict[str, Any], out_path: Path, comps: list[str],
+    *, depth: str = DEFAULT_DEPTH,
+) -> str:
+    return _OPS.build_entity_shard_prompt(
+        output_dir, shard, out_path, comps, canonical_stats_keys=CANONICAL_STATS_KEYS, depth=depth
+    )
 
 
 def _resolve_platform_root(repo_root: Path, explicit: str | Path | None = None) -> Path:
@@ -93,11 +100,17 @@ def _resolve_workflow_repo_root(workflow_args: dict[str, Any]) -> Path:
 
 
 def _build_cli_cmd(repo_root: Path, args: list[str], platform_root: Path | None = None) -> list[str]:
-    return _DISCOVERY.build_cli_cmd(repo_root, args, platform_root=platform_root, script_file=_RUNTIME.get("__file__"))
+    return _DISCOVERY.build_cli_cmd(
+        repo_root, args, platform_root=platform_root, script_file=_RUNTIME.get("__file__")
+    )
 
 
-def _build_python_cmd(repo_root: Path, args: list[str], platform_root: Path | None = None) -> list[str]:
-    return _DISCOVERY.build_python_cmd(repo_root, args, platform_root=platform_root, script_file=_RUNTIME.get("__file__"))
+def _build_python_cmd(
+    repo_root: Path, args: list[str], platform_root: Path | None = None
+) -> list[str]:
+    return _DISCOVERY.build_python_cmd(
+        repo_root, args, platform_root=platform_root, script_file=_RUNTIME.get("__file__")
+    )
 
 
 def _resolve_output_dir(repo_root: Path, workflow_args: dict[str, Any]) -> Path:
@@ -115,12 +128,21 @@ def _load_json_file(path: Path, label: str) -> dict[str, Any]:
 
 
 def _run_doc_extract(
-    repo_root: Path, output_dir: Path, *, max_render_pages: int | None = DEFAULT_MAX_RENDER_PAGES,
-    platform_root: Path | None = None,
+    repo_root: Path, output_dir: Path, *,
+    max_render_pages: int | None = DEFAULT_MAX_RENDER_PAGES,
+    render_mode: str = DEFAULT_RENDER_MODE, include_narrative: bool = False,
+    narrative_render_mode: str | None = None, platform_root: Path | None = None,
 ) -> dict[str, dict[str, Any]]:
-    cli_args = ["-m", "tgf_pipeline.intake.doc_extract", "--output", str(output_dir)]
+    cli_args = [
+        "-m", "tgf_pipeline.intake.doc_extract",
+        "--output", str(output_dir), "--render-mode", render_mode,
+    ]
     if max_render_pages is not None:
         cli_args.extend(["--max-render-pages", str(max_render_pages)])
+    if include_narrative:
+        cli_args.append("--include-narrative")
+    if narrative_render_mode is not None:
+        cli_args.extend(["--narrative-render-mode", narrative_render_mode])
     cmd = _build_python_cmd(repo_root, cli_args, platform_root=platform_root)
     proc = subprocess.run(cmd, cwd=repo_root, capture_output=True, text=True, check=False)
     if proc.returncode != 0:
@@ -137,117 +159,33 @@ def _run_doc_extract(
 
 def _prepare_core_doc_inputs(
     repo_root: Path, output_dir: Path, manifest: dict[str, Any], *,
-    max_render_pages: int | None, platform_root: Path | None = None,
+    max_render_pages: int | None, render_mode: str = DEFAULT_RENDER_MODE,
+    include_narrative: bool = False, narrative_render_mode: str | None = None,
+    platform_root: Path | None = None,
 ) -> dict[str, dict[str, Any]]:
-    core_docs = list(manifest.get("coreDocuments", []))
+    target_docs: list[tuple[dict[str, Any], str]] = [
+        (d, "core") for d in manifest.get("coreDocuments", [])
+    ]
+    if include_narrative:
+        target_docs.extend((d, "narrative") for d in manifest.get("narrativeDocuments", []))
     has_real_pdf = any(
         bool(d.get("materializedPath")) and (output_dir / str(d["materializedPath"])).is_file()
-        for d in core_docs
+        for d, _ in target_docs
     )
     if not has_real_pdf:
         return {
             str(d["docId"]): {
-                "docId": str(d["docId"]), "mode": "missing",
-                "sourcePath": str(d.get("materializedPath") or ""),
-                "textPath": None, "imagePaths": [], "oversized": False,
+                "docId": str(d["docId"]), "docGroup": grp, "mode": "missing",
+                "renderMode": (narrative_render_mode or render_mode) if grp == "narrative" else render_mode,
+                "sourcePath": str(d.get("materializedPath") or ""), "textPath": None,
+                "imagePaths": [], "pageImages": [], "pageDiagnostics": [], "oversized": False,
             }
-            for d in core_docs
+            for d, grp in target_docs
         }
     return _run_doc_extract(
-        repo_root, output_dir, max_render_pages=max_render_pages, platform_root=platform_root
-    )
-
-
-def _fmt_list(paths: list[Path]) -> str:
-    return "\n".join(f"- `{p.as_posix()}`" for p in paths) or "- (无)"
-
-
-def _build_rule_doc_prompt(
-    output_dir: Path, shard: dict[str, Any], out_path: Path, comps: list[str],
-) -> str:
-    raw_pdf = (output_dir / str(shard.get("materializedPath") or "")).as_posix()
-    mode = str(shard.get("mode", "missing"))
-    pages = int(shard.get("pageCount") or 0)
-    span = (
-        f"第 {shard['startPage']}–{shard['endPage']} / {pages} 页"
-        f"（分片 {shard['chunkIndex']}/{shard['chunkCount']}）"
-        if shard.get("chunked")
-        else f"共 {pages} 页"
-    )
-    if mode == "text" and shard.get("textPath"):
-        txt_p = (output_dir / str(shard["textPath"])).as_posix()
-        oversized_note = (
-            "（原始 PDF 体积超大，严禁直接对原始 PDF 调用 `read_file`！）"
-            if shard.get("oversized")
-            else f"（若需核对图示可按需查阅原 PDF `{raw_pdf}`）"
-        )
-        src_desc = f"预提取纯文本 `{txt_p}`（{span}）{oversized_note}"
-    elif mode == "rendered_pages" and shard.get("imagePaths"):
-        imgs = [output_dir / p for p in shard["imagePaths"]]
-        tile_note = "，含无损分块切图（`*-t01/t02...` 为同一页的无损分区，须合起来完整阅读）" if shard.get("hasTiledPages") else ""
-        trunc_note = "，本次显式启用了页数上限截断" if shard.get("truncated") else ""
-        src_desc = f"扫描版无损渲染页图（{span}，共 {len(imgs)} 张图{tile_note}{trunc_note}）：\n{_fmt_list(imgs)}"
-    else:
-        src_desc = f"核心文档 `{raw_pdf}`（{span}）"
-    return (
-        f"你是阶段 0 核心规则文档汉化专员（docId=`{shard['docId']}`, role=`{shard.get('role')}`, 范围={span}）。\n"
-        f"1. 读取术语表 `{(output_dir / 'glossary.json').as_posix()}`、{src_desc}\n"
-        f"   配件文件：\n{_fmt_list([output_dir / p for p in comps])}\n"
-        f"2. 按 `LocalizedRuleSummary` 写入 `{out_path.as_posix()}`"
-        '（`{"ruleSummaries": [{"sectionId", "titleZh", "summaryZh", "sourceDocId"}]}`，`extra="forbid"`），完整提取本范围全部规则与数值，不得跳页遗漏。\n'
-        "3. 严格遵守术语表：`allowEnglishInZh=false` 的英文词及别名"
-        "一律译为对应 `zh`，严禁残留未译英文词；禁止改仓库代码或 `glossary.json`。"
-    )
-
-
-def _fmt_shard_item(output_dir: Path, it: dict[str, Any]) -> str:
-    file_p = (output_dir / str(it["assetPath"])).as_posix() if it.get("assetPath") else ""
-    desc = " ".join(str(it.get("description") or "").split())
-    short_desc = f"{desc[:160]}…" if len(desc) > 160 else desc
-    desc_part = f", desc={short_desc!r}" if short_desc else ", desc=''"
-    loc_part = f", row={it.get('row')}, col={it.get('col')}" if it.get("kind") == "card" else ""
-    return (
-        f"- `{it['intakeAssetId']}`（kind={it['kind']}, module={it.get('moduleId', '')}, "
-        f"deckId={it.get('deckId')}, name={it.get('name', '')!r}{desc_part}{loc_part}, "
-        f"copyCount={it['copyCount']}, file=`{file_p}`）"
-    )
-
-
-def _build_entity_shard_prompt(
-    output_dir: Path, shard: dict[str, Any], out_path: Path, comps: list[str],
-    *, depth: str = DEFAULT_DEPTH,
-) -> str:
-    item_lines = "\n".join(_fmt_shard_item(output_dir, it) for it in shard["items"])
-    keys_csv = ", ".join(CANONICAL_STATS_KEYS)
-    depth_rule = (
-        "3. 深度模式=`visual-mechanics`：对所有 `desc=''` 的卡牌**必须读取**对应切卡 PNG 提取费用、数值、关键词与具体效果写入 `rulesTextZh`，严禁写「见牌面/以卡面为准」；`stats.localizationDepth` 填 `\"visual-mechanics\"`。"
-        if depth == "visual-mechanics"
-        else "3. 深度模式=`index`：快速编目索引模式，翻译名称与已有 `desc`；对 `desc=''` 卡牌写明所属牌组/角色定位并置 `stats.localizationDepth=\"index\"`、`stats.needsVisualExtract=true`。"
-    )
-    return (
-        f"你是阶段 0 第 {shard['shardIndex']} 分片卡牌/实体汉化专员（共 {shard['entityCount']} 项，depth=`{depth}`）。\n"
-        f"1. 读取锁定术语表 `{(output_dir / 'glossary.json').as_posix()}` 与清单项：\n{item_lines}\n"
-        f"   配件表：\n{_fmt_list([output_dir / p for p in comps])}\n"
-        f"2. 写入 `{out_path.as_posix()}`（`{{\"entities\": [...]}}`），严格覆盖本分片全部 {shard['entityCount']} 个 `intakeAssetId`（零漏项零多余），每项仅含 `LocalizedEntityEntry` 允许键（`intakeAssetId`, `deckId`, `nameEn`, `nameZh`, `entityType`, `rulesTextZh`, `stats`, `copyCount`），锁词零漏译。\n"
-        f"{depth_rule}\n"
-        f"4. `stats` 须优先使用标准键名（`{keys_csv}`），严禁自造同义碎片键名。"
-    )
-
-
-def _build_repair_catalog_prompt(
-    output_dir: Path, manifest: dict[str, Any], glossary_hash: str,
-    rule_paths: list[Path], entity_paths: list[Path],
-    shard_errors: list[str], validate_errors: list[str],
-) -> str:
-    err_lines = "\n".join(f"- {e}" for e in [*shard_errors, *validate_errors][:30]) or "- (无)"
-    return (
-        f"你是阶段 0 中文化目录修复专员（sourceName=`{manifest['sourceName']}`）。\n"
-        f"1. 读取锁定术语表 `{(output_dir / 'glossary.json').as_posix()}`（`glossaryHash`=`{glossary_hash}`）、"
-        f"当前目录 `{(output_dir / 'localized-catalog.json').as_posix()}` 与相关分片：\n"
-        f"规则分片：\n{_fmt_list(rule_paths)}\n实体分片：\n{_fmt_list(entity_paths)}\n"
-        f"2. 必须修复以下校验错误：\n{err_lines}\n"
-        f"3. 覆写严格符合 `LocalizedCatalog`（`extra=\"forbid\"`）的 `{(output_dir / 'localized-catalog.json').as_posix()}`，"
-        "保证 `glossaryHash` 精确一致、全部 `intakeAssetId` 可溯源且锁定英文词零残留。"
+        repo_root, output_dir, max_render_pages=max_render_pages, render_mode=render_mode,
+        include_narrative=include_narrative, narrative_render_mode=narrative_render_mode,
+        platform_root=platform_root,
     )
 
 
@@ -257,8 +195,12 @@ async def _run_batched_shards(
     validate_fn: Callable[[Any, Path], tuple[Any, list[str]]],
     prompt_fn: Callable[[Any, Path], str], role_fn: Callable[[Any], str],
     agent_fn: Any, parallel_fn: Any,
-) -> tuple[list[Any], int, list[str]]:
+    verify_fn: Callable[[Any, Path], Awaitable[tuple[bool, list[str], dict[str, Any] | None]]]
+    | None = None,
+    reused_verify_fn: Callable[[Any, dict[str, Any]], dict[str, Any]] | None = None,
+) -> tuple[list[Any], int, list[str], list[dict[str, Any]]]:
     results: list[Any] = [None] * len(items)
+    verify_reports: list[dict[str, Any] | None] = [None] * len(items)
     pending: list[tuple[int, Any, Path, dict[str, Any]]] = []
     reused = 0
     for idx, (meta, out_path) in enumerate(items):
@@ -270,50 +212,62 @@ async def _run_batched_shards(
                     "outputPath": out_path.as_posix(), "itemCount": len(parsed),
                     "summary": "reused valid shard", "reused": True,
                 }
+                if reused_verify_fn is not None:
+                    verify_reports[idx] = reused_verify_fn(meta, fp)
                 reused += 1
                 continue
         pending.append((idx, meta, out_path, fp))
 
     shard_errors: list[str] = []
 
-    async def _run_one(entry: tuple[int, Any, Path, dict[str, Any]]) -> tuple[int, Any, list[str], Path, dict[str, Any]]:
+    async def _run_one(
+        entry: tuple[int, Any, Path, dict[str, Any]]
+    ) -> tuple[int, Any, list[str], Path, dict[str, Any], dict[str, Any] | None]:
         idx, meta, out_path, fp = entry
-        base_prompt = prompt_fn(meta, out_path)
-        role = role_fn(meta)
+        base_prompt, role = prompt_fn(meta, out_path), role_fn(meta)
         last_res: Any = None
         last_errs: list[str] = []
+        last_verify: dict[str, Any] | None = None
+        err_source = "确定性校验"
         for attempt in range(max_retries + 1):
             prompt = (
                 base_prompt if attempt == 0 else (
-                    f"{base_prompt}\n\n【第 {attempt} 次校验修复指令】上一次输出 `{out_path.as_posix()}` "
-                    "未通过确定性校验，请逐条修正后覆写同一文件：\n"
+                    f"{base_prompt}\n\n【第 {attempt} 次校验修复指令】上一次输出 "
+                    f"`{out_path.as_posix()}` 未通过{err_source}，请逐条修正后覆写同一文件：\n"
                     + "\n".join(f"- {e}" for e in last_errs[:20])
                 )
             )
             last_res = await agent_fn(
                 prompt=prompt, schema=SHARD_RESULT_SCHEMA, role=role, model="flash"
             )
-            _, last_errs = validate_fn(meta, out_path)
-            if not last_errs:
-                return idx, last_res, [], out_path, fp
-        return idx, last_res, [f"[{role}] {e}" for e in last_errs], out_path, fp
+            _, det_errs = validate_fn(meta, out_path)
+            if det_errs:
+                last_errs, err_source = det_errs, "确定性校验"
+                continue
+            if verify_fn is not None:
+                v_passed, v_errs, v_report = await verify_fn(meta, out_path)
+                if v_report is not None:
+                    last_verify = {**v_report, "attempts": attempt + 1}
+                if not v_passed:
+                    last_errs, err_source = v_errs, "独立多模态页图比对复审"
+                    continue
+            return idx, last_res, [], out_path, fp, last_verify
+        return idx, last_res, [f"[{role}] {e}" for e in last_errs], out_path, fp, last_verify
 
     index_dirty = False
     for off in range(0, len(pending), batch_size):
-        batch = pending[off : off + batch_size]
-        batch_out = await parallel_fn(batch, _run_one)
-        for idx, res, errs, out_path, fp in batch_out:
-            results[idx] = res
+        batch_out = await parallel_fn(pending[off : off + batch_size], _run_one)
+        for idx, res, errs, out_path, fp, v_rep in batch_out:
+            results[idx], verify_reports[idx] = res, v_rep
             if not errs:
                 shard_index[out_path.name] = fp
-                index_dirty = True
             else:
                 shard_index.pop(out_path.name, None)
-                index_dirty = True
                 shard_errors.extend(errs)
+            index_dirty = True
     if index_dirty:
         _OPS.atomic_write_json(index_path, shard_index)
-    return results, reused, shard_errors
+    return results, reused, shard_errors, [r for r in verify_reports if r is not None]
 
 
 def _run_intake_validate(
@@ -323,8 +277,10 @@ def _run_intake_validate(
     cli_args = ["intake-validate", "--output", str(output_dir)]
     if allow_draft_glossary:
         cli_args.append("--allow-draft-glossary")
-    cmd = _build_cli_cmd(repo_root, cli_args, platform_root=platform_root)
-    proc = subprocess.run(cmd, cwd=repo_root, capture_output=True, text=True, check=False)
+    proc = subprocess.run(
+        _build_cli_cmd(repo_root, cli_args, platform_root=platform_root),
+        cwd=repo_root, capture_output=True, text=True, check=False,
+    )
     raw = proc.stdout.strip() or proc.stderr.strip()
     try:
         payload = json.loads(raw) if raw else {}
@@ -333,31 +289,8 @@ def _run_intake_validate(
     return proc.returncode, payload
 
 
-def _resolve_glossary_context(
-    output_dir: Path, state: dict[str, Any], *, require_locked: bool
-) -> tuple[dict[str, Any], str, bool]:
-    glossary_path = output_dir / "glossary.json"
-    if not glossary_path.is_file():
-        raise RuntimeError(f"Stage 0 glossary.json is missing: {glossary_path}")
-    glossary = _load_json_file(glossary_path, "glossary")
-    if not isinstance(glossary.get("entries"), list):
-        raise TypeError(f"Stage 0 glossary.json has invalid entries list: {glossary_path}")
-    live_hash = _OPS.compute_file_sha256_lf(glossary_path)
-    is_locked = bool(state.get("glossaryLocked") and state.get("glossaryHash"))
-    if is_locked:
-        glossary_hash = str(state["glossaryHash"])
-        if glossary_hash != live_hash:
-            raise RuntimeError(f"Stage 0 locked glossary hash drifted (state={glossary_hash}, live={live_hash}).")
-        return glossary, glossary_hash, True
-    if require_locked:
-        raise RuntimeError(
-            f"Stage 0 glossary is not locked. Run `tgf-pipeline intake-lock-glossary --output {output_dir}` first."
-        )
-    return glossary, live_hash, False
-
-
 async def main(workflow_args: dict[str, Any]) -> dict[str, Any]:
-    """Execute batched resumable Stage 0 localization and deterministic `intake-validate`."""
+    """Execute batched resumable Stage 0 localization, AI visual verification, and validation."""
     agent_fn, parallel_fn = _RUNTIME["agent"], _RUNTIME["parallel"]
     phase_fn = _RUNTIME.get("phase", lambda _name: None)
     log_fn = _RUNTIME.get("log", lambda *_args: None)
@@ -366,24 +299,13 @@ async def main(workflow_args: dict[str, Any]) -> dict[str, Any]:
     explicit_plat = workflow_args.get("platform_root")
     platform_root = _resolve_platform_root(repo_root, explicit_plat)
     output_dir = _resolve_output_dir(repo_root, workflow_args)
-    shard_size = int(workflow_args.get("shard_size", PARALLEL_ENTITY_THRESHOLD))
-    batch_size = int(workflow_args.get("batch_size", DEFAULT_BATCH_SIZE))
-    depth = str(workflow_args.get("depth", DEFAULT_DEPTH))
-    resume = bool(workflow_args.get("resume", True))
-    max_retries = int(workflow_args.get("max_shard_retries", MAX_SHARD_RETRIES))
-    raw_max_render = workflow_args.get("max_render_pages", DEFAULT_MAX_RENDER_PAGES)
-    max_render_pages = None if raw_max_render is None else int(raw_max_render)
-    rule_chunk_size = int(workflow_args.get("rule_page_chunk_size", DEFAULT_RULE_PAGE_CHUNK_SIZE))
-    if batch_size <= 0:
-        raise ValueError(f"batch_size must be positive, got {batch_size}")
-    if depth not in VALID_DEPTHS:
-        raise ValueError(f"Invalid depth {depth!r}; expected one of {', '.join(VALID_DEPTHS)}")
-    if max_retries < 0:
-        raise ValueError(f"max_shard_retries must be >= 0, got {max_retries}")
-    if max_render_pages is not None and max_render_pages <= 0:
-        raise ValueError(f"max_render_pages must be positive or None, got {max_render_pages}")
-    if rule_chunk_size <= 0:
-        raise ValueError(f"rule_page_chunk_size must be positive, got {rule_chunk_size}")
+    opts = _OPS.parse_localize_options(
+        workflow_args, valid_depths=VALID_DEPTHS, default_depth=DEFAULT_DEPTH,
+        valid_render_modes=VALID_RENDER_MODES, default_render_mode=DEFAULT_RENDER_MODE,
+        default_shard_size=PARALLEL_ENTITY_THRESHOLD, default_batch_size=DEFAULT_BATCH_SIZE,
+        default_max_retries=MAX_SHARD_RETRIES, default_max_render_pages=DEFAULT_MAX_RENDER_PAGES,
+        default_rule_chunk_size=DEFAULT_RULE_PAGE_CHUNK_SIZE,
+    )
 
     manifest = _load_json_file(output_dir / "intake-manifest.json", "manifest")
     state = _load_json_file(output_dir / "meta" / "intake-state.json", "state")
@@ -395,61 +317,131 @@ async def main(workflow_args: dict[str, Any]) -> dict[str, Any]:
     shards_dir = output_dir / "meta" / "localize-shards"
     shards_dir.mkdir(parents=True, exist_ok=True)
     index_path = shards_dir / "index.json"
-    try:
-        raw_idx = json.loads(index_path.read_text(encoding="utf-8")) if index_path.is_file() else {}
-        shard_index: dict[str, Any] = raw_idx if isinstance(raw_idx, dict) else {}
-    except (OSError, ValueError):
-        shard_index = {}
+    shard_index = _OPS.load_shard_index(index_path)
 
     doc_inputs = _prepare_core_doc_inputs(
-        repo_root, output_dir, manifest, max_render_pages=max_render_pages,
+        repo_root, output_dir, manifest, max_render_pages=opts["max_render_pages"],
+        render_mode=opts["render_mode"], include_narrative=opts["include_narrative"],
+        narrative_render_mode=opts["narrative_render_mode"],
         platform_root=platform_root if explicit_plat is not None else None,
     )
-    rule_shards = build_rule_shards(output_dir, manifest, doc_inputs, page_chunk_size=rule_chunk_size)
-    rule_items = [(rs, shards_dir / rs["shardFile"]) for rs in rule_shards]
-    rule_results, reused_rules, shard_errors = [], 0, []
-    if rule_items:
-        phase_fn("Stage 0: Core Rulebook Localization")
-        rule_results, reused_rules, r_errs = await _run_batched_shards(
-            rule_items, batch_size=batch_size, resume=resume, max_retries=max_retries,
-            shard_index=shard_index, index_path=index_path,
-            fingerprint_fn=lambda rs: {
-                "kind": "rule", "glossaryHash": glossary_hash, "docId": str(rs["docId"]),
-                "startPage": rs["startPage"], "endPage": rs["endPage"], "mode": rs["mode"],
-                "textPath": rs.get("textPath"), "imagePaths": rs.get("imagePaths", []),
-            },
-            validate_fn=lambda rs, p: _validate_rule_shard(p, str(rs["docId"]), patterns),
-            prompt_fn=lambda rs, p: _build_rule_doc_prompt(output_dir, rs, p, comps),
-            role_fn=lambda rs: str(rs["shardRole"]), agent_fn=agent_fn, parallel_fn=parallel_fn,
-        )
-        shard_errors.extend(r_errs)
+    all_doc_shards = build_rule_shards(
+        output_dir, manifest, doc_inputs,
+        page_chunk_size=opts["rule_chunk_size"], include_narrative=opts["include_narrative"],
+    )
+    core_items = [
+        (rs, shards_dir / rs["shardFile"])
+        for rs in all_doc_shards if rs.get("docGroup") != "narrative"
+    ]
+    narr_items = [
+        (rs, shards_dir / rs["shardFile"])
+        for rs in all_doc_shards if rs.get("docGroup") == "narrative"
+    ]
 
-    entity_shards = build_entity_shards(manifest, shard_size=shard_size)
+    async def _verify_rule(
+        rs: dict[str, Any], out_path: Path
+    ) -> tuple[bool, list[str], dict[str, Any] | None]:
+        if not _should_verify_shard(
+            rs, verify_rules=opts["verify_rules"], verify_scope=opts["verify_scope"]
+        ):
+            return True, [], _build_verify_report_entry(
+                rs, verified=False, reused=False, verdict="SKIPPED", findings=[], summary=""
+            )
+        v_res = await agent_fn(
+            prompt=_build_rule_verifier_prompt(output_dir, rs, out_path),
+            schema=RULE_VERIFIER_SCHEMA,
+            role=str(rs.get("verifyRole") or f"Intake-Rule-Verify-{rs['docId']}"),
+            type_name="research", model=opts["verify_model"],
+        )
+        passed_v, v_errs = _format_verifier_findings(v_res)
+        summary = str(v_res.get("summary") or "") if isinstance(v_res, dict) else ""
+        findings = (
+            v_res.get("findings")
+            if isinstance(v_res, dict)
+            and isinstance(v_res.get("findings"), list)
+            and (passed_v or v_res.get("findings"))
+            else v_errs
+        )
+        return passed_v, v_errs, _build_verify_report_entry(
+            rs, verified=True, reused=False, verdict="PASS" if passed_v else "FAIL",
+            findings=findings, summary=summary,
+        )
+
+    rule_kw = {
+        "batch_size": opts["batch_size"], "resume": opts["resume"],
+        "max_retries": opts["max_retries"], "shard_index": shard_index, "index_path": index_path,
+        "fingerprint_fn": lambda rs: _build_rule_fingerprint(
+            rs, glossary_hash=glossary_hash, opts=opts
+        ),
+        "validate_fn": lambda rs, p: _validate_rule_shard(p, str(rs["docId"]), patterns),
+        "prompt_fn": lambda rs, p: _build_rule_doc_prompt(output_dir, rs, p, comps),
+        "role_fn": lambda rs: str(rs["shardRole"]), "agent_fn": agent_fn, "parallel_fn": parallel_fn,
+        "verify_fn": _verify_rule,
+        "reused_verify_fn": lambda rs, fp: _build_verify_report_entry(
+            rs, verified=bool(fp.get("verified")), reused=True,
+            verdict="REUSED_PASS" if fp.get("verified") else "SKIPPED", findings=[], summary="reused",
+        ),
+    }
+    rule_results, reused_rules, shard_errors, verify_reports = [], 0, [], []
+    if core_items:
+        phase_fn("Stage 0: Core Rulebook Localization & Visual Verification")
+        rule_results, reused_rules, r_errs, r_vrep = await _run_batched_shards(core_items, **rule_kw)
+        shard_errors.extend(r_errs)
+        verify_reports.extend(r_vrep)
+
+    narr_results, reused_narrs = [], 0
+    if narr_items:
+        phase_fn("Stage 0: Narrative Document Localization & Visual Verification")
+        narr_results, reused_narrs, n_errs, n_vrep = await _run_batched_shards(narr_items, **rule_kw)
+        shard_errors.extend(n_errs)
+        verify_reports.extend(n_vrep)
+
+    entity_shards = build_entity_shards(manifest, shard_size=opts["shard_size"])
     entity_items = [(s, shards_dir / f"entities-{s['shardIndex']:02d}.json") for s in entity_shards]
     entity_results, reused_entities = [], 0
     if entity_items:
         phase_fn("Stage 0: Card & Asset Entity Localization")
-        entity_results, reused_entities, e_errs = await _run_batched_shards(
-            entity_items, batch_size=batch_size, resume=resume, max_retries=max_retries,
-            shard_index=shard_index, index_path=index_path,
+        entity_results, reused_entities, e_errs, _ = await _run_batched_shards(
+            entity_items, batch_size=opts["batch_size"], resume=opts["resume"],
+            max_retries=opts["max_retries"], shard_index=shard_index, index_path=index_path,
             fingerprint_fn=lambda s: {
-                "kind": "entities", "glossaryHash": glossary_hash, "depth": depth,
+                "kind": "entities", "glossaryHash": glossary_hash, "depth": opts["depth"],
                 "expectedIds": [str(i["intakeAssetId"]) for i in s["items"]],
             },
             validate_fn=lambda s, p: _validate_entity_shard(
-                p, [str(i["intakeAssetId"]) for i in s["items"]], patterns, depth=depth
+                p, [str(i["intakeAssetId"]) for i in s["items"]], patterns, depth=opts["depth"]
             ),
-            prompt_fn=lambda s, p: _build_entity_shard_prompt(output_dir, s, p, comps, depth=depth),
+            prompt_fn=lambda s, p: _build_entity_shard_prompt(
+                output_dir, s, p, comps, depth=opts["depth"]
+            ),
             role_fn=lambda s: f"Intake-Entities-{s['shardIndex']:02d}",
             agent_fn=agent_fn, parallel_fn=parallel_fn,
         )
         shard_errors.extend(e_errs)
 
+    verified_count = sum(1 for r in verify_reports if r.get("verified"))
+    verify_failures = sum(1 for r in verify_reports if r.get("verdict") == "FAIL")
+    verify_report_path: str | None = None
+    if core_items or narr_items:
+        v_path = shards_dir / "verification-report.json"
+        _OPS.atomic_write_json(v_path, {
+            "schemaVersion": 1, "sourceName": manifest.get("sourceName"),
+            "renderMode": opts["render_mode"], "includeNarrative": opts["include_narrative"],
+            "verifyRules": opts["verify_rules"], "verifyScope": opts["verify_scope"],
+            "verifyModel": opts["verify_model"], "verifiedShards": verified_count,
+            "failedShards": verify_failures, "shards": verify_reports,
+        })
+        verify_report_path = v_path.relative_to(output_dir).as_posix()
+
+    all_rule_items = [*core_items, *narr_items]
     phase_fn("Stage 0: Merge Localized Catalog")
     merge_result = _merge_localized_catalog(
-        output_dir, manifest, glossary_hash, rule_items, entity_items, depth, patterns
+        output_dir, manifest, glossary_hash, all_rule_items, entity_items, opts["depth"], patterns
     )
-    val_kw = {"allow_draft_glossary": not is_locked, **({"platform_root": platform_root} if explicit_plat is not None else {})}
+    val_kw = {
+        "allow_draft_glossary": not is_locked,
+        **({"platform_root": platform_root} if explicit_plat is not None else {}),
+    }
     phase_fn("Stage 0: Deterministic Intake Validation")
     exit_code, validate_result = _run_intake_validate(repo_root, output_dir, **val_kw)
     passed, repair_invoked = exit_code == 0 and bool(validate_result.get("passed")), False
@@ -459,7 +451,7 @@ async def main(workflow_args: dict[str, Any]) -> dict[str, Any]:
         merge_result = await agent_fn(
             prompt=_build_repair_catalog_prompt(
                 output_dir, manifest, glossary_hash,
-                [p for _, p in rule_items], [p for _, p in entity_items],
+                [p for _, p in all_rule_items], [p for _, p in entity_items],
                 shard_errors, list(validate_result.get("errors") or []),
             ),
             schema=MERGE_CATALOG_SCHEMA, role="Intake-Catalog-Repair", model="pro",
@@ -468,19 +460,31 @@ async def main(workflow_args: dict[str, Any]) -> dict[str, Any]:
         passed = exit_code == 0 and bool(validate_result.get("passed"))
 
     total_entities = sum(s["entityCount"] for s in entity_shards)
-    next_action = "FIX_INTAKE_VALIDATION" if not passed else ("INTAKE_VALIDATED" if is_locked else "AWAIT_STAGE0_APPROVAL")
+    next_action = (
+        "FIX_INTAKE_VALIDATION"
+        if not passed
+        else ("INTAKE_VALIDATED" if is_locked else "AWAIT_STAGE0_APPROVAL")
+    )
     log_fn(
-        f"Stage 0 localize finished: entities={total_entities} depth={depth} locked={is_locked} "
-        f"reused={reused_rules}+{reused_entities} repair={repair_invoked} passed={passed}"
+        f"Stage 0 localize finished: entities={total_entities} depth={opts['depth']} "
+        f"render={opts['render_mode']} verified={verified_count} verifyFails={verify_failures} "
+        f"narratives={len(narr_results)} locked={is_locked} repair={repair_invoked} passed={passed}"
     )
     return {
         "outputDir": output_dir.as_posix(), "sourceName": manifest.get("sourceName"),
-        "glossaryHash": glossary_hash, "glossaryLocked": is_locked, "pendingApproval": not is_locked,
-        "depth": depth, "batchSize": batch_size, "ruleShardCount": len(rule_results),
+        "glossaryHash": glossary_hash, "glossaryLocked": is_locked,
+        "pendingApproval": not is_locked, "depth": opts["depth"], "batchSize": opts["batch_size"],
+        "renderMode": opts["render_mode"], "includeNarrative": opts["include_narrative"],
+        "verifyRules": opts["verify_rules"], "verifyScope": opts["verify_scope"],
+        "verifyModel": opts["verify_model"], "verifiedRuleShards": verified_count,
+        "verificationFailures": verify_failures, "verificationReportPath": verify_report_path,
+        "ruleShardCount": len(rule_results), "narrativeShardCount": len(narr_results),
         "entityShardCount": len(entity_results), "reusedRuleShards": reused_rules,
-        "reusedEntityShards": reused_entities, "shardErrorCount": len(shard_errors),
-        "repairInvoked": repair_invoked, "totalEntities": total_entities, "ruleResults": rule_results,
-        "entityResults": entity_results, "mergeResult": merge_result, "validateExitCode": exit_code,
+        "reusedNarrativeShards": reused_narrs, "reusedEntityShards": reused_entities,
+        "shardErrorCount": len(shard_errors), "repairInvoked": repair_invoked,
+        "totalEntities": total_entities, "ruleResults": rule_results,
+        "narrativeResults": narr_results, "entityResults": entity_results,
+        "mergeResult": merge_result, "validateExitCode": exit_code,
         "validateResult": validate_result, "nextAction": next_action,
     }
 

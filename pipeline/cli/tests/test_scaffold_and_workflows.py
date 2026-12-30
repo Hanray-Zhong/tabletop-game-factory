@@ -1595,23 +1595,36 @@ def test_intake_localize_batching_retries_depth_and_pdf_extract(
     batch_sizes_seen: list[int] = []
     attempts_by_role: dict[str, int] = {}
     prompts_by_role: dict[str, list[str]] = {}
+    verifier_calls: list[dict[str, Any]] = []
 
     def mock_agent(
         prompt: str | None = None,
         schema: dict[str, Any] | str | None = None,
         role: str | None = None,
+        type_name: str = "self",
+        workspace: str = "inherit",
         model: str | None = None,
     ) -> Any:
         assert prompt and schema is not None and role
         attempts_by_role[role] = attempts_by_role.get(role, 0) + 1
         prompts_by_role.setdefault(role, []).append(prompt)
         attempt = attempts_by_role[role]
-        m = re.search(r"写入 `([^`]+\.json)`", prompt)
-        assert m
-        target = Path(m.group(1))
-        target.parent.mkdir(parents=True, exist_ok=True)
 
         async def _run() -> dict[str, Any]:
+            if role.startswith("Intake-Rule-Verify-"):
+                verifier_calls.append(
+                    {"role": role, "type_name": type_name, "model": model, "prompt": prompt}
+                )
+                return {
+                    "verdict": "PASS",
+                    "checkedPages": [1],
+                    "findings": [],
+                    "summary": "all pages verified",
+                }
+            m = re.search(r"写入 `([^`]+\.json)`", prompt)
+            assert m
+            target = Path(m.group(1))
+            target.parent.mkdir(parents=True, exist_ok=True)
             if role.startswith("Intake-Rule-"):
                 doc_id = role.removeprefix("Intake-Rule-")
                 # Both docs share sectionId "S-01" to verify deterministic disambiguation
@@ -1713,12 +1726,28 @@ def test_intake_localize_batching_retries_depth_and_pdf_extract(
     assert "见牌面" in retry_prompt
     assert "AP" in retry_prompt
 
-    # Real PDF pre-extraction fed text file for doc-text and rendered PNGs for doc-scan
+    # Real PDF pre-extraction fed hybrid text+PNG for doc-text and PNGs for doc-scan
     assert "meta/localize-inputs/rule-doc-text.txt" in prompts_by_role["Intake-Rule-doc-text"][0]
+    assert (
+        "meta/localize-inputs/pages-doc-text/page-001.png"
+        in prompts_by_role["Intake-Rule-doc-text"][0]
+    )
+    assert "图文双轨对照铁律" in prompts_by_role["Intake-Rule-doc-text"][0]
     assert (
         "meta/localize-inputs/pages-doc-scan/page-001.png"
         in prompts_by_role["Intake-Rule-doc-scan"][0]
     )
+    # Both core rule docs received independent read-only multimodal verification
+    assert res["renderMode"] == "hybrid"
+    assert res["verifiedRuleShards"] == 2
+    assert res["verificationFailures"] == 0
+    assert res["verificationReportPath"] == "meta/localize-shards/verification-report.json"
+    assert (output_dir / "meta" / "localize-shards" / "verification-report.json").is_file()
+    assert {c["role"] for c in verifier_calls} == {
+        "Intake-Rule-Verify-doc-text",
+        "Intake-Rule-Verify-doc-scan",
+    }
+    assert all(c["type_name"] == "research" and c["model"] == "pro" for c in verifier_calls)
 
     # Duplicate sectionId across two rule docs was deterministically disambiguated
     catalog = json.loads((output_dir / "localized-catalog.json").read_text(encoding="utf-8"))
@@ -1820,14 +1849,31 @@ def test_intake_localize_chunks_long_scanned_rulebook_full_pages(
 
     seen_roles: list[str] = []
     seen_prompts: dict[str, str] = {}
+    seen_verify_roles: list[str] = []
 
     def mock_agent(
         prompt: str | None = None,
         schema: dict[str, Any] | str | None = None,
         role: str | None = None,
+        type_name: str = "self",
+        workspace: str = "inherit",
         model: str | None = None,
     ) -> Any:
         assert prompt and schema is not None and role
+        if role.startswith("Intake-Rule-Verify-"):
+            seen_verify_roles.append(role)
+
+            async def _verify() -> dict[str, Any]:
+                assert type_name == "research"
+                return {
+                    "verdict": "PASS",
+                    "checkedPages": [1, 2],
+                    "findings": [],
+                    "summary": "chunk verified",
+                }
+
+            return _verify()
+
         seen_roles.append(role)
         seen_prompts[role] = prompt
         m = re.search(r"写入 `([^`]+\.json)`", prompt)
@@ -1894,6 +1940,12 @@ def test_intake_localize_chunks_long_scanned_rulebook_full_pages(
         "Intake-Rule-big-scan-p003-004",
         "Intake-Rule-big-scan-p005-005",
     ]
+    assert seen_verify_roles == [
+        "Intake-Rule-Verify-big-scan-p001-002",
+        "Intake-Rule-Verify-big-scan-p003-004",
+        "Intake-Rule-Verify-big-scan-p005-005",
+    ]
+    assert res["verifiedRuleShards"] == 3
     assert "page-001.png" in seen_prompts["Intake-Rule-big-scan-p001-002"]
     assert "page-005.png" in seen_prompts["Intake-Rule-big-scan-p005-005"]
     catalog = json.loads((output_dir / "localized-catalog.json").read_text(encoding="utf-8"))
@@ -1902,6 +1954,342 @@ def test_intake_localize_chunks_long_scanned_rulebook_full_pages(
         "SEC-Intake-Rule-big-scan-p003-004",
         "SEC-Intake-Rule-big-scan-p005-005",
     ]
+
+
+def test_intake_localize_hybrid_verifier_retry_and_opt_in_narrative(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, _ = _make_repo(tmp_path)
+    output_dir = repo / "inputs" / "hybrid-verify"
+    (output_dir / "meta").mkdir(parents=True, exist_ok=True)
+    (output_dir / "rulebook" / "core").mkdir(parents=True, exist_ok=True)
+    (output_dir / "rulebook" / "narrative").mkdir(parents=True, exist_ok=True)
+
+    clean_p = (
+        "Core Turn Sequence: Each player receives three action points at the start of their turn "
+        "and may spend them to move, scout, construct camps, or resolve encounter challenges."
+    )
+    garbled_p = (
+        "Dice Icon Reference \ufffd\ue001\ue002: Compare rolled shield and blade icons to resolve "
+        "each combat round cleanly without skipping modifiers."
+    )
+    write_synthetic_pdf(
+        output_dir / "rulebook" / "core" / "core-rules.pdf",
+        [clean_p, clean_p, "", garbled_p],
+    )
+    write_synthetic_pdf(
+        output_dir / "rulebook" / "narrative" / "story-ap.pdf",
+        [clean_p, ""],
+    )
+
+    intake_manifest: dict[str, Any] = {
+        "schemaVersion": 1,
+        "sourceKind": "fallback_dir",
+        "sourceName": "hybrid-verify",
+        "selectedModules": ["core"],
+        "scopeHash": "sha256:hv1",
+        "requestedCopyMode": "copy",
+        "effectiveCopyMode": "copy",
+        "coreDocuments": [
+            {
+                "docId": "core-rules",
+                "title": "Core Rules",
+                "sourceRelPath": "core-rules.pdf",
+                "moduleId": "core",
+                "role": "core_rulebook",
+                "confidence": "high",
+                "reason": "core",
+                "pageCount": 4,
+                "extractableChars": 300,
+                "materializedPath": "rulebook/core/core-rules.pdf",
+            }
+        ],
+        "narrativeDocuments": [
+            {
+                "docId": "story-ap",
+                "title": "Campaign Chronicle",
+                "sourceRelPath": "story-ap.pdf",
+                "moduleId": "core",
+                "role": "narrative_book",
+                "confidence": "high",
+                "reason": "narrative",
+                "pageCount": 2,
+                "extractableChars": 120,
+                "materializedPath": "rulebook/narrative/story-ap.pdf",
+            }
+        ],
+        "slicedDecks": [
+            {
+                "deckId": "d1",
+                "slug": "d1",
+                "name": "Deck One",
+                "moduleId": "core",
+                "cols": 1,
+                "rows": 1,
+                "gridSource": "tts_manifest",
+                "uniqueBack": False,
+                "sheetPath": "assets/cards/sheets/d1.png",
+                "sharedBackPath": None,
+                "cellsDir": "assets/cards/sliced/d1",
+                "cellAspectRatio": 0.7,
+                "nonBlankCells": 1,
+                "totalCardCopies": 1,
+                "cards": [
+                    {
+                        "intakeAssetId": "card-only",
+                        "cardId": 1,
+                        "row": 0,
+                        "col": 0,
+                        "copyCount": 1,
+                        "nickname": "Scout",
+                        "description": "Gain 1 AP",
+                        "facePath": "assets/cards/sliced/d1/c1.png",
+                    }
+                ],
+            }
+        ],
+        "assets": [],
+        "componentFiles": [],
+        "unsupported3dFiles": [],
+        "ignoredL2Files": [],
+    }
+    (output_dir / "intake-manifest.json").write_text(
+        json.dumps(intake_manifest, indent=2), encoding="utf-8"
+    )
+    (output_dir / "glossary.json").write_text(
+        json.dumps(
+            {
+                "schemaVersion": 1,
+                "sourceName": "hybrid-verify",
+                "entries": [
+                    {
+                        "canonicalEn": "Action Point",
+                        "zh": "行动点",
+                        "aliasesEn": ["AP"],
+                        "locked": False,
+                    }
+                ],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    (output_dir / "meta" / "intake-state.json").write_text(
+        json.dumps(
+            {
+                "schemaVersion": 1,
+                "sourceDir": "/tmp/raw",
+                "sourceKind": "fallback_dir",
+                "scopeConfirmed": True,
+                "glossaryLocked": False,
+                "glossaryHash": None,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    prompts_seen: dict[str, list[str]] = {}
+    verify_attempts: dict[str, int] = {}
+
+    def mock_agent(
+        prompt: str | None = None,
+        schema: dict[str, Any] | str | None = None,
+        role: str | None = None,
+        type_name: str = "self",
+        workspace: str = "inherit",
+        model: str | None = None,
+    ) -> Any:
+        assert prompt and schema is not None and role
+        prompts_seen.setdefault(role, []).append(prompt)
+
+        async def _run() -> dict[str, Any]:
+            if "-Verify-" in role:
+                assert type_name == "research"
+                verify_attempts[role] = verify_attempts.get(role, 0) + 1
+                att = verify_attempts[role]
+                # Chunk 1 fails on attempt 1 with explicit icon finding
+                if role == "Intake-Rule-Verify-core-rules-p001-002" and att == 1:
+                    return {
+                        "verdict": "FAIL",
+                        "checkedPages": [1, 2],
+                        "findings": [
+                            {
+                                "page": 2,
+                                "category": "missing_icon",
+                                "detail": "遗漏骰面图标说明",
+                            }
+                        ],
+                        "summary": "page 2 missing dice icon",
+                    }
+                # Chunk 2 returns contradictory PASS + findings on attempt 1 -> must fail closed!
+                if role == "Intake-Rule-Verify-core-rules-p003-004" and att == 1:
+                    return {
+                        "verdict": "PASS",
+                        "checkedPages": [3, 4],
+                        "findings": [
+                            {
+                                "page": 4,
+                                "category": "garbled_or_mistranslated",
+                                "detail": "第 4 页图标符号残留乱码",
+                            }
+                        ],
+                        "summary": "contradictory pass",
+                    }
+                return {
+                    "verdict": "PASS",
+                    "checkedPages": [1, 2],
+                    "findings": [],
+                    "summary": "verified cleanly",
+                }
+
+            m = re.search(r"写入 `([^`]+\.json)`", prompt)
+            assert m
+            target = Path(m.group(1))
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if role.startswith("Intake-Rule-") or role.startswith("Intake-Narrative-"):
+                doc_id = "story-ap" if role.startswith("Intake-Narrative-") else "core-rules"
+                target.write_text(
+                    json.dumps(
+                        {
+                            "ruleSummaries": [
+                                {
+                                    "sectionId": f"SEC-{role}",
+                                    "titleZh": "叙事章节" if doc_id == "story-ap" else "核心章节",
+                                    "summaryZh": "消耗行动点并按页图骰面图标结算。",
+                                    "sourceDocId": doc_id,
+                                }
+                            ]
+                        },
+                        ensure_ascii=False,
+                    ),
+                    encoding="utf-8",
+                )
+                return {"outputPath": target.as_posix(), "itemCount": 1, "summary": "ok"}
+
+            target.write_text(
+                json.dumps(
+                    {
+                        "entities": [
+                            {
+                                "intakeAssetId": "card-only",
+                                "deckId": "d1",
+                                "nameEn": "Scout",
+                                "nameZh": "斥候",
+                                "entityType": "card",
+                                "rulesTextZh": "获得 1 点行动点。",
+                                "stats": {"localizationDepth": "visual-mechanics"},
+                                "copyCount": 1,
+                            }
+                        ]
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            return {"outputPath": target.as_posix(), "itemCount": 1, "summary": "ent ok"}
+
+        return _run()
+
+    async def mock_parallel(items: list[Any], fn: Any) -> list[Any]:
+        return list(await asyncio.gather(*(fn(item) for item in items)))
+
+    wf_intake_path = WORKTREE_ROOT / "pipeline" / "antigravity" / "workflows" / "intake_localize.py"
+    ns_intake = _load_workflow_module(
+        wf_intake_path,
+        {
+            "agent": mock_agent,
+            "parallel": mock_parallel,
+            "phase": lambda _n: None,
+            "log": lambda *_a: None,
+        },
+    )
+    ns_intake["_run_intake_validate"] = lambda _r, _out, **_kw: (
+        0,
+        {"passed": True, "errors": [], "warnings": []},
+    )
+    monkeypatch.chdir(repo)
+
+    # 1) Default hybrid + verify_scope="all" + include_narrative=False
+    res_hybrid = asyncio.run(
+        ns_intake["main"](
+            {
+                "output_dir": str(output_dir),
+                "repo_root": str(repo),
+                "platform_root": str(WORKTREE_ROOT),
+                "rule_page_chunk_size": 2,
+            }
+        )
+    )
+    assert res_hybrid["renderMode"] == "hybrid"
+    assert res_hybrid["includeNarrative"] is False
+    assert res_hybrid["ruleShardCount"] == 2
+    assert res_hybrid["narrativeShardCount"] == 0
+    assert res_hybrid["verifiedRuleShards"] == 2
+    assert res_hybrid["verificationFailures"] == 0
+    assert res_hybrid["repairInvoked"] is False
+
+    # Chunk 1 retried with explicit icon finding; Chunk 2 failed closed on contradictory PASS!
+    c1_prompts = prompts_seen["Intake-Rule-core-rules-p001-002"]
+    assert len(c1_prompts) == 2
+    assert "rule-core-rules-p001-002.txt" in c1_prompts[0]
+    assert "page-001.png" in c1_prompts[0] and "page-002.png" in c1_prompts[0]
+    assert "独立多模态页图比对复审" in c1_prompts[1]
+    assert "遗漏骰面图标说明" in c1_prompts[1]
+
+    c2_prompts = prompts_seen["Intake-Rule-core-rules-p003-004"]
+    assert len(c2_prompts) == 2
+    assert "重点异常页体检告警" in c2_prompts[0]
+    assert "第 3 页" in c2_prompts[0] and "第 4 页" in c2_prompts[0]
+    assert "自相矛盾" in c2_prompts[1]
+
+    v_rep = json.loads(
+        (output_dir / "meta" / "localize-shards" / "verification-report.json").read_text("utf-8")
+    )
+    assert v_rep["verifiedShards"] == 2 and v_rep["failedShards"] == 0
+    assert all(s["verdict"] == "PASS" and s["attempts"] == 2 for s in v_rep["shards"])
+
+    cat_default = json.loads((output_dir / "localized-catalog.json").read_text("utf-8"))
+    assert cat_default["narrativeSummaries"] == []
+    assert any("已隔离归档" in n for n in cat_default["narrativeIndexNotes"])
+
+    # 2) Auto mode + verify_scope="risky_only" + include_narrative=True:
+    #    - Clean chunk 1 (p1-2) becomes mode="text" (skipped by risky_only verifier, NOT dropped!)
+    #    - Risky chunk 2 (p3-4) stays hybrid & verified
+    #    - Narrative doc runs through hybrid + independent verifier -> narrativeSummaries populated
+    #    - Entity shard from run 1 is 100% REUSED!
+    prompts_seen.clear()
+    verify_attempts.clear()
+    res_narr = asyncio.run(
+        ns_intake["main"](
+            {
+                "output_dir": str(output_dir),
+                "repo_root": str(repo),
+                "platform_root": str(WORKTREE_ROOT),
+                "rule_page_chunk_size": 2,
+                "render_mode": "auto",
+                "verify_scope": "risky_only",
+                "include_narrative": True,
+                "narrative_render_mode": "hybrid",
+                "resume": True,
+            }
+        )
+    )
+    assert res_narr["includeNarrative"] is True
+    assert res_narr["ruleShardCount"] == 2
+    assert res_narr["narrativeShardCount"] == 1
+    assert res_narr["reusedEntityShards"] == 1
+    assert "Intake-Rule-core-rules-p001-002" in prompts_seen
+    assert "Intake-Rule-Verify-core-rules-p001-002" not in verify_attempts
+    assert "Intake-Rule-Verify-core-rules-p003-004" in verify_attempts
+    assert "Intake-Narrative-Verify-story-ap" in verify_attempts
+
+    cat_narr = json.loads((output_dir / "localized-catalog.json").read_text("utf-8"))
+    assert len(cat_narr["ruleSummaries"]) == 2
+    assert len(cat_narr["narrativeSummaries"]) == 1
+    assert cat_narr["narrativeSummaries"][0]["sourceDocId"] == "story-ap"
+    assert any("已按显式开关完成图文对照提取" in n for n in cat_narr["narrativeIndexNotes"])
+    # Locked term 'AP' in narrative docId 'story-ap' must still be sanitized in narrativeIndexNotes!
+    assert all("story-ap" not in n.lower() for n in cat_narr["narrativeIndexNotes"])
 
 
 def test_phase_a_parallel_extract_injects_stage0_profile_guidance(
