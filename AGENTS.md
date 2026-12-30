@@ -29,7 +29,7 @@ Web 电子桌游自动化生产平台与单源聚合站（Monorepo），兼容 2
 
 - **四大正式规范**：`docs/standards/ai-workflow-spec.md`、`game-presentation-spec.md`、`browser-playtest-spec.md`、`git-and-issue-workflow.md`；人类对话速查：[docs/guides/quickstart-dialogue.md](docs/guides/quickstart-dialogue.md)。
 - **子目录 `AGENTS.md`**（≤ 80 行，向上继承）：`packages/{core,asset-kit,asset-manager,portal,server}/AGENTS.md`、`games/AGENTS.md`、`pipeline/AGENTS.md`。
-- **分层自治**：`.agents/rules/` 按 `model_decision` 加载；本仓 **7 个自动启用流水线 Skill**（`tabletop-game-orchestrator` + 阶段 0~D 6 项）、`ai-workflow-spec.md` §1.2 白名单全局 Skill（13 Web/桌游 + 7 工程/编排）、Worktree 提交、1A 脱敏 Issue/子 Issue 与门禁/审阅/审批门通过后的非 `main` 推送和 PR 合并均由工作流自主执行；**仅 5 处人工触点、Tag/Release、破坏性 Git（强推/直推 `main`/`reset --hard`）、`/browser`（含 `browser-playtest`）、`/swarm`、阶段 0/A 联网查询及非白名单全局 Skill 维持人工授权/禁止**。
+- **分层自治**：`.agents/rules/` 按 `model_decision` 加载；本仓 **7 个自动启用流水线 Skill**（`tabletop-game-orchestrator` + 阶段 0~D 6 项）、**18 个工作区 Web/桌游领域 Skill**（`.agents/skills/`，零全局依赖）、`ai-workflow-spec.md` §1.2 白名单全局工程 Skill（7 项）、Worktree 提交、1A 脱敏 Issue/子 Issue 与门禁/审阅/审批门通过后的非 `main` 推送和 PR 合并均由工作流自主执行；**仅 5 处人工触点、Tag/Release、破坏性 Git（强推/直推 `main`/`reset --hard`）、`/browser`（含 `browser-playtest`）、`/swarm`、阶段 0/A 联网查询及非白名单全局 Skill 维持人工授权/禁止**。
 - **确定性 Hooks（`.agents/hooks.json`）**：`write-guard`、`pipeline-gate-guard`、`git-guard`、`stop-process-guard`。
 - **运行期日志**：脱敏 JSONL 写 `data/logs/`（禁入库）；排障用 `node scripts/collect-ai-logs.mjs --bundle <path>`。
 

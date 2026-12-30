@@ -73,11 +73,18 @@ function collectSubDomainAgents(repoRoot) {
   return out.sort();
 }
 
+function extractFrontmatterDescription(frontmatter) {
+  const block = frontmatter.match(/^description:\s*[>|]-?\r?\n((?:[ \t]+.+\r?\n?)+)/m);
+  if (block) return block[1].replace(/^[ \t]+/gm, '').replace(/\r?\n/g, ' ').trim();
+  const single = frontmatter.match(/^description:\s*(.+)$/m);
+  return single ? single[1].trim() : '';
+}
+
 function checkSkillsAlignment(repoRoot, errors) {
   const skillsRoot = path.join(repoRoot, '.agents', 'skills');
   if (!fs.existsSync(skillsRoot)) {
     errors.push('Missing .agents/skills directory');
-    return { autoSkills: [], explicitSkills: [] };
+    return { autoSkills: [], explicitSkills: [], domainSkills: [] };
   }
 
   const skillDirs = fs
@@ -88,6 +95,7 @@ function checkSkillsAlignment(repoRoot, errors) {
 
   const autoSkills = [];
   const explicitSkills = [];
+  const domainSkills = [];
 
   for (const name of skillDirs) {
     const relSkill = path.posix.join('.agents/skills', name, 'SKILL.md');
@@ -98,15 +106,33 @@ function checkSkillsAlignment(repoRoot, errors) {
     }
     const text = fs.readFileSync(fullSkill, 'utf8');
     const lines = physicalLineCount(text);
-    if (lines > 180) {
-      errors.push(`${relSkill} exceeds 180 physical lines (${lines})`);
-    }
     const fmMatch = text.match(/^---\r?\n([\s\S]*?)\r?\n---/);
     if (!fmMatch) {
       errors.push(`${relSkill} is missing YAML frontmatter`);
       continue;
     }
     const frontmatter = fmMatch[1];
+    const isDomain = /^\s*tier:\s*workspace-domain\s*$/m.test(frontmatter);
+    if (isDomain) {
+      const bodyBytes = Buffer.byteLength(text.slice(fmMatch[0].length), 'utf8');
+      const desc = extractFrontmatterDescription(frontmatter);
+      if (!new RegExp(`^name:\\s*${name}\\s*$`, 'm').test(frontmatter)) {
+        errors.push(`${relSkill} frontmatter name does not match folder "${name}"`);
+      }
+      if (!/^license:\s*Apache-2\.0\s*$/m.test(frontmatter)) {
+        errors.push(`${relSkill} domain skill must declare license: Apache-2.0`);
+      }
+      if (!desc || desc.length > 1024) {
+        errors.push(`${relSkill} description must be 1..1024 chars (got ${desc.length})`);
+      }
+      if (lines > 500) errors.push(`${relSkill} exceeds 500 physical lines (${lines})`);
+      if (bodyBytes > 24000) errors.push(`${relSkill} body exceeds 24000 bytes (${bodyBytes})`);
+      domainSkills.push(name);
+      continue;
+    }
+    if (lines > 180) {
+      errors.push(`${relSkill} exceeds 180 physical lines (${lines})`);
+    }
     const isAuto = /(?<!禁止|不)自动启用/.test(frontmatter);
     const isExplicit =
       /显式.*授权|明确.*授权|默认禁用/.test(frontmatter) ||
@@ -126,7 +152,7 @@ function checkSkillsAlignment(repoRoot, errors) {
   const agentsMd = readUtf8(repoRoot, 'AGENTS.md');
   const readmeMd = readUtf8(repoRoot, 'README.md');
 
-  for (const name of [...autoSkills, ...explicitSkills]) {
+  for (const name of [...autoSkills, ...explicitSkills, ...domainSkills]) {
     if (!workflowSpec.includes(name)) {
       errors.push(`docs/standards/ai-workflow-spec.md is missing skill "${name}"`);
     }
@@ -140,6 +166,12 @@ function checkSkillsAlignment(repoRoot, errors) {
       `docs/standards/ai-workflow-spec.md declares ${specAutoMatch[1]} auto skills, but disk has ${autoSkills.length} (${autoSkills.join(', ')})`,
     );
   }
+  const specDomainMatch = workflowSpec.match(/(\d+)\s*个工作区\s*Web\/桌游领域\s*Skill/);
+  if (!specDomainMatch || Number(specDomainMatch[1]) !== domainSkills.length) {
+    errors.push(
+      `docs/standards/ai-workflow-spec.md domain skills count mismatch (declared ${specDomainMatch?.[1] ?? 'none'}, disk ${domainSkills.length})`,
+    );
+  }
 
   const agentsAutoMatch = agentsMd.match(/(\d+)\s*个自动启用流水线\s*Skill/);
   if (!agentsAutoMatch) {
@@ -147,6 +179,12 @@ function checkSkillsAlignment(repoRoot, errors) {
   } else if (Number(agentsAutoMatch[1]) !== autoSkills.length) {
     errors.push(
       `AGENTS.md declares ${agentsAutoMatch[1]} auto skills, but disk has ${autoSkills.length}`,
+    );
+  }
+  const agentsDomainMatch = agentsMd.match(/(\d+)\s*个工作区\s*Web\/桌游领域\s*Skill/);
+  if (!agentsDomainMatch || Number(agentsDomainMatch[1]) !== domainSkills.length) {
+    errors.push(
+      `AGENTS.md domain skills count mismatch (declared ${agentsDomainMatch?.[1] ?? 'none'}, disk ${domainSkills.length})`,
     );
   }
   for (const requiredToken of ['tabletop-game-orchestrator', 'browser-playtest']) {
@@ -171,6 +209,23 @@ function checkSkillsAlignment(repoRoot, errors) {
       `README.md declares ${readmeExplicitMatch[1]} explicit skills, but disk has ${explicitSkills.length}`,
     );
   }
+  const readmeDomainMatch = readmeMd.match(/(\d+)\s*个工作区\s*Web\/桌游领域\s*Skills?/);
+  if (!readmeDomainMatch || Number(readmeDomainMatch[1]) !== domainSkills.length) {
+    errors.push(
+      `README.md domain skills count mismatch (declared ${readmeDomainMatch?.[1] ?? 'none'}, disk ${domainSkills.length})`,
+    );
+  }
+  if (domainSkills.length > 0) {
+    for (const reqFile of [
+      'THIRD_PARTY_NOTICES.md',
+      'docs/third-party/awesome-gamedev-agent-skills/LICENSE',
+      'docs/third-party/awesome-gamedev-agent-skills/NOTICE',
+    ]) {
+      if (!fs.existsSync(path.join(repoRoot, reqFile))) {
+        errors.push(`Missing required Apache-2.0 attribution file "${reqFile}"`);
+      }
+    }
+  }
 
   const stalePatterns = [
     { label: '按需显式授权领域 Skills', re: /按需显式授权领域\s*Skills/ },
@@ -183,7 +238,7 @@ function checkSkillsAlignment(repoRoot, errors) {
     }
   }
 
-  return { autoSkills, explicitSkills };
+  return { autoSkills, explicitSkills, domainSkills };
 }
 
 function checkHooksAlignment(repoRoot, errors) {
@@ -296,6 +351,7 @@ function checkRelativeLinks(repoRoot, subDomainAgents, errors) {
     'CONTRIBUTING.md',
     'SECURITY.md',
     'CODE_OF_CONDUCT.md',
+    'THIRD_PARTY_NOTICES.md',
     ...subDomainAgents,
     ...listMarkdownFilesInDir(repoRoot, 'docs/guides'),
     ...listMarkdownFilesInDir(repoRoot, 'docs/standards'),
@@ -386,6 +442,7 @@ export function runDocSyncChecks(repoRoot = DEFAULT_REPO_ROOT) {
     checks: {
       autoSkills: skills.autoSkills,
       explicitSkills: skills.explicitSkills,
+      domainSkills: skills.domainSkills,
       hooks,
       workflows,
       packageScriptsCount: scripts.length,
@@ -413,7 +470,7 @@ if (isDirectExecution()) {
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
   } else if (result.passed) {
     console.log(
-      `[check:docs] PASS — skills=${result.checks.autoSkills.length} auto + ${result.checks.explicitSkills.length} explicit, ` +
+      `[check:docs] PASS — skills=${result.checks.autoSkills.length} auto + ${result.checks.explicitSkills.length} explicit + ${result.checks.domainSkills.length} domain, ` +
         `hooks=${result.checks.hooks.length}, workflows=${result.checks.workflows.length}, ` +
         `links=${result.checks.checkedRelativeLinks} across ${result.checks.checkedMarkdownFiles} files, ` +
         `AGENTS.md=${result.checks.agentsBytes}B/${result.checks.agentsLines}L`,

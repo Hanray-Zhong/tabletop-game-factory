@@ -159,6 +159,10 @@ def _build_shard_prompt(
             "纯 TS 确定性规则模块：仅依赖 `@factory/core`，零 React/DOM/`Math.random()`/`Date.now()`，"
             "测试标题须标注 `[<clauseId>]`。"
         )
+        domain_skills_hint = (
+            "`.agents/skills/` 中的 `card-game`、`puzzle`、`procedural-gen`、`dialogue-systems`、"
+            "`ai-behavior-trees-utility-ai`、`game-ai`"
+        )
     elif stage == "C1":
         stage_rules = (
             "空间灰盒桌游原型模块（挂载 `/prototype/:gameId`）：严禁退化为白底纯文本表单或无样式裸按钮；"
@@ -169,11 +173,17 @@ def _build_shard_prompt(
             "及不撑高页面的浮层调试抽屉；仅只读调用 `rules/`，严禁 `node:fs`/`rules/kb/**`/静态媒体；"
             f"真实货架 Playwright E2E 须输出多态实机截图至 `data/pipeline/{game_id}/c1-screenshots/`。"
         )
+        domain_skills_hint = "`.agents/skills/` 中的 `game-ui-ux`、`game-feel`、`input-systems`"
     else:
         stage_rules = (
             "1B 全视口表现模块：严守 `game-presentation-spec.md` v1.3（单屏零滚动、三层分区、拖拽与动效、"
             "独立规则弹窗与固定流程交互教程承接），零 `node:fs`/`rules/kb/**`/静态媒体，"
             "全简体中文（`zh-CN`）并支持 `full-card`/`artwork-only` 与语义层。"
+        )
+        domain_skills_hint = (
+            "`.agents/skills/` 中与选定渲染栈对应的 `pixijs-rendering`/`phaser-core`/`threejs-*` 及 "
+            "`game-ui-ux`、`game-feel`、`input-systems`、`camera-systems`、`performance-optimization`、"
+            "`audio-design`、`shader-programming`"
         )
     iter_block = ""
     if mode == "iterate":
@@ -191,11 +201,12 @@ def _build_shard_prompt(
         "红线约束：\n"
         f"1. {stage_rules}\n"
         f"2. {_compliance_clause(profile)}\n"
-        f"3. 需查规则条款时运行 `uv run --offline --no-sync --project {shlex.quote(cli_project)} "
+        f"3. 命中对应子任务时可按需读取工作区领域 Skill（{domain_skills_hint}，优先级严格低于本仓 `AGENTS.md` 与三层/1A 红线）。\n"
+        f"4. 需查规则条款时运行 `uv run --offline --no-sync --project {shlex.quote(cli_project)} "
         f"tgf-pipeline --repo-root {repo_arg} query-kb --game {game_id} --q <词>`，"
         "严禁读取 `inputs/` 或 `de-theme-map.local.json`。\n"
-        "4. 禁止修改共享入口之外的其他分片文件，禁止修改 `.pipeline-state.json`。\n"
-        "5. 完成后调用 `finish` 工具返回结构化摘要。"
+        "5. 禁止修改共享入口之外的其他分片文件，禁止修改 `.pipeline-state.json`。\n"
+        "6. 完成后调用 `finish` 工具返回结构化摘要。"
     )
 
 

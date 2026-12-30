@@ -21,10 +21,10 @@
 1. **自动按需启用（工作流自治，无需每次点名授权）**：
    - **7 个本仓流水线内部 Skill**：`tabletop-game-orchestrator`（顶层入口总控与意图分诊）、`raw-asset-intake`、`rulebook-to-spec`、`tabletop-rules-verifier`、`tabletop-interactive-prototype`、`asset-contract-and-mock`、`tabletop-ui-smoke-test`（全流程受 `pipeline/cli/` 状态机、双审批锁与熔断器强约束）；
    - **新会话意图分诊与口头审批代执行铁律**：纯问答或方案咨询直接答复，禁止强行创建 Issue/Worktree、运行 CLI 或套用全局 `brainstorming`；新游戏或续跑/迭代任务由 `tabletop-game-orchestrator` 自动探测本机已登记私有仓（`list-mod-repos`）、`.worktrees/` 与 `.pipeline-state.json` 并路由至对应阶段 Skill；在 5 处人工触点（阶段 0 确认点 #1/#2、审批门 Gate #1/#2/#3）由用户自然语言口头拍板后，**由 AI 代执行**对应 `tgf-pipeline` 签核命令（`intake-confirm-scope` / `intake-lock-glossary` / `resolve-ambiguity` / `approve-gate1/2/3`），绝不要求用户手敲命令行；
-   - **Web/桌游领域白名单全局 Skill（13 项，可选优雅降级）**：若当前运行环境已安装对应全局 Skill，工作流可在命中对应子任务时按需读取，未安装时按仓库规范正常执行；其优先级**严格低于**本仓 `AGENTS.md`、三层解耦、1A 去主题与 `mountApp()` 契约：
-     - Web 2D/3D 渲染栈（阶段 C2 按审批门 #1 选型择一加载）：`pixijs-rendering`、`phaser-core`、`threejs-scene-setup`、`threejs-gltf-loading`、`threejs-materials-lighting`；
-     - 桌游核心机制与表现体验（阶段 B/C2 按需）：`card-game`、`game-feel`、`game-ui-ux`、`camera-systems`、`performance-optimization`；
-     - 专项增强（仅当该款桌游涉及对应需求时加载）：`audio-design`、`shader-programming`、`ai-behavior-trees-utility-ai`（及 `game-ai`）；
+   - **18 个工作区 Web/桌游领域 Skill（已内嵌于本仓 `.agents/skills/`，零全局依赖）**：源自开源项目 `gamedev-skills/awesome-gamedev-agent-skills`（Apache-2.0，许可证与修改说明见 [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md)），按 Antigravity 官方 Workspace Skills 规范扁平部署于 `.agents/skills/<name>/SKILL.md`（单文件 ≤ 500 行 / 正文 ≤ 24 KB，精简控制 20,000 token 自定义总额度；独立私有仓通过 `link-platform` 的 `.agents/skills` 软链自动零复制继承）。工作流在命中对应子任务时按需自动读取，优先级**严格低于**本仓 `AGENTS.md`、三层解耦、1A/双轨合规与 `mountApp()` 契约：
+     - Web 2D/3D 渲染栈（5 项，阶段 C2 按审批门 #1 选型择一加载）：`pixijs-rendering`、`phaser-core`、`threejs-scene-setup`、`threejs-gltf-loading`、`threejs-materials-lighting`；
+     - 桌游核心机制与表现体验（9 项，阶段 B/C1/C2 按需）：`card-game`、`game-feel`、`game-ui-ux`、`camera-systems`、`performance-optimization`、`input-systems`、`procedural-gen`、`puzzle`、`dialogue-systems`；
+     - 专项增强（4 项，仅当该款桌游涉及对应需求时加载）：`audio-design`、`shader-programming`、`ai-behavior-trees-utility-ai`、`game-ai`；
    - **核心工程、排障与并发编排白名单全局 Skill（7 项，可选优雅降级）**：若当前运行环境已安装，工作流可在 TDD 实现、门禁排障、独立审阅、并行拆派与动态 `run_workflow` 脚本编写时按需自动读取，优先级同样**严格低于**本仓状态机与审批门约束：
      - `test-driven-development`、`systematic-debugging`、`verification-before-completion`、`requesting-code-review`、`receiving-code-review`、`dispatching-parallel-agents`、`run-workflow`；
    - **Worktree 与 GitHub 协作自治动作（I-A+）**：
