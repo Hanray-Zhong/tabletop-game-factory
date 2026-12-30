@@ -18,7 +18,7 @@
 3. **口头放行审批门**：「确认方案，渲染栈选 Canvas 2D，放行 Gate #1。」（AI 自动代跑签核 CLI 并推进后续自动阶段）
 4. **纯提问不改代码**：「先讲一下双仓怎么联动，暂不动代码。」（AI 直接回答，不建 Issue 或 Worktree）
 
-完整 1 页人机分工与 5 处拍板触点说明见：**[30 秒对话式快速上手指南](docs/guides/quickstart-dialogue.md)**。
+完整 1 页人机分工与 4 处拍板触点说明见：**[30 秒对话式快速上手指南](docs/guides/quickstart-dialogue.md)**。
 
 ---
 
@@ -147,11 +147,12 @@ node scripts/collect-ai-logs.mjs --bundle <path>     # 关联聚合脱敏前后�
 所有生产状态由 `tgf-pipeline` 落盘至 `games/<game-id>/.pipeline-state.json`，并受 `.agents/hooks/pipeline-gate-guard.mjs` 强制校验（禁止直接手改状态文件）：
 
 ```bash
-# 阶段 0：原始模组/目录扫描、确认范围切卡、完整性核验、锁词与汉化校验
+# 阶段 0：原始模组/目录扫描、默认全范围切卡物化、完整性核验、草案汉化预检与完工审批锁词
 uv run --project pipeline/cli tgf-pipeline intake-scan --source <raw-dir>
-uv run --project pipeline/cli tgf-pipeline intake-confirm-scope --output inputs/<slug> --modules all
+uv run --project pipeline/cli tgf-pipeline intake-confirm-scope --output inputs/<slug>
 uv run --project pipeline/cli tgf-pipeline intake-materialize --output inputs/<slug>
 uv run --project pipeline/cli tgf-pipeline intake-record-completeness --output inputs/<slug>
+uv run --project pipeline/cli tgf-pipeline intake-validate --output inputs/<slug> --allow-draft-glossary
 uv run --project pipeline/cli tgf-pipeline intake-lock-glossary --output inputs/<slug>
 uv run --project pipeline/cli tgf-pipeline intake-validate --output inputs/<slug>
 

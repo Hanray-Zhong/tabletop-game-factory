@@ -6,7 +6,7 @@ Web 电子桌游自动化生产平台与单源聚合站（Monorepo），兼容 2
 
 1. **纯问答 / 方案咨询**：直接简明回答，**禁止**强行建 Issue、建 Worktree、执行 CLI 或套用全局 `brainstorming`。
 2. **新游戏 / 续跑 / 迭代**：自动启用入口总控 `.agents/skills/tabletop-game-orchestrator/SKILL.md` 及 6 个阶段 Skill，自主探测 `list-mod-repos`、`.pipeline-state.json` 与 `.worktrees/` 后按流水线推进。
-3. **口头确认即放行**：仅 5 处人工触点（阶段 0 确认点 #1/#2 + 审批门 #1/#2/#3）需用户自然语言拍板，由 AI 代跑对应 `tgf-pipeline` 签核 CLI，**绝不要求用户手敲命令**。
+3. **口头确认即放行**：仅 4 处人工触点（阶段 0 完工审批 + 审批门 #1/#2/#3）需用户自然语言拍板，由 AI 代跑对应 `tgf-pipeline` 签核 CLI，**绝不要求用户手敲命令**。
 4. **文档防漂移底线**：改动 Skill、Hook、Workflow、CLI/脚本或规范后，必须对照 `docs/standards/git-and-issue-workflow.md` §4.5 同步受影响文档并过 `pnpm check:docs`。
 
 ## 1. 核心架构红线
@@ -18,7 +18,7 @@ Web 电子桌游自动化生产平台与单源聚合站（Monorepo），兼容 2
 
 ## 2. 流水线阶段（阶段 0 + 五阶段）与三审批门
 
-- **阶段 0（原始资源采集）**：扫描桌面模拟模组或原始目录，经确认点 #1（范围/PDF 角色）切卡物化、L0/L1/L2 核验、确认点 #2（术语锁词）与汉化并过 `intake-validate`，由 `intake-manifest.json` 桥接阶段 A。
+- **阶段 0（原始资源采集）**：未限定范围时按默认全范围+自动文档分类+关闭联网直通切卡物化、完整性核验、术语草案与全页无损汉化，完工后移交人工审批锁词并过 `intake-validate`，由 `intake-manifest.json` 桥接阶段 A。
 - **阶段 A**：多源规则与槽位解析，生成 `clauses.json`、`slots.json`、`ambiguities.json` 与渲染选型建议 → **审批门 #1**。
 - **阶段 B**：生成 `rules/` 与全条款测试 + 千局 Fuzz + 版权查重（`pipeline/cli/` 强控状态机、审批锁与 5 轮 / 连续 2 轮同错熔断）。
 - **阶段 C1**：生成单屏零滚动**空间灰盒原型** `prototype/`（`/prototype/:gameId`，含固定流程交互教程、Playwright 截图、多模态自审与独立 Verifier 复核）→ **审批门 #2**。
@@ -29,7 +29,7 @@ Web 电子桌游自动化生产平台与单源聚合站（Monorepo），兼容 2
 
 - **四大正式规范**：`docs/standards/ai-workflow-spec.md`、`game-presentation-spec.md`、`browser-playtest-spec.md`、`git-and-issue-workflow.md`；人类对话速查：[docs/guides/quickstart-dialogue.md](docs/guides/quickstart-dialogue.md)。
 - **子目录 `AGENTS.md`**（≤ 80 行，向上继承）：`packages/{core,asset-kit,asset-manager,portal,server}/AGENTS.md`、`games/AGENTS.md`、`pipeline/AGENTS.md`。
-- **分层自治**：`.agents/rules/` 按 `model_decision` 加载；本仓 **7 个自动启用流水线 Skill**（`tabletop-game-orchestrator` + 阶段 0~D 6 项）、**18 个工作区 Web/桌游领域 Skill**（`.agents/skills/`，零全局依赖）、`ai-workflow-spec.md` §1.2 白名单全局工程 Skill（7 项）、Worktree 提交、1A 脱敏 Issue/子 Issue 与门禁/审阅/审批门通过后的非 `main` 推送和 PR 合并均由工作流自主执行；**仅 5 处人工触点、Tag/Release、破坏性 Git（强推/直推 `main`/`reset --hard`）、`/browser`（含 `browser-playtest`）、`/swarm`、阶段 0/A 联网查询及非白名单全局 Skill 维持人工授权/禁止**。
+- **分层自治**：`.agents/rules/` 按 `model_decision` 加载；本仓 **7 个自动启用流水线 Skill**（`tabletop-game-orchestrator` + 阶段 0~D 6 项）、**18 个工作区 Web/桌游领域 Skill**（`.agents/skills/`，零全局依赖）、`ai-workflow-spec.md` §1.2 白名单全局工程 Skill（7 项）、Worktree 提交、1A 脱敏 Issue/子 Issue 与门禁/审阅/审批门通过后的非 `main` 推送和 PR 合并均由工作流自主执行；**仅 4 处人工触点、Tag/Release、破坏性 Git（强推/直推 `main`/`reset --hard`）、`/browser`（含 `browser-playtest`）、`/swarm`、阶段 0/A 联网查询及非白名单全局 Skill 维持人工授权/禁止**。
 - **确定性 Hooks（`.agents/hooks.json`）**：`write-guard`、`pipeline-gate-guard`、`git-guard`、`stop-process-guard`。
 - **运行期日志**：脱敏 JSONL 写 `data/logs/`（禁入库）；排障用 `node scripts/collect-ai-logs.mjs --bundle <path>`。
 

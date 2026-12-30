@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from collections.abc import Sequence
 from pathlib import Path
@@ -153,31 +154,77 @@ def record_completeness(
     }
 
 
+def _sync_shard_index_hash(root: Path, old_hash: str, new_hash: str) -> None:
+    index_path = root / "meta" / "localize-shards" / "index.json"
+    if has_symlink_component(root, index_path) or not index_path.is_file():
+        return
+    try:
+        raw = json.loads(index_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if not isinstance(raw, dict):
+        return
+    changed = False
+    for meta in raw.values():
+        if isinstance(meta, dict) and meta.get("glossaryHash") == old_hash:
+            meta["glossaryHash"] = new_hash
+            changed = True
+    if changed:
+        write_json(index_path, raw)
+
+
 def lock_glossary(output_dir: Path) -> dict[str, Any]:
     """Validate glossary.json, mark all entries locked, and persist live glossaryHash."""
     root = output_dir.resolve()
     state = _load_required(root, "meta/intake-state.json", sc.IntakeState, "状态文件")
     glossary = _load_required(root, "glossary.json", sc.GlossaryFile, "术语表")
-    locked_entries = [e.model_copy(update={"locked": True}) for e in glossary.entries]
     glossary_path = root / "glossary.json"
-    write_json(glossary_path, glossary.model_copy(update={"entries": locked_entries}).model_dump(
-        mode="json"
-    ))
+    pre_lock_hash = compute_file_sha256(glossary_path)
+    locked_entries = [e.model_copy(update={"locked": True}) for e in glossary.entries]
+    locked_glossary = glossary.model_copy(update={"entries": locked_entries})
+    write_json(glossary_path, locked_glossary.model_dump(mode="json"))
     glossary_hash = compute_file_sha256(glossary_path)
     _persist_state(root, state, glossaryLocked=True, glossaryHash=glossary_hash)
+
+    catalog_synced = False
+    catalog_path = root / "localized-catalog.json"
+    if not has_symlink_component(root, catalog_path) and catalog_path.is_file():
+        try:
+            catalog = sc.LocalizedCatalog.model_validate_json(
+                catalog_path.read_text(encoding="utf-8")
+            )
+        except (ValidationError, ValueError, OSError):
+            catalog = None
+        if catalog is not None and catalog.glossaryHash == pre_lock_hash:
+            term_errs: list[str] = []
+            _scan_untranslated_terms(catalog, locked_glossary, term_errs)
+            if not term_errs:
+                if glossary_hash != pre_lock_hash:
+                    synced_catalog = catalog.model_copy(update={"glossaryHash": glossary_hash})
+                    write_json(catalog_path, synced_catalog.model_dump(mode="json"))
+                    _sync_shard_index_hash(root, pre_lock_hash, glossary_hash)
+                catalog_synced = True
+
     return {
-        "glossaryLocked": True, "glossaryHash": glossary_hash,
-        "entryCount": len(locked_entries), "glossaryPath": "glossary.json",
+        "glossaryLocked": True,
+        "glossaryHash": glossary_hash,
+        "entryCount": len(locked_entries),
+        "glossaryPath": "glossary.json",
+        "catalogSynced": catalog_synced,
     }
 
 
 def _scan_untranslated_terms(
-    catalog: sc.LocalizedCatalog, glossary: sc.GlossaryFile, errors: list[str]
+    catalog: sc.LocalizedCatalog,
+    glossary: sc.GlossaryFile,
+    errors: list[str],
+    *,
+    include_unlocked: bool = False,
 ) -> None:
     patterns: list[tuple[str, str, re.Pattern[str]]] = []
     seen: set[str] = set()
     for entry in glossary.entries:
-        if not entry.locked or entry.allowEnglishInZh:
+        if (not include_unlocked and not entry.locked) or entry.allowEnglishInZh:
             continue
         for raw_term in (entry.canonicalEn, *entry.aliasesEn):
             term = raw_term.strip()
@@ -263,8 +310,10 @@ def _check_scope_and_completeness(
     return unwaived, waived
 
 
-def validate_intake(output_dir: Path) -> dict[str, Any]:
-    """Validate all 5 Stage 0 hard gates (scope, L0, glossary lock, provenance, locked terms)."""
+def validate_intake(
+    output_dir: Path, *, allow_draft_glossary: bool = False
+) -> dict[str, Any]:
+    """Validate all 5 Stage 0 hard gates (scope, L0, glossary lock/draft, provenance, terms)."""
     root = output_dir.resolve()
     errors: list[str] = []
     warnings: list[str] = []
@@ -291,21 +340,29 @@ def validate_intake(output_dir: Path) -> dict[str, Any]:
             )
 
     live_hash = compute_file_sha256(root / "glossary.json") if glossary is not None else None
-    if glossary is not None:
-        unlocked = [e.canonicalEn for e in glossary.entries if not e.locked]
-        if unlocked:
-            errors.append(
-                f"glossary.json 存在未锁定词条（{', '.join(unlocked[:5])}），"
-                "请执行 tgf-pipeline intake-lock-glossary。"
+    draft_mode = bool(allow_draft_glossary and (state is None or not state.glossaryLocked))
+    if draft_mode:
+        if glossary is not None:
+            warnings.append(
+                "术语表尚处于待审批草案状态（glossaryLocked=false）；"
+                "请人工审阅完成后执行 tgf-pipeline intake-lock-glossary 锁定术语表。"
             )
-    if state is not None:
-        if not state.glossaryLocked or not state.glossaryHash:
-            errors.append("术语表尚未锁定，请先执行 tgf-pipeline intake-lock-glossary。")
-        elif live_hash is not None and live_hash != state.glossaryHash:
-            errors.append(
-                f"glossaryHash 发生漂移（锁定值={state.glossaryHash}，实时值={live_hash}），"
-                "请重新执行 tgf-pipeline intake-lock-glossary。"
-            )
+    else:
+        if glossary is not None:
+            unlocked = [e.canonicalEn for e in glossary.entries if not e.locked]
+            if unlocked:
+                errors.append(
+                    f"glossary.json 存在未锁定词条（{', '.join(unlocked[:5])}），"
+                    "请执行 tgf-pipeline intake-lock-glossary。"
+                )
+        if state is not None:
+            if not state.glossaryLocked or not state.glossaryHash:
+                errors.append("术语表尚未锁定，请先执行 tgf-pipeline intake-lock-glossary。")
+            elif live_hash is not None and live_hash != state.glossaryHash:
+                errors.append(
+                    f"glossaryHash 发生漂移（锁定值={state.glossaryHash}，实时值={live_hash}），"
+                    "请重新执行 tgf-pipeline intake-lock-glossary。"
+                )
 
     asset_ids = (
         {c.intakeAssetId for d in manifest.slicedDecks for c in d.cards}
@@ -313,11 +370,15 @@ def validate_intake(output_dir: Path) -> dict[str, Any]:
         if manifest is not None
         else set()
     )
+    expected_catalog_hash = (
+        live_hash if draft_mode else (state.glossaryHash if state is not None else None)
+    )
     if catalog is not None:
-        if state is not None and state.glossaryHash and catalog.glossaryHash != state.glossaryHash:
+        if expected_catalog_hash and catalog.glossaryHash != expected_catalog_hash:
+            label = "当前草案术语表" if draft_mode else "锁定术语表"
             errors.append(
                 f"localized-catalog.json 的 glossaryHash（{catalog.glossaryHash}）"
-                f"与锁定术语表（{state.glossaryHash}）不一致，请重新生成汉化目录。"
+                f"与{label}（{expected_catalog_hash}）不一致，请重新生成汉化目录。"
             )
         if manifest is not None:
             for ent in catalog.entities:
@@ -327,7 +388,7 @@ def validate_intake(output_dir: Path) -> dict[str, Any]:
                         "无法回溯至 intake-manifest.json 中的有效资产 ID。"
                     )
         if glossary is not None:
-            _scan_untranslated_terms(catalog, glossary, errors)
+            _scan_untranslated_terms(catalog, glossary, errors, include_unlocked=draft_mode)
 
     return {
         "passed": not errors, "errors": errors, "warnings": warnings,
@@ -338,6 +399,7 @@ def validate_intake(output_dir: Path) -> dict[str, Any]:
             "completenessRecorded": bool(state.completenessRecorded) if state else False,
             "unwaivedL0Count": unwaived_l0, "waivedL0Count": waived_l0,
             "glossaryLocked": bool(state.glossaryLocked) if state else False,
+            "pendingHumanApproval": not bool(state and state.glossaryLocked),
             "glossaryHash": state.glossaryHash if state else None,
             "liveGlossaryHash": live_hash, "manifestAssetCount": len(asset_ids),
             "localizedEntityCount": len(catalog.entities) if catalog else 0,

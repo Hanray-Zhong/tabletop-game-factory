@@ -1,4 +1,4 @@
-"""Stage 0 scope confirmation (Checkpoint #1) and deterministic materialization."""
+"""Stage 0 scope confirmation (defaults to all + offline) and deterministic materialization."""
 
 from __future__ import annotations
 
@@ -63,7 +63,7 @@ def confirm_intake_scope(
     doc_role_overrides: Mapping[str, sc.PdfRole] | None = None,
     allow_web_search: bool = False,
 ) -> sc.IntakeState:
-    """Confirm target modules and PDF roles (Checkpoint #1), persisting `scopeHash`."""
+    """Confirm target modules and PDF roles (defaults to all + offline), persisting `scopeHash`."""
     scan, state = _load_meta(output_dir)
     requested = [m.strip() for m in modules if m.strip()]
     if not requested:

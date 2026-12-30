@@ -25,6 +25,8 @@ _ROLE_RULES: tuple[tuple[PdfRole, tuple[re.Pattern[str], ...]], ...] = (
         (
             re.compile(r"\bfaq\b"),
             re.compile(r"\berrata\b"),
+            re.compile(r"勘误"),
+            re.compile(r"常见问题"),
         ),
     ),
     (
@@ -34,6 +36,9 @@ _ROLE_RULES: tuple[tuple[PdfRole, tuple[re.Pattern[str], ...]], ...] = (
             re.compile(r"\bquick\s*start\b"),
             re.compile(r"\btutorial\b"),
             re.compile(r"\blearn\s+to\s+play\b"),
+            re.compile(r"教学"),
+            re.compile(r"快速上手"),
+            re.compile(r"入门指南"),
         ),
     ),
     (
@@ -41,6 +46,9 @@ _ROLE_RULES: tuple[tuple[PdfRole, tuple[re.Pattern[str], ...]], ...] = (
         (
             re.compile(r"\bappendix\b"),
             re.compile(r"\bappendices\b"),
+            re.compile(r"单人规则"),
+            re.compile(r"变体规则"),
+            re.compile(r"附录"),
         ),
     ),
     (
@@ -50,6 +58,8 @@ _ROLE_RULES: tuple[tuple[PdfRole, tuple[re.Pattern[str], ...]], ...] = (
             re.compile(r"\bexploration\b"),
             re.compile(r"\bcampaign\b"),
             re.compile(r"\blogbook\b"),
+            re.compile(r"战役日志"),
+            re.compile(r"探索日志"),
         ),
     ),
     (
@@ -59,12 +69,18 @@ _ROLE_RULES: tuple[tuple[PdfRole, tuple[re.Pattern[str], ...]], ...] = (
             re.compile(r"\bmemories\b"),
             re.compile(r"\bstory(?:book)?\b"),
             re.compile(r"\bnarrative\b"),
+            re.compile(r"故事书"),
+            re.compile(r"秘密之书"),
         ),
     ),
     (
         "scenario_book",
         (
             re.compile(r"\bscenario(?:s)?\b"),
+            re.compile(r"\bgazetteer\b"),
+            re.compile(r"剧本"),
+            re.compile(r"剧情"),
+            re.compile(r"地名录"),
         ),
     ),
     (
@@ -73,6 +89,9 @@ _ROLE_RULES: tuple[tuple[PdfRole, tuple[re.Pattern[str], ...]], ...] = (
             re.compile(r"\breference\b"),
             re.compile(r"\bplayer\s+aid\b"),
             re.compile(r"\bcheat\s+sheet\b"),
+            re.compile(r"速查"),
+            re.compile(r"参考表"),
+            re.compile(r"提示卡"),
         ),
     ),
     (
@@ -81,6 +100,10 @@ _ROLE_RULES: tuple[tuple[PdfRole, tuple[re.Pattern[str], ...]], ...] = (
             re.compile(r"\brule\s*book\b"),
             re.compile(r"\brules\b"),
             re.compile(r"\bmanual\b"),
+            re.compile(r"规则书"),
+            re.compile(r"核心规则"),
+            re.compile(r"说明书"),
+            re.compile(r"(?:游戏|完整|基础|中文)规则"),
         ),
     ),
 )

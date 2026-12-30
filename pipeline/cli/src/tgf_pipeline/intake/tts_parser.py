@@ -98,6 +98,7 @@ class _WorkshopParser:
         self.local_files: dict[str, Path] = {}
         self.stem_index: dict[str, list[str]] = {}
         self.url_matches: dict[str, str | None] = {}
+        self.url_refs: dict[str, list[str]] = {}
         self.referenced, self.used_ids = set(), set()
         self.seen_docs: set[tuple[str, str]] = set()
         self.seen_loose: set[tuple[str, str, str]] = set()
@@ -111,10 +112,16 @@ class _WorkshopParser:
                 self.local_files[rel] = full_path
                 self.stem_index.setdefault(full_path.stem.lower(), []).append(rel)
 
-    def resolve_url(self, raw_url: Any, exts: frozenset[str] | None = None) -> str | None:
+    def resolve_url(
+        self, raw_url: Any, exts: frozenset[str] | None = None, *, context: str = ""
+    ) -> str | None:
         if not isinstance(raw_url, str) or not raw_url.strip():
             return None
         url = raw_url.strip()
+        if context:
+            refs = self.url_refs.setdefault(url, [])
+            if context not in refs and len(refs) < 5:
+                refs.append(context)
         if url in self.url_matches:
             return self.url_matches[url]
         cands = self.stem_index.get(normalize_mod_url_stem(url).lower(), [])
@@ -170,7 +177,13 @@ class _WorkshopParser:
 
     def _add_pdf(self, obj: dict[str, Any], mid: str) -> None:
         cpdf = obj.get("CustomPDF")
-        rel = self.resolve_url(cpdf.get("PDFUrl"), fsu.PDF_EXTS) if isinstance(cpdf, dict) else None
+        nick = str(obj.get("Nickname") or "").strip()
+        ctx = f"{obj.get('Name') or 'Custom_PDF'}({nick}).PDFUrl" if nick else "Custom_PDF.PDFUrl"
+        rel = (
+            self.resolve_url(cpdf.get("PDFUrl"), fsu.PDF_EXTS, context=ctx)
+            if isinstance(cpdf, dict)
+            else None
+        )
         if rel is None or (mid, rel) in self.seen_docs:
             return
         self.seen_docs.add((mid, rel))
@@ -201,13 +214,15 @@ class _WorkshopParser:
             self.warnings.append(f"CardID {cid} missing CustomDeck key {dkey_str!r}")
             return
         fu, bu = str(meta.get("FaceURL") or "").strip(), str(meta.get("BackURL") or "").strip()
+        deck_label = deck_name or nick or f"Deck {dkey_str}"
         deck = self.decks.setdefault(
             (mid, dkey_str, fu, bu),
             _DeckAccum(
-                dkey_str, deck_name or nick or f"Deck {dkey_str}", mid,
+                dkey_str, deck_label, mid,
                 max(1, int(meta.get("NumWidth") or 1)), max(1, int(meta.get("NumHeight") or 1)),
                 bool(meta.get("UniqueBack", False)),
-                self.resolve_url(fu, fsu.IMAGE_EXTS), self.resolve_url(bu, fsu.IMAGE_EXTS),
+                self.resolve_url(fu, fsu.IMAGE_EXTS, context=f"Deck({deck_label}).FaceURL"),
+                self.resolve_url(bu, fsu.IMAGE_EXTS, context=f"Deck({deck_label}).BackURL"),
             ),
         )
         idx = cid % 100
@@ -243,7 +258,8 @@ class _WorkshopParser:
             block = obj.get(sec)
             if isinstance(block, dict):
                 for key in keys:
-                    rel = self.resolve_url(block.get(key), exts)
+                    ctx = f"{obj_name or sec}({label}).{key}"
+                    rel = self.resolve_url(block.get(key), exts, context=ctx)
                     if rel:
                         matched = True
                         self._add_loose(name, mid, cat, rel, notes)
@@ -315,7 +331,7 @@ class _WorkshopParser:
     def build_report(self, payload: dict[str, Any]) -> sc.IntakeScanReport:
         self.record_lua(payload.get("LuaScript"))
         for env_key in ("TableURL", "SkyURL"):
-            if rel := self.resolve_url(payload.get(env_key), fsu.IMAGE_EXTS):
+            if rel := self.resolve_url(payload.get(env_key), fsu.IMAGE_EXTS, context=env_key):
                 self._add_loose(env_key, "shared", "ignored_l2", rel)
         for idx, top in enumerate(payload.get("ObjectStates") or []):
             if not isinstance(top, dict):
@@ -363,12 +379,13 @@ class _WorkshopParser:
                 )
             )
         unmatched = [u for u, r in self.url_matches.items() if r is None]
+        unmatched_refs = {u: self.url_refs[u] for u in unmatched if self.url_refs.get(u)}
         raw_name = str(payload.get("SaveName") or self.source_dir.name).strip()
         return sc.IntakeScanReport(
             sourceKind="workshop_mod", sourceDir=str(self.source_dir.resolve()),
             sourceName=raw_name or self.source_dir.name, workshopJsonRelPath=self.workshop_rel,
             urlTotal=len(self.url_matches), urlMatched=len(self.url_matches) - len(unmatched),
-            unmatchedUrls=unmatched,
+            unmatchedUrls=unmatched, unmatchedUrlRefs=unmatched_refs,
             unreferencedLocalFiles=sorted(r for r in self.local_files if r not in self.referenced),
             modules=mods, documents=self.documents, decks=deck_entries, looseAssets=self.loose,
             luaScriptLength=self.lua_len, luaHints=self.lua_hints, warnings=self.warnings,

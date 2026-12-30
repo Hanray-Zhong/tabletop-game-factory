@@ -991,3 +991,44 @@ def test_workshop_custom_assetbundle_and_model_infinite_bags_become_modules(
     assert report.documents[0].moduleId == "campaign-expansion-box"
     assert report.decks[0].moduleId == "campaign-expansion-box"
 
+
+def test_pdf_classifier_gazetteer_and_chinese_roles_and_unmatched_url_refs(
+    tmp_path: Path,
+) -> None:
+    from tgf_pipeline.intake.pdf_classifier import classify_pdf_role
+    from tgf_pipeline.intake.tts_parser import parse_workshop_mod
+
+    assert classify_pdf_role("Northern Province Gazetteer", 52, 0)[0] == "scenario_book"
+    assert classify_pdf_role("核心规则书", 26, 8000)[0] == "core_rulebook"
+    assert classify_pdf_role("单人规则补充", 2, 1200)[0] == "appendix"
+    assert classify_pdf_role("快速上手教学指南", 12, 4000)[0] == "quickstart"
+    assert classify_pdf_role("官方勘误表", 3, 900)[0] == "faq_errata"
+    assert classify_pdf_role("玩家速查提示卡", 2, 800)[0] == "reference_sheet"
+    assert classify_pdf_role("第一幕剧本集", 48, 0)[0] == "scenario_book"
+    assert classify_pdf_role("远征战役日志", 30, 0)[0] == "campaign_journal"
+
+    source_dir = tmp_path / "unmatched-refs-mod"
+    ws_dir = source_dir / "Workshop"
+    ws_dir.mkdir(parents=True)
+    missing_url = "https://cdn.example.invalid/mod/missing_tracker_tile.png"
+    manifest_file = ws_dir / "12345.json"
+    manifest_file.write_text(
+        json.dumps(
+            {
+                "SaveName": "Missing Tracker Mod",
+                "ObjectStates": [
+                    {
+                        "GUID": "t01",
+                        "Name": "Custom_Tile",
+                        "Nickname": "Turn Tracker",
+                        "CustomImage": {"ImageSecondaryURL": missing_url},
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    report = parse_workshop_mod(source_dir, manifest_file)
+    assert missing_url in report.unmatchedUrls
+    assert report.unmatchedUrlRefs[missing_url] == ["Custom_Tile(Turn Tracker).ImageSecondaryURL"]
+

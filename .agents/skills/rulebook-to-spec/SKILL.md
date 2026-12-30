@@ -27,7 +27,7 @@ description: 流水线阶段 A 自动启用（遵循 AGENTS.md 与 ai-workflow-s
 - [ ] 从干净 `main` 创建独立 Worktree（如 `git worktree add .worktrees/game-<uuid8> -b game/<uuid8> main`），严禁在主工作区直接改动。
 
 ### Step 1：阶段 0 衔接、L0/L1/L2 预检、合规档位初始化与确定性输入预处理
-- [ ] **阶段 0 衔接（按需）**：若原始目录尚未规范化，先按 [raw-asset-intake](../raw-asset-intake/SKILL.md) 完成 `intake-scan` → `intake-confirm-scope` → `intake-materialize` → `intake-record-completeness` → `intake-lock-glossary` → `intake-validate`；阶段 A 的 `check-readiness` 与 `prepare-inputs` 会自动检测 `intake-manifest.json`，跳过叙事 PDF 拆页、零重复切卡复用单卡图，并在 `prepared/manifest.json` 注入 `glossaryPath` 与 `localizedCatalogPath`。
+- [ ] **阶段 0 衔接（按需）**：若原始目录尚未规范化，先按 [raw-asset-intake](../raw-asset-intake/SKILL.md) 默认全范围直通完成 `intake-scan` → `intake-confirm-scope` → `intake-materialize` → `intake-record-completeness` → 术语草案与全量无损汉化（`intake-validate --allow-draft-glossary`），经完工人工审批执行 `intake-lock-glossary` + 严格 `intake-validate` 后衔接；阶段 A 的 `check-readiness` 与 `prepare-inputs` 会自动检测 `intake-manifest.json`，跳过叙事 PDF 拆页、零重复切卡复用单卡图，并在 `prepared/manifest.json` 注入 `glossaryPath` 与 `localizedCatalogPath`。
 - [ ] 先对私有输入目录执行只读完备度检查（验证 L0 规则文本与卡牌/实体数据齐备；L1 缺失自动降级占位；L2 封面/缩略图自动跳过）：
   ```bash
   uv run --project pipeline/cli tgf-pipeline check-readiness --input-dir <private-input-dir>

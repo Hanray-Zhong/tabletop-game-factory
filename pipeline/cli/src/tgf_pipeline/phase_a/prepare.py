@@ -12,6 +12,10 @@ from typing import Any
 import pypdfium2 as pdfium
 from PIL import Image, UnidentifiedImageError
 
+from tgf_pipeline.intake.fs_utils import (
+    compute_lossless_page_scale,
+    save_lossless_page_images,
+)
 from tgf_pipeline.paths import GamePaths
 from tgf_pipeline.phase_a.readiness import (
     IMAGE_EXTENSIONS,
@@ -78,38 +82,46 @@ def _prepare_rulebook(
                     page = doc[idx]
                     try:
                         page_num = idx + 1
-                        bitmap = page.render(scale=scale)
+                        pt_w, pt_h = page.get_size()
+                        page_scale = compute_lossless_page_scale(pt_w, pt_h, scale)
+                        bitmap = page.render(scale=page_scale)
                         try:
                             pil_img = bitmap.to_pil()
                             try:
-                                out_path = pages_dir / f"{stem_prefix}-p{page_num:03d}.png"
-                                pil_img.save(out_path, format="PNG")
                                 width, height = int(pil_img.width), int(pil_img.height)
+                                saved_files, tiled = save_lossless_page_images(
+                                    pil_img,
+                                    pages_dir,
+                                    paths.repo_root.resolve(),
+                                    f"{stem_prefix}-p{page_num:03d}",
+                                )
                             finally:
                                 pil_img.close()
                         finally:
                             bitmap.close()
-                        rel_png = _safe_rel_posix(out_path, paths.repo_root)
-                        rendered_paths.append(rel_png)
+                        rel_pngs = [_safe_rel_posix(fp, paths.repo_root) for fp in saved_files]
+                        rel_png = rel_pngs[0]
+                        rendered_paths.extend(rel_pngs)
 
                         textpage = page.get_textpage()
                         try:
                             text = textpage.get_text_range().replace("\r\n", "\n").strip()
                         finally:
                             textpage.close()
-                        pages_text.append(
-                            {
-                                "globalPage": len(pages_text) + 1,
-                                "sourceFile": rel_source,
-                                "sourceKind": "pdf",
-                                "pageNumber": page_num,
-                                "imagePath": rel_png,
-                                "width": width,
-                                "height": height,
-                                "text": text,
-                                "charCount": len(text),
-                            }
-                        )
+                        page_entry: dict[str, Any] = {
+                            "globalPage": len(pages_text) + 1,
+                            "sourceFile": rel_source,
+                            "sourceKind": "pdf",
+                            "pageNumber": page_num,
+                            "imagePath": rel_png,
+                            "width": width,
+                            "height": height,
+                            "text": text,
+                            "charCount": len(text),
+                        }
+                        if tiled:
+                            page_entry["tileImagePaths"] = rel_pngs
+                        pages_text.append(page_entry)
                     finally:
                         page.close()
             finally:
@@ -237,6 +249,13 @@ def _build_chunk_plan(pages_text: list[dict[str, Any]], chunk_size: int) -> list
     chunks: list[dict[str, Any]] = []
     for offset in range(0, len(pages_text), chunk_size):
         batch = pages_text[offset : offset + chunk_size]
+        image_paths: list[str] = []
+        for entry in batch:
+            tiles = entry.get("tileImagePaths")
+            if isinstance(tiles, list) and tiles:
+                image_paths.extend(str(p) for p in tiles if p)
+            elif entry.get("imagePath"):
+                image_paths.append(str(entry["imagePath"]))
         chunks.append(
             {
                 "chunkIndex": len(chunks) + 1,
@@ -244,7 +263,7 @@ def _build_chunk_plan(pages_text: list[dict[str, Any]], chunk_size: int) -> list
                 "endPage": batch[-1]["globalPage"],
                 "pageCount": len(batch),
                 "pages": [entry["globalPage"] for entry in batch],
-                "imagePaths": [entry["imagePath"] for entry in batch if entry["imagePath"]],
+                "imagePaths": image_paths,
             }
         )
     return chunks

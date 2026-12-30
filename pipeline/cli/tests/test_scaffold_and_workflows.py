@@ -1073,7 +1073,8 @@ def test_intake_localize_workflow_sharding_and_dry_run(
     (output_dir / "intake-manifest.json").write_text(
         json.dumps(intake_manifest, indent=2, ensure_ascii=False), encoding="utf-8"
     )
-    (output_dir / "glossary.json").write_text(
+    glossary_file = output_dir / "glossary.json"
+    glossary_file.write_text(
         json.dumps(
             {
                 "schemaVersion": 1,
@@ -1093,6 +1094,9 @@ def test_intake_localize_workflow_sharding_and_dry_run(
         ),
         encoding="utf-8",
     )
+    from tgf_pipeline.intake.validator import compute_file_sha256
+
+    locked_glossary_hash = compute_file_sha256(glossary_file)
     (output_dir / "meta" / "intake-state.json").write_text(
         json.dumps(
             {
@@ -1105,7 +1109,7 @@ def test_intake_localize_workflow_sharding_and_dry_run(
                 "scopeHash": "sha256:scope123",
                 "materializedScopeHash": "sha256:scope123",
                 "glossaryLocked": True,
-                "glossaryHash": "sha256:gloss999",
+                "glossaryHash": locked_glossary_hash,
             },
             indent=2,
             ensure_ascii=False,
@@ -1233,7 +1237,9 @@ def test_intake_localize_workflow_sharding_and_dry_run(
     assert res["reusedRuleShards"] == 0
     assert res["reusedEntityShards"] == 0
     assert res["totalEntities"] == 4
-    assert res["glossaryHash"] == "sha256:gloss999"
+    assert res["glossaryHash"] == locked_glossary_hash
+    assert res["glossaryLocked"] is True
+    assert res["pendingApproval"] is False
     assert res["depth"] == "visual-mechanics"
     assert res["batchSize"] == 6
     assert res["repairInvoked"] is False
@@ -1247,7 +1253,7 @@ def test_intake_localize_workflow_sharding_and_dry_run(
 
     # Deterministic merge wrote normalized stats and locked-term-safe narrative notes
     catalog = json.loads((output_dir / "localized-catalog.json").read_text(encoding="utf-8"))
-    assert catalog["glossaryHash"] == "sha256:gloss999"
+    assert catalog["glossaryHash"] == locked_glossary_hash
     assert len(catalog["ruleSummaries"]) == 1
     assert len(catalog["entities"]) == 4
     first_ent_stats = catalog["entities"][0]["stats"]
@@ -1390,7 +1396,28 @@ def test_intake_localize_workflow_sharding_and_dry_run(
             )
         )
 
-    # Unlocked glossary fails fast
+    # Unlocked draft glossary runs smoothly in post-completion approval mode
+    glossary_file.write_text(
+        json.dumps(
+            {
+                "schemaVersion": 1,
+                "sourceName": "sample-intake",
+                "entries": [
+                    {
+                        "canonicalEn": "Action Point",
+                        "zh": "行动点",
+                        "aliasesEn": ["AP"],
+                        "category": "resource",
+                        "locked": False,
+                    }
+                ],
+            },
+            indent=2,
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    draft_hash = compute_file_sha256(glossary_file)
     (output_dir / "meta" / "intake-state.json").write_text(
         json.dumps(
             {
@@ -1404,7 +1431,37 @@ def test_intake_localize_workflow_sharding_and_dry_run(
         ),
         encoding="utf-8",
     )
+    # require_locked_glossary=True still fails fast
     with pytest.raises(RuntimeError, match="glossary"):
+        asyncio.run(
+            ns_intake["main"](
+                {
+                    "output_dir": str(output_dir),
+                    "repo_root": str(repo),
+                    "require_locked_glossary": True,
+                }
+            )
+        )
+
+    draft_val_flags: list[bool] = []
+    ns_intake["_run_intake_validate"] = lambda _r, _out, **kw: (
+        draft_val_flags.append(bool(kw.get("allow_draft_glossary")))
+        or (0, {"passed": True, "errors": [], "warnings": []})
+    )
+    res_draft = asyncio.run(
+        ns_intake["main"](
+            {"output_dir": str(output_dir), "repo_root": str(repo), "shard_size": 2}
+        )
+    )
+    assert res_draft["glossaryLocked"] is False
+    assert res_draft["pendingApproval"] is True
+    assert res_draft["glossaryHash"] == draft_hash
+    assert res_draft["nextAction"] == "AWAIT_STAGE0_APPROVAL"
+    assert draft_val_flags == [True]
+
+    # Missing glossary.json still fails fast
+    glossary_file.unlink()
+    with pytest.raises(RuntimeError, match="glossary.json"):
         asyncio.run(ns_intake["main"]({"output_dir": str(output_dir), "repo_root": str(repo)}))
 
 
@@ -1499,7 +1556,8 @@ def test_intake_localize_batching_retries_depth_and_pdf_extract(
     (output_dir / "intake-manifest.json").write_text(
         json.dumps(intake_manifest, indent=2), encoding="utf-8"
     )
-    (output_dir / "glossary.json").write_text(
+    batched_glossary = output_dir / "glossary.json"
+    batched_glossary.write_text(
         json.dumps(
             {
                 "schemaVersion": 1,
@@ -1517,6 +1575,9 @@ def test_intake_localize_batching_retries_depth_and_pdf_extract(
         ),
         encoding="utf-8",
     )
+    from tgf_pipeline.intake.validator import compute_file_sha256
+
+    batched_hash = compute_file_sha256(batched_glossary)
     (output_dir / "meta" / "intake-state.json").write_text(
         json.dumps(
             {
@@ -1525,7 +1586,7 @@ def test_intake_localize_batching_retries_depth_and_pdf_extract(
                 "sourceKind": "fallback_dir",
                 "scopeConfirmed": True,
                 "glossaryLocked": True,
-                "glossaryHash": "sha256:g456",
+                "glossaryHash": batched_hash,
             }
         ),
         encoding="utf-8",
@@ -1687,6 +1748,160 @@ def test_intake_localize_batching_retries_depth_and_pdf_extract(
     idx_catalog = json.loads((output_dir / "localized-catalog.json").read_text(encoding="utf-8"))
     assert idx_catalog["entities"][0]["stats"]["localizationDepth"] == "index"
     assert idx_catalog["entities"][0]["stats"]["needsVisualExtract"] is True
+
+
+def test_intake_localize_chunks_long_scanned_rulebook_full_pages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, _ = _make_repo(tmp_path)
+    output_dir = repo / "inputs" / "chunked-rules"
+    (output_dir / "meta").mkdir(parents=True, exist_ok=True)
+    (output_dir / "rulebook" / "core").mkdir(parents=True, exist_ok=True)
+    write_synthetic_pdf(output_dir / "rulebook" / "core" / "big-scan.pdf", ["", "", "", "", ""])
+
+    intake_manifest: dict[str, Any] = {
+        "schemaVersion": 1,
+        "sourceKind": "fallback_dir",
+        "sourceName": "chunked-rules",
+        "selectedModules": ["core"],
+        "scopeHash": "sha256:scope789",
+        "requestedCopyMode": "copy",
+        "effectiveCopyMode": "copy",
+        "coreDocuments": [
+            {
+                "docId": "big-scan",
+                "title": "Big Scan",
+                "sourceRelPath": "big-scan.pdf",
+                "moduleId": "core",
+                "role": "core_rulebook",
+                "confidence": "high",
+                "reason": "core",
+                "pageCount": 5,
+                "extractableChars": 0,
+                "materializedPath": "rulebook/core/big-scan.pdf",
+            }
+        ],
+        "narrativeDocuments": [],
+        "slicedDecks": [],
+        "assets": [],
+        "componentFiles": [],
+        "unsupported3dFiles": [],
+        "ignoredL2Files": [],
+    }
+    (output_dir / "intake-manifest.json").write_text(
+        json.dumps(intake_manifest, indent=2), encoding="utf-8"
+    )
+    (output_dir / "glossary.json").write_text(
+        json.dumps(
+            {
+                "schemaVersion": 1,
+                "sourceName": "chunked-rules",
+                "entries": [
+                    {"canonicalEn": "Action Point", "zh": "行动点", "locked": False}
+                ],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    (output_dir / "meta" / "intake-state.json").write_text(
+        json.dumps(
+            {
+                "schemaVersion": 1,
+                "sourceDir": "/tmp/raw",
+                "sourceKind": "fallback_dir",
+                "scopeConfirmed": True,
+                "glossaryLocked": False,
+                "glossaryHash": None,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    seen_roles: list[str] = []
+    seen_prompts: dict[str, str] = {}
+
+    def mock_agent(
+        prompt: str | None = None,
+        schema: dict[str, Any] | str | None = None,
+        role: str | None = None,
+        model: str | None = None,
+    ) -> Any:
+        assert prompt and schema is not None and role
+        seen_roles.append(role)
+        seen_prompts[role] = prompt
+        m = re.search(r"写入 `([^`]+\.json)`", prompt)
+        assert m
+        target = Path(m.group(1))
+        target.parent.mkdir(parents=True, exist_ok=True)
+
+        async def _run() -> dict[str, Any]:
+            target.write_text(
+                json.dumps(
+                    {
+                        "ruleSummaries": [
+                            {
+                                "sectionId": f"SEC-{role}",
+                                "titleZh": f"片段-{role}",
+                                "summaryZh": "消耗行动点执行完整规则。",
+                                "sourceDocId": "big-scan",
+                            }
+                        ]
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            return {"outputPath": target.as_posix(), "itemCount": 1, "summary": "chunk ok"}
+
+        return _run()
+
+    async def mock_parallel(items: list[Any], fn: Any) -> list[Any]:
+        return list(await asyncio.gather(*(fn(item) for item in items)))
+
+    wf_intake_path = WORKTREE_ROOT / "pipeline" / "antigravity" / "workflows" / "intake_localize.py"
+    ns_intake = _load_workflow_module(
+        wf_intake_path,
+        {
+            "agent": mock_agent,
+            "parallel": mock_parallel,
+            "phase": lambda _n: None,
+            "log": lambda *_a: None,
+        },
+    )
+    ns_intake["_run_intake_validate"] = lambda _r, _out, **_kw: (
+        0,
+        {"passed": True, "errors": [], "warnings": []},
+    )
+    monkeypatch.chdir(repo)
+
+    res = asyncio.run(
+        ns_intake["main"](
+            {
+                "output_dir": str(output_dir),
+                "repo_root": str(repo),
+                "platform_root": str(WORKTREE_ROOT),
+                "rule_page_chunk_size": 2,
+                "batch_size": 2,
+            }
+        )
+    )
+    assert res["ruleShardCount"] == 3
+    assert res["pendingApproval"] is True
+    assert res["nextAction"] == "AWAIT_STAGE0_APPROVAL"
+    assert seen_roles == [
+        "Intake-Rule-big-scan-p001-002",
+        "Intake-Rule-big-scan-p003-004",
+        "Intake-Rule-big-scan-p005-005",
+    ]
+    assert "page-001.png" in seen_prompts["Intake-Rule-big-scan-p001-002"]
+    assert "page-005.png" in seen_prompts["Intake-Rule-big-scan-p005-005"]
+    catalog = json.loads((output_dir / "localized-catalog.json").read_text(encoding="utf-8"))
+    assert [s["sectionId"] for s in catalog["ruleSummaries"]] == [
+        "SEC-Intake-Rule-big-scan-p001-002",
+        "SEC-Intake-Rule-big-scan-p003-004",
+        "SEC-Intake-Rule-big-scan-p005-005",
+    ]
 
 
 def test_phase_a_parallel_extract_injects_stage0_profile_guidance(

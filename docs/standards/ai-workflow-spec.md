@@ -20,7 +20,7 @@
 
 1. **自动按需启用（工作流自治，无需每次点名授权）**：
    - **7 个本仓流水线内部 Skill**：`tabletop-game-orchestrator`（顶层入口总控与意图分诊）、`raw-asset-intake`、`rulebook-to-spec`、`tabletop-rules-verifier`、`tabletop-interactive-prototype`、`asset-contract-and-mock`、`tabletop-ui-smoke-test`（全流程受 `pipeline/cli/` 状态机、双审批锁与熔断器强约束）；
-   - **新会话意图分诊与口头审批代执行铁律**：纯问答或方案咨询直接答复，禁止强行创建 Issue/Worktree、运行 CLI 或套用全局 `brainstorming`；新游戏或续跑/迭代任务由 `tabletop-game-orchestrator` 自动探测本机已登记私有仓（`list-mod-repos`）、`.worktrees/` 与 `.pipeline-state.json` 并路由至对应阶段 Skill；在 5 处人工触点（阶段 0 确认点 #1/#2、审批门 Gate #1/#2/#3）由用户自然语言口头拍板后，**由 AI 代执行**对应 `tgf-pipeline` 签核命令（`intake-confirm-scope` / `intake-lock-glossary` / `resolve-ambiguity` / `approve-gate1/2/3`），绝不要求用户手敲命令行；
+   - **新会话意图分诊与口头审批代执行铁律**：纯问答或方案咨询直接答复，禁止强行创建 Issue/Worktree、运行 CLI 或套用全局 `brainstorming`；新游戏或续跑/迭代任务由 `tabletop-game-orchestrator` 自动探测本机已登记私有仓（`list-mod-repos`）、`.worktrees/` 与 `.pipeline-state.json` 并路由至对应阶段 Skill；在 4 处人工触点（阶段 0 完工审批、审批门 Gate #1/#2/#3）由用户自然语言口头拍板后，**由 AI 代执行**对应 `tgf-pipeline` 签核命令（`intake-lock-glossary` / `intake-record-completeness --waive-l0` / `resolve-ambiguity` / `approve-gate1/2/3`），绝不要求用户手敲命令行；
    - **18 个工作区 Web/桌游领域 Skill（已内嵌于本仓 `.agents/skills/`，零全局依赖）**：源自开源项目 `gamedev-skills/awesome-gamedev-agent-skills`（Apache-2.0，许可证与修改说明见 [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md)），按 Antigravity 官方 Workspace Skills 规范扁平部署于 `.agents/skills/<name>/SKILL.md`（单文件 ≤ 500 行 / 正文 ≤ 24 KB，精简控制 20,000 token 自定义总额度；独立私有仓通过 `link-platform` 的 `.agents/skills` 软链自动零复制继承）。工作流在命中对应子任务时按需自动读取，优先级**严格低于**本仓 `AGENTS.md`、三层解耦、1A/双轨合规与 `mountApp()` 契约：
      - Web 2D/3D 渲染栈（5 项，阶段 C2 按审批门 #1 选型择一加载）：`pixijs-rendering`、`phaser-core`、`threejs-scene-setup`、`threejs-gltf-loading`、`threejs-materials-lighting`；
      - 桌游核心机制与表现体验（9 项，阶段 B/C1/C2 按需）：`card-game`、`game-feel`、`game-ui-ux`、`camera-systems`、`performance-optimization`、`input-systems`、`procedural-gen`、`puzzle`、`dialogue-systems`；
@@ -36,7 +36,7 @@
    - 原生 `/swarm` 多代理群协作；
    - 阶段 0 / 阶段 A 可选联网检索补录（见 §3.3 与 §3.5）；
    - 其余一切未列入上述白名单的全局/第三方 Skill（含 `router`、`create-game-assets`、`prototype-fast`、`game-docs`、`save-systems`、`game-jam`、非 Web 引擎技能，以及交互访谈/独立编排类 `using-superpowers`、`brainstorming`、`writing-plans`、`executing-plans`、`subagent-driven-development`、`using-git-worktrees`、`finishing-a-development-branch`），防止打断免打扰流水线、跨引擎误加载或与本仓状态机冲突；
-   - **5 处人工触点（阶段 0 两处确认点 + Gate #1/#2/#3 三道审批门）**、**版本打标与发布（`git tag` / `gh release create`）**，以及**绝对禁止的破坏性操作（`git push --force`、直推 `main`、改写已发布历史、`git reset --hard`）**。
+   - **4 处人工触点（阶段 0 完工审批 + Gate #1/#2/#3 三道审批门）**、**版本打标与发布（`git tag` / `gh release create`）**，以及**绝对禁止的破坏性操作（`git push --force`、直推 `main`、改写已发布历史、`git reset --hard`）**。
 
 ---
 
@@ -70,7 +70,7 @@
 
 | 阶段 | 输入源 | 强制产出物 | 自动化门禁 | 人工门禁 |
 | :--- | :--- | :--- | :--- | :--- |
-| **阶段 0：原始资源采集与中文化** | 原始桌面模拟模组（`Workshop/*.json` + 本地缓存）或通用原始桌游目录 | `inputs/<slug>/` 下私有 `meta/intake-{scan,state}.json`、`intake-manifest.json`、规范化 `rulebook/`/`components/`/`assets/`（含已切单卡）、`completeness-report.{json,md}`、`glossary.json` 与 `localized-catalog.json` | `intake-scan` → `intake-materialize` → `intake-record-completeness` → `intake-lock-glossary` → `intake-validate`（5 重门禁：范围锁、L0 完整性、术语锁、资产溯源、锁词零漏译） | **轻量确认点 #1**（模块范围/PDF 角色/联网授权）与 **轻量确认点 #2**（术语表锁词） |
+| **阶段 0：原始资源采集与中文化** | 原始桌面模拟模组（`Workshop/*.json` + 本地缓存）或通用原始桌游目录 | `inputs/<slug>/` 下私有 `meta/intake-{scan,state}.json`、`intake-manifest.json`、规范化 `rulebook/`/`components/`/`assets/`（含已切单卡）、`completeness-report.{json,md}`、`glossary.json` 与 `localized-catalog.json` | `intake-scan` → 默认全范围+文档分类+离线直通（`intake-confirm-scope` + `intake-materialize`）→ `intake-record-completeness` → 术语草案 + `intake_localize.py` 全页无损汉化（`intake-validate --allow-draft-glossary`）→ 审批后 `intake-lock-glossary` + 严格 `intake-validate` | **🚧 阶段 0 完工审批**：审阅完整整理结果、PDF 分类、完整性报告与 `glossary.json` 后口头放行锁词（支持顺带豁免或修订译名） |
 | **阶段 A：多源解析与选型** | 私有输入目录（经 `data/pipeline/game-registry.local.json` 映射至 UUID `gameId`，自动优先桥接阶段 0 `intake-manifest.json`，同时兼容 `rulebook/components/reference` 与实机 `rule-book/assets` 目录布局） | 去主题化 `rules/kb/{clauses,ambiguities,public-summary}.json`、`assets/slots.json`、本地私有 `de-theme-map.local.json` / `index.local.sqlite` / `web-research.local.json`（可选）、`approval/phase-a-review.md`（含状态机图、缺失配件清单、歧义清单、联网补录核验清单、**渲染框架选型推荐**与复杂度评估） | `check-readiness` L0/L1/L2 预检、JSON Schema 校验、1A 去主题查重、配件完整性交叉核对 | **🚧 审批门 #1（必填）**：裁决歧义、复核联网补录（如有）、补录缺失配件、确认渲染框架选型，CLI 写 `gate1Hash` 锁 |
 | **阶段 B：规则引擎与全量验证** | 审批锁 #1 + `rules/kb/` | `games/<id>/rules/src/` + `rules/tests/` | `build` + `typecheck` + `lint` + 条款 100% 覆盖 + 1,000 局 Fuzz 零失败 + Replay 确定性 + 版权/文本相似度查重 | 全自动闭环（仅熔断时升级人工） |
 | **阶段 C1：空间灰盒桌游原型** | 已过门禁的 `rules/` | `games/<id>/prototype/`（挂载 `/prototype/:gameId`；**必须是单屏零滚动、可直观游玩的空间灰盒桌游桌面**，禁止退化为网页表单或无样式裸按钮，支持单机 Bot、视角切换、拖拽/点选高亮空间落位、独立详尽规则弹窗、**同步内置固定流程高亮锁定式全流程交互教程**、`playtest-scenarios`、浮层调试抽屉与 Replay/诊断包导出） | 原型组件单测（含教程脚本全步骤引擎校验）+ `run-gate --stage C1`（`private-mod` 仓自动串联 `pack-mod --prototype-only` + 真实货架 `.tgm` Playwright E2E 与 `c1-screenshots/` ≥ 4 张非空截图校验）+ **`/browser` 教程交互实机检查与缺陷迭代闭环（获授权时产出并过 `validate-browser-playtest` 绑定 `prototypeHash` 与截图 SHA-256 的 `c1-browser-playtest.json`）** + **原生多模态截图自审与独立只读 Verifier `PASS`** + 里程碑提交 | **🚧 审批门 #2（必填）**：人工在 `http://127.0.0.1:3001/prototype/:gameId` 实操（含跟随交互教程与查阅多态截图 / 显式授权 `/browser`）确认规则手感与空间布局，CLI 验签 `c1-browser-playtest.json`（存在或传 `--require-browser-playtest` 时硬拦截过期/篡改证据）并写 `gate2Hash` 锁 |
@@ -127,9 +127,9 @@
 
 面对混杂多模块、多份 PDF（含叙事/剧本大书）与整张卡表图集的原始桌游目录，流水线在阶段 A 前置提供自动启用的 [raw-asset-intake](../../.agents/skills/raw-asset-intake/SKILL.md) 阶段 0 工作流，所有产物严格隔离于已忽略的 `inputs/<slug>/`：
 
-1. **扫描与确认点 #1**：执行 `tgf-pipeline intake-scan --source <raw-dir>` 识别桌面模拟模组（`Workshop/*.json` + 缓存资源）或通用目录，产出模块清单与 PDF 角色分类；经用户确认模块范围、PDF 角色与本会话是否授权联网（默认关闭）后，执行 `intake-confirm-scope` 与 `intake-materialize`（默认 `hardlink`、跨盘降级 `copy`，自动切分牌组单卡，隔离叙事/剧本 PDF 不进入阶段 A 拆页）。
-2. **完整性核验与 L0 豁免**：交叉比对本地清单（及已获授权时的社区配件表）生成 `completeness-report.json`，由 `intake-record-completeness` 渲染 `completeness-report.md`；任何未豁免 `L0` 缺失均阻断进入下游，仅允许补齐或人工附理由 `--waive-l0`。
-3. **术语锁词（确认点 #2）与并行汉化**：经用户审定 `glossary.json` 后执行 `intake-lock-glossary` 固化 `glossaryHash`（若修订了中文译名须同步刷新 `completeness-report.json/.md`；启用联网核查时须留存私有 `meta/web-research.local.json` 溯源）；核心规则 `>= 16` 页或待汉化实体 `>= 40` 项时调用 `run_workflow` 执行 `intake_localize.py`（内置核心 PDF 文本/扫描页预提取、`batch_size` 分批断点续跑、`visual-mechanics`/`index` 深度模式、确定性合并与 `pro` 修复回退）生成 `localized-catalog.json`，最后经 `intake-validate` 校验 5 重硬门禁。
+1. **扫描与默认策略直通物化**：执行 `tgf-pipeline intake-scan --source <raw-dir>` 识别桌面模拟模组（`Workshop/*.json` + 缓存资源，并在 `unmatchedUrlRefs` 直出未匹配 URL 对象上下文）或通用目录。若用户未在对话中显式限定范围或要求联网，默认按「全范围（`--modules all`）+ 规则书/剧情书/其他文档自动分类 + 关闭联网搜索」直接执行 `intake-confirm-scope` 与 `intake-materialize`（默认 `hardlink`、跨盘降级 `copy`，无损切分单卡，隔离叙事/剧本 PDF 不进入阶段 A 拆页）。
+2. **完整性核验与术语草案生成**：交叉比对本地清单（及已获授权时的社区配件表）生成 `completeness-report.json` 并由 `intake-record-completeness` 渲染 `completeness-report.md`；随后基于核心规则与配件提炼 `glossary.json` 草案（`locked: false`，不中途拦截），任何未豁免 L0 缺失一并留待完工审批时由人工补齐或附理由 `--waive-l0`。
+3. **全量无截断无损汉化与完工后人工审批**：核心规则 `>= 16` 页或待汉化实体 `>= 40` 项时调用 `run_workflow` 执行 `intake_localize.py`——默认全页渲染不截断（`max_render_pages=None`）、超大扫描页仅抑制无意义放大（`scale >= 1.0`，严禁降采样缩放）并在超 `read_file` 像素/体积上限时自动无损重叠分块切图，按 `rule_page_chunk_size` 切分并发分片并有序合并；草案模式强制全词条一致并经 `intake-validate --allow-draft-glossary` 预检后进入**完工人工审批**。用户口头批准后 AI 代跑 `intake-lock-glossary`（未修改草案时自动无感同步 `localized-catalog.json` 与分片索引哈希）及严格 `intake-validate` 放行下游（启用联网核查时须留存私有 `meta/web-research.local.json` 溯源）。
 4. **无缝桥接阶段 A**：`check-readiness`、`prepare-inputs` 与 `check-copyright` 自动识别 `intake-manifest.json`，零重复切卡、跳过叙事 PDF 渲染并按合规档位消费 `glossary.json` 与 `localized-catalog.json`（`private-mod` 直接复用锁定中文译名与机制；`public-1a` 将官方中英原词全量写入 `deThemeMap` 防泄露、公共字段仅写中性中文 `{{KEY}}`）。
 
 ---
