@@ -54,21 +54,23 @@ description: 流水线阶段 0 自动启用（遵循 AGENTS.md 与 ai-workflow-s
 - [ ] 基于核心规则文档、配件表与高频卡牌文本提炼中英对照术语表，按 [intake-schemas.md](./references/intake-schemas.md) 写入 `<inputs-dir>/glossary.json`（保持 `locked: false`，准确标注 `authority`、`confidence`、`aliasesEn` 与 `allowEnglishInZh`）。
 - [ ] **此步不拦截**：暂不调用 `intake-lock-glossary`，直接带着生成的 `glossary.json` 草案进入 Step 4 完成全量汉化整理。
 
-### Step 4：全量无截断无损汉化与草案校验（`intake_localize.py` + `--allow-draft-glossary`）
-- [ ] **轻中体量**（`coreDocuments` 合计 `< 16` 页且实体 `< 40` 项）：按 `glossary.json` 实时 LF-SHA256 与标准 `stats` 键名直接生成 `<inputs-dir>/localized-catalog.json`，执行草案模式校验：
+### Step 4：全量无截断图文双轨对照汉化、AI 多模态复审与草案校验（`intake_localize.py` + `--allow-draft-glossary`）
+- [ ] **轻中体量**（`coreDocuments` 合计 `< 16` 页且实体 `< 40` 项）：先执行 `uv run --project pipeline/cli python -m tgf_pipeline.intake.doc_extract --output <inputs-dir>`（默认 `render_mode="hybrid"` 产出全页无损页图 + 逐页文本与异常页体检），用 `read_file` 对照页图与文本完成汉化与二次核查（以页图排版、表格与图标为准），按 `glossary.json` 实时 LF-SHA256 与标准 `stats` 键名写入 `<inputs-dir>/localized-catalog.json`，执行草案模式校验：
   ```bash
   uv run --project pipeline/cli tgf-pipeline intake-validate --output <inputs-dir> --allow-draft-glossary
   ```
 - [ ] **中大型体量**（`coreDocuments` 合计 `>= 16` 页或待汉化实体 `>= 40` 项）：**必须通过 `run_workflow` 调用仓内模板** [intake_localize.py](../../../pipeline/antigravity/workflows/intake_localize.py)（严禁手写临时脚本绕开模板），传入 `output_dir`、工作区一致的 `Cwd`/`repo_root`（或 `mod_repo`/`worktree`）、`batch_size`（默认 `6`）与 `depth`（默认 `visual-mechanics`）：
-  - **全页无截断 + 零像素降采样**：模板默认 `max_render_pages=None` 完整解析核心规则全部页面，超大扫描页仅抑制无意义放大（`scale >= 1.0`）并在超 `read_file` 像素/体积上限时自动无损重叠分块切图，严禁缩放降低原始像素；超长文档按 `rule_page_chunk_size`（默认 `20` 页）切分并发分片并有序合并；
+  - **默认全页图文双轨（`render_mode="hybrid"`）+ 零像素降采样**：核心规则书每一页同步产出无损渲染 PNG（默认 `max_render_pages=None` 全页不截断，`scale >= 1.0` 超限自动无损重叠分块切图）、逐页提取文本与逐页质量体检（空页、低字数、乱码/私用区字体、多栏碎片布局），按 `rule_page_chunk_size`（默认 `20` 页）切分并发分片；提取代理以页图排版、表格数值与行内图标为最高准绳；
+  - **默认全量独立 AI 多模态复审（`verify_rules=true`、`verify_scope="all"`、`verify_model="pro"`）**：每个规则分片通过确定性校验后，派发只读 `research` 复审代理（`Intake-Rule-Verify-*`）将产物与原始无损页图逐页比对（查漏章、漏图标、表格/数值错位、乱码、多栏错序、锁词违规），不通过则带精确页码自动回炉重试，并落盘 `meta/localize-shards/verification-report.json`；
+  - **剧情书默认隔离、显式开关按需同管线提取**：`rulebook/narrative/` 默认不逐页解析（`include_narrative=false`）；若用户显式要求解析剧情书，传入 `include_narrative=true`（可选 `narrative_render_mode="hybrid"|"auto"`）即走同一套图文双轨对照与多模态复审，写入 `localized-catalog.json` 的 `narrativeSummaries`；
   - **草案模式自动校验**：当 `glossaryLocked=false` 时自动按全词条一致约束生成 `localized-catalog.json` 并跑 `intake-validate --allow-draft-glossary`，通过后返回 `nextAction="AWAIT_STAGE0_APPROVAL"`。
 
 ### 🚧 阶段 0 完工后人工审批（唯一必停触点）
 - [ ] 完成全部整理后停步，向用户一次性呈报 clickable `file://` 链接与审阅摘要：
-  1. 实际执行的模块范围、PDF 分类（规则书 / 剧情书 / 其他文档）与联网状态；
+  1. 实际执行的模块范围、PDF 分类（规则书 / 剧情书 / 其他文档）、剧情书是否按需提取与联网状态；
   2. `completeness-report.md` 结论（重点标出任何未豁免 L0 缺件）；
   3. `glossary.json` 术语表（重点列出 `medium`/`low` 置信度、`machine_draft` 与 `allowEnglishInZh` 词条）；
-  4. `localized-catalog.json` 完整度（核心规则全页覆盖无截断、全部实体覆盖与 `visual-mechanics` 读图抽检结果）。
+  4. `localized-catalog.json` 完整度与 `meta/localize-shards/verification-report.json` 多模态复审摘要（核心规则全页双轨覆盖、体检异常页与复审通过数、全部实体覆盖与 `visual-mechanics` 读图抽检结果）。
 - [ ] **收到用户口头批准（「确认/通过」）后**，由 AI 自动代执行收口签核（若草案术语表未改动，`intake-lock-glossary` 自动无感同步 `localized-catalog.json` 与分片索引哈希，无需重跑汉化）：
   ```bash
   # 如有 L0 豁免理由，先补录：

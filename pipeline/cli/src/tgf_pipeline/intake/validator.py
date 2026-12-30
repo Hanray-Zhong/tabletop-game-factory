@@ -242,6 +242,9 @@ def _scan_untranslated_terms(
     for sec in catalog.ruleSummaries:
         targets.append((f"ruleSummaries[{sec.sectionId}].titleZh", sec.titleZh))
         targets.append((f"ruleSummaries[{sec.sectionId}].summaryZh", sec.summaryZh))
+    for sec in catalog.narrativeSummaries:
+        targets.append((f"narrativeSummaries[{sec.sectionId}].titleZh", sec.titleZh))
+        targets.append((f"narrativeSummaries[{sec.sectionId}].summaryZh", sec.summaryZh))
     for ent in catalog.entities:
         targets.append((f"entities[{ent.intakeAssetId}].nameZh", ent.nameZh))
         targets.append((f"entities[{ent.intakeAssetId}].rulesTextZh", ent.rulesTextZh))
@@ -402,6 +405,8 @@ def validate_intake(
             "pendingHumanApproval": not bool(state and state.glossaryLocked),
             "glossaryHash": state.glossaryHash if state else None,
             "liveGlossaryHash": live_hash, "manifestAssetCount": len(asset_ids),
+            "localizedRuleSummaryCount": len(catalog.ruleSummaries) if catalog else 0,
+            "localizedNarrativeSummaryCount": len(catalog.narrativeSummaries) if catalog else 0,
             "localizedEntityCount": len(catalog.entities) if catalog else 0,
             "errorCount": len(errors), "warningCount": len(warnings),
         },

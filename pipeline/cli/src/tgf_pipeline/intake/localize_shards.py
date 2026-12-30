@@ -124,9 +124,63 @@ def _split_text_pages(raw_text: str) -> list[tuple[int, str]]:
     return pages
 
 
+def _extract_risky_pages(
+    doc_in: dict[str, Any], start_page: int, end_page: int
+) -> list[dict[str, Any]]:
+    risky: list[dict[str, Any]] = []
+    for diag in doc_in.get("pageDiagnostics") or []:
+        if not isinstance(diag, dict) or not diag.get("needsVisualCheck"):
+            continue
+        pg = int(diag.get("page", 0))
+        if start_page <= pg <= end_page:
+            risky.append({"page": pg, "riskFlags": list(diag.get("riskFlags") or [])})
+    return risky
+
+
+def _write_text_slice(
+    root: Path, doc_id: str, start_page: int, end_page: int, bodies: list[str]
+) -> str:
+    inputs_dir = root / "meta" / "localize-inputs"
+    if _has_symlink_component(root, inputs_dir):
+        raise ValueError(f"Refusing symlink directory: {inputs_dir}")
+    inputs_dir.mkdir(parents=True, exist_ok=True)
+    slice_rel = f"meta/localize-inputs/rule-{doc_id}-p{start_page:03d}-{end_page:03d}.txt"
+    slice_abs = _resolve_safe_rel_file(root, slice_rel)
+    tmp = slice_abs.with_name(f".{slice_abs.name}.tmp.{os.getpid()}")
+    if _has_symlink_component(root, tmp):
+        raise ValueError(f"Refusing symlink temp file: {tmp}")
+    try:
+        tmp.write_text("\n\n".join(bodies) + "\n", encoding="utf-8")
+        os.replace(tmp, slice_abs)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+        raise
+    return slice_rel
+
+
+def _shard_naming(
+    doc_group: str, doc_idx: int, doc_id: str, *, chunked: bool, s_pg: int, e_pg: int
+) -> tuple[str, str, str]:
+    file_prefix = "narrative" if doc_group == "narrative" else "rule"
+    role_prefix = "Intake-Narrative" if doc_group == "narrative" else "Intake-Rule"
+    if chunked:
+        suffix = f"-p{s_pg:03d}-{e_pg:03d}"
+        return (
+            f"{file_prefix}-{doc_idx:02d}{suffix}.json",
+            f"{role_prefix}-{doc_id}{suffix}",
+            f"{role_prefix}-Verify-{doc_id}{suffix}",
+        )
+    return (
+        f"{file_prefix}-{doc_idx:02d}.json",
+        f"{role_prefix}-{doc_id}",
+        f"{role_prefix}-Verify-{doc_id}",
+    )
+
+
 def _build_rendered_rule_shards(
     doc_idx: int,
     doc_id: str,
+    doc_group: str,
     base_meta: dict[str, Any],
     doc_in: dict[str, Any],
     page_chunk_size: int,
@@ -147,47 +201,181 @@ def _build_rendered_rule_shards(
             {"page": i + 1, "imagePaths": [str(p)], "tiled": False}
             for i, p in enumerate(doc_in["imagePaths"])
         ]
-    if len(page_entries) <= page_chunk_size:
-        flat = [p for pe in page_entries for p in pe["imagePaths"]]
-        return [
-            {
-                **base_meta,
-                "shardFile": f"rule-{doc_idx:02d}.json",
-                "shardRole": f"Intake-Rule-{doc_id}",
-                "chunked": False,
-                "chunkIndex": 1,
-                "chunkCount": 1,
-                "startPage": page_entries[0]["page"] if page_entries else 1,
-                "endPage": page_entries[-1]["page"] if page_entries else base_meta["pageCount"],
-                "textPath": None,
-                "imagePaths": flat,
-                "hasTiledPages": any(pe["tiled"] for pe in page_entries),
-            }
-        ]
     chunks = [
         page_entries[off : off + page_chunk_size]
         for off in range(0, len(page_entries), page_chunk_size)
-    ]
+    ] or [[]]
+    chunked = len(chunks) > 1
     out: list[dict[str, Any]] = []
     for c_idx, chunk in enumerate(chunks, 1):
-        s_pg, e_pg = chunk[0]["page"], chunk[-1]["page"]
+        s_pg = chunk[0]["page"] if chunk else 1
+        e_pg = chunk[-1]["page"] if chunk else max(1, int(base_meta["pageCount"] or 1))
         flat = [p for pe in chunk for p in pe["imagePaths"]]
-        out.append(
-            {
+        shard_file, shard_role, verify_role = _shard_naming(
+            doc_group, doc_idx, doc_id, chunked=chunked, s_pg=s_pg, e_pg=e_pg
+        )
+        out.append({
+            **base_meta,
+            "shardFile": shard_file,
+            "shardRole": shard_role,
+            "verifyRole": verify_role,
+            "chunked": chunked,
+            "chunkIndex": c_idx,
+            "chunkCount": len(chunks),
+            "startPage": s_pg,
+            "endPage": e_pg,
+            "textPath": None,
+            "imagePaths": flat,
+            "renderedPages": [pe["page"] for pe in chunk],
+            "hasTiledPages": any(pe["tiled"] for pe in chunk),
+            "riskyPages": _extract_risky_pages(doc_in, s_pg, e_pg),
+        })
+    return out
+
+
+def _build_hybrid_rule_shards(
+    root: Path,
+    doc_idx: int,
+    doc_id: str,
+    doc_group: str,
+    base_meta: dict[str, Any],
+    doc_in: dict[str, Any],
+    page_chunk_size: int,
+) -> list[dict[str, Any]]:
+    rel_txt = str(doc_in["textPath"])
+    txt_abs = _resolve_safe_rel_file(root, rel_txt)
+    images_by_page: dict[int, dict[str, Any]] = {}
+    for idx, pe in enumerate(doc_in.get("pageImages") or []):
+        if isinstance(pe, dict) and pe.get("imagePaths"):
+            pg = int(pe.get("page", idx + 1))
+            images_by_page[pg] = {
+                "imagePaths": [str(p) for p in pe["imagePaths"] if p],
+                "tiled": bool(pe.get("tiled")),
+            }
+    if not images_by_page and doc_in.get("imagePaths"):
+        for idx, p in enumerate(doc_in["imagePaths"], 1):
+            images_by_page[idx] = {"imagePaths": [str(p)], "tiled": False}
+
+    total_pages = max(1, int(base_meta["pageCount"] or 0), max(images_by_page, default=0))
+    all_pages = list(range(1, total_pages + 1))
+    chunks = [
+        all_pages[off : off + page_chunk_size]
+        for off in range(0, len(all_pages), page_chunk_size)
+    ]
+    chunked = len(chunks) > 1
+    parsed_by_page = (
+        dict(_split_text_pages(txt_abs.read_text(encoding="utf-8")))
+        if chunked and txt_abs.is_file()
+        else {}
+    )
+
+    out: list[dict[str, Any]] = []
+    for c_idx, chunk_pages in enumerate(chunks, 1):
+        s_pg, e_pg = chunk_pages[0], chunk_pages[-1]
+        chunk_imgs = [
+            p for pg in chunk_pages for p in (images_by_page.get(pg) or {}).get("imagePaths", [])
+        ]
+        rendered_pages = [pg for pg in chunk_pages if pg in images_by_page]
+        has_tiled = any(
+            bool((images_by_page.get(pg) or {}).get("tiled")) for pg in chunk_pages
+        )
+        if chunked and parsed_by_page:
+            bodies = [parsed_by_page[pg] for pg in chunk_pages if pg in parsed_by_page]
+            slice_rel = (
+                _write_text_slice(root, doc_id, s_pg, e_pg, bodies) if bodies else rel_txt
+            )
+        else:
+            slice_rel = rel_txt
+        shard_file, shard_role, verify_role = _shard_naming(
+            doc_group, doc_idx, doc_id, chunked=chunked, s_pg=s_pg, e_pg=e_pg
+        )
+        out.append({
+            **base_meta,
+            "mode": "hybrid" if chunk_imgs else "text",
+            "shardFile": shard_file,
+            "shardRole": shard_role,
+            "verifyRole": verify_role,
+            "chunked": chunked,
+            "chunkIndex": c_idx,
+            "chunkCount": len(chunks),
+            "startPage": s_pg,
+            "endPage": e_pg,
+            "textPath": slice_rel,
+            "imagePaths": chunk_imgs,
+            "renderedPages": rendered_pages,
+            "hasTiledPages": has_tiled,
+            "riskyPages": _extract_risky_pages(doc_in, s_pg, e_pg),
+        })
+    return out
+
+
+def _build_text_rule_shards(
+    root: Path,
+    doc_idx: int,
+    doc_id: str,
+    doc_group: str,
+    base_meta: dict[str, Any],
+    doc_in: dict[str, Any],
+    text_chunk_pages: int,
+) -> list[dict[str, Any]]:
+    rel_txt = str(doc_in["textPath"])
+    txt_abs = _resolve_safe_rel_file(root, rel_txt)
+    page_count = int(base_meta["pageCount"] or 0)
+    parsed_pages = (
+        _split_text_pages(txt_abs.read_text(encoding="utf-8"))
+        if page_count > text_chunk_pages and txt_abs.is_file()
+        else []
+    )
+    if len(parsed_pages) > text_chunk_pages:
+        chunks = [
+            parsed_pages[off : off + text_chunk_pages]
+            for off in range(0, len(parsed_pages), text_chunk_pages)
+        ]
+        out: list[dict[str, Any]] = []
+        for c_idx, chunk in enumerate(chunks, 1):
+            s_pg, e_pg = chunk[0][0], chunk[-1][0]
+            slice_rel = _write_text_slice(root, doc_id, s_pg, e_pg, [body for _, body in chunk])
+            shard_file, shard_role, verify_role = _shard_naming(
+                doc_group, doc_idx, doc_id, chunked=True, s_pg=s_pg, e_pg=e_pg
+            )
+            out.append({
                 **base_meta,
-                "shardFile": f"rule-{doc_idx:02d}-p{s_pg:03d}-{e_pg:03d}.json",
-                "shardRole": f"Intake-Rule-{doc_id}-p{s_pg:03d}-{e_pg:03d}",
+                "shardFile": shard_file,
+                "shardRole": shard_role,
+                "verifyRole": verify_role,
                 "chunked": True,
                 "chunkIndex": c_idx,
                 "chunkCount": len(chunks),
                 "startPage": s_pg,
                 "endPage": e_pg,
-                "textPath": None,
-                "imagePaths": flat,
-                "hasTiledPages": any(pe["tiled"] for pe in chunk),
-            }
-        )
-    return out
+                "textPath": slice_rel,
+                "imagePaths": [],
+                "renderedPages": [],
+                "hasTiledPages": False,
+                "riskyPages": _extract_risky_pages(doc_in, s_pg, e_pg),
+            })
+        return out
+
+    end_pg = max(1, page_count)
+    shard_file, shard_role, verify_role = _shard_naming(
+        doc_group, doc_idx, doc_id, chunked=False, s_pg=1, e_pg=end_pg
+    )
+    return [{
+        **base_meta,
+        "shardFile": shard_file,
+        "shardRole": shard_role,
+        "verifyRole": verify_role,
+        "chunked": False,
+        "chunkIndex": 1,
+        "chunkCount": 1,
+        "startPage": 1,
+        "endPage": end_pg,
+        "textPath": rel_txt,
+        "imagePaths": [],
+        "renderedPages": [],
+        "hasTiledPages": False,
+        "riskyPages": _extract_risky_pages(doc_in, 1, end_pg),
+    }]
 
 
 def build_rule_shards(
@@ -197,111 +385,81 @@ def build_rule_shards(
     *,
     page_chunk_size: int = DEFAULT_RULE_PAGE_CHUNK_SIZE,
     text_chunk_pages: int = DEFAULT_RULE_TEXT_CHUNK_PAGES,
+    include_narrative: bool = False,
 ) -> list[dict[str, Any]]:
-    """Build deterministic core rule shards, chunking long scanned/text PDFs by page ranges."""
+    """Build deterministic Stage 0 rule (and optional narrative) shards by page ranges."""
     if page_chunk_size <= 0:
         raise ValueError(f"page_chunk_size must be positive, got {page_chunk_size}")
     if text_chunk_pages <= 0:
         raise ValueError(f"text_chunk_pages must be positive, got {text_chunk_pages}")
 
     root = output_dir.resolve()
-    shards: list[dict[str, Any]] = []
-    for doc_idx, doc in enumerate(manifest.get("coreDocuments", []), 1):
-        doc_id = _validate_doc_id(doc.get("docId"))
-        doc_in = dict(doc_inputs.get(doc_id) or {})
-        mode = str(doc_in.get("mode", "missing"))
-        page_count = int(doc_in.get("pageCount") or doc.get("pageCount") or 0)
-        base_meta = {
-            "docId": doc_id,
-            "role": doc.get("role"),
-            "materializedPath": doc.get("materializedPath"),
-            "mode": mode,
-            "pageCount": page_count,
-            "oversized": bool(doc_in.get("oversized")),
-            "truncated": bool(doc_in.get("truncated")),
-        }
-        if mode == "rendered_pages" and doc_in.get("imagePaths"):
-            shards.extend(
-                _build_rendered_rule_shards(doc_idx, doc_id, base_meta, doc_in, page_chunk_size)
-            )
-            continue
+    doc_groups: list[tuple[str, list[dict[str, Any]]]] = [
+        ("core", list(manifest.get("coreDocuments", [])))
+    ]
+    if include_narrative:
+        doc_groups.append(("narrative", list(manifest.get("narrativeDocuments", []))))
 
-        if mode == "text" and doc_in.get("textPath"):
-            rel_txt = str(doc_in["textPath"])
-            txt_abs = _resolve_safe_rel_file(root, rel_txt)
-            parsed_pages = (
-                _split_text_pages(txt_abs.read_text(encoding="utf-8"))
-                if page_count > text_chunk_pages and txt_abs.is_file()
-                else []
-            )
-            if len(parsed_pages) > text_chunk_pages:
-                inputs_dir = root / "meta" / "localize-inputs"
-                if _has_symlink_component(root, inputs_dir):
-                    raise ValueError(f"Refusing symlink directory: {inputs_dir}")
-                inputs_dir.mkdir(parents=True, exist_ok=True)
-                chunks = [
-                    parsed_pages[off : off + text_chunk_pages]
-                    for off in range(0, len(parsed_pages), text_chunk_pages)
-                ]
-                for c_idx, chunk in enumerate(chunks, 1):
-                    s_pg, e_pg = chunk[0][0], chunk[-1][0]
-                    slice_rel = f"meta/localize-inputs/rule-{doc_id}-p{s_pg:03d}-{e_pg:03d}.txt"
-                    slice_abs = _resolve_safe_rel_file(root, slice_rel)
-                    tmp = slice_abs.with_name(f".{slice_abs.name}.tmp.{os.getpid()}")
-                    if _has_symlink_component(root, tmp):
-                        raise ValueError(f"Refusing symlink temp file: {tmp}")
-                    try:
-                        tmp.write_text("\n\n".join(body for _, body in chunk) + "\n", "utf-8")
-                        os.replace(tmp, slice_abs)
-                    except OSError:
-                        tmp.unlink(missing_ok=True)
-                        raise
-                    shards.append(
-                        {
-                            **base_meta,
-                            "shardFile": f"rule-{doc_idx:02d}-p{s_pg:03d}-{e_pg:03d}.json",
-                            "shardRole": f"Intake-Rule-{doc_id}-p{s_pg:03d}-{e_pg:03d}",
-                            "chunked": True,
-                            "chunkIndex": c_idx,
-                            "chunkCount": len(chunks),
-                            "startPage": s_pg,
-                            "endPage": e_pg,
-                            "textPath": slice_rel,
-                            "imagePaths": [],
-                            "hasTiledPages": False,
-                        }
+    seen_ids: set[str] = set()
+    shards: list[dict[str, Any]] = []
+    for doc_group, docs in doc_groups:
+        for doc_idx, doc in enumerate(docs, 1):
+            doc_id = _validate_doc_id(doc.get("docId"))
+            if doc_id in seen_ids:
+                raise ValueError(f"Duplicate Stage 0 docId in manifest: {doc_id!r}")
+            seen_ids.add(doc_id)
+
+            doc_in = dict(doc_inputs.get(doc_id) or {})
+            mode = str(doc_in.get("mode", "missing"))
+            page_count = int(doc_in.get("pageCount") or doc.get("pageCount") or 0)
+            base_meta = {
+                "docId": doc_id,
+                "docGroup": doc_group,
+                "role": doc.get("role"),
+                "materializedPath": doc.get("materializedPath"),
+                "mode": mode,
+                "renderMode": doc_in.get("renderMode"),
+                "pageCount": page_count,
+                "oversized": bool(doc_in.get("oversized")),
+                "truncated": bool(doc_in.get("truncated")),
+            }
+            if mode == "hybrid" and doc_in.get("textPath"):
+                shards.extend(
+                    _build_hybrid_rule_shards(
+                        root, doc_idx, doc_id, doc_group, base_meta, doc_in, page_chunk_size
                     )
-                continue
-            shards.append(
-                {
+                )
+            elif mode == "rendered_pages" and doc_in.get("imagePaths"):
+                shards.extend(
+                    _build_rendered_rule_shards(
+                        doc_idx, doc_id, doc_group, base_meta, doc_in, page_chunk_size
+                    )
+                )
+            elif mode == "text" and doc_in.get("textPath"):
+                shards.extend(
+                    _build_text_rule_shards(
+                        root, doc_idx, doc_id, doc_group, base_meta, doc_in, text_chunk_pages
+                    )
+                )
+            else:
+                end_pg = max(1, page_count)
+                shard_file, shard_role, verify_role = _shard_naming(
+                    doc_group, doc_idx, doc_id, chunked=False, s_pg=1, e_pg=end_pg
+                )
+                shards.append({
                     **base_meta,
-                    "shardFile": f"rule-{doc_idx:02d}.json",
-                    "shardRole": f"Intake-Rule-{doc_id}",
+                    "shardFile": shard_file,
+                    "shardRole": shard_role,
+                    "verifyRole": verify_role,
                     "chunked": False,
                     "chunkIndex": 1,
                     "chunkCount": 1,
                     "startPage": 1,
-                    "endPage": max(1, page_count),
-                    "textPath": rel_txt,
+                    "endPage": end_pg,
+                    "textPath": None,
                     "imagePaths": [],
+                    "renderedPages": [],
                     "hasTiledPages": False,
-                }
-            )
-            continue
-
-        shards.append(
-            {
-                **base_meta,
-                "shardFile": f"rule-{doc_idx:02d}.json",
-                "shardRole": f"Intake-Rule-{doc_id}",
-                "chunked": False,
-                "chunkIndex": 1,
-                "chunkCount": 1,
-                "startPage": 1,
-                "endPage": max(1, page_count),
-                "textPath": None,
-                "imagePaths": [],
-                "hasTiledPages": False,
-            }
-        )
+                    "riskyPages": [],
+                })
     return shards

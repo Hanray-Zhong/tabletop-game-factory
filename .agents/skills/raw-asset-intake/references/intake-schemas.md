@@ -108,8 +108,9 @@
 | `sourceName` | `string` | 是 | 非空，来源名称 |
 | `glossaryHash` | `string` | 是 | 锁词后须与 `meta/intake-state.json` 中 `glossaryHash` 一致；完工前草案模式（`--allow-draft-glossary`）须与当前 `glossary.json` 实时 LF-SHA256 一致，审批通过调用 `intake-lock-glossary` 时若术语表未改动将自动同步 |
 | `ruleSummaries` | `LocalizedRuleSummary[]` | 是 | 核心规则各章节简体中文摘要 |
+| `narrativeSummaries` | `LocalizedRuleSummary[]` | 否 | 默认 `[]`；仅当显式启用 `include_narrative=true` 对剧情/剧本类文档执行图文对照提取时填充，受同等术语锁扫描约束 |
 | `entities` | `LocalizedEntityEntry[]` | 是 | 卡牌与散件中文化条目，每项 `intakeAssetId` 必须存在于 `intake-manifest.json` |
-| `narrativeIndexNotes` | `string[]` | 否 | 默认 `[]`，叙事/剧本类文档的简明索引备注（不逐页翻译） |
+| `narrativeIndexNotes` | `string[]` | 否 | 默认 `[]`，叙事/剧本类文档的索引与提取状态备注（默认隔离；显式提取后注明已合入 `narrativeSummaries`） |
 
 ### `LocalizedRuleSummary`
 | 字段 | 类型 | 必填 | 约束与说明 |
@@ -187,8 +188,9 @@
 2. **L0 完整性门禁**：`completenessRecorded=true`，且 `completeness-report.json` 中不存在未豁免的 `L0 + missing` 条目。
 3. **术语锁完整性**：严格模式要求 `glossaryLocked=true`、`glossary.json` 全部词条 `locked=true` 且实时 SHA-256 与 `meta/intake-state.json` 的 `glossaryHash` 一致；完工前预校验可加 `--allow-draft-glossary` 放行未锁草案（发出待审批告警，仍校验 `catalog.glossaryHash` 与实时 `glossary.json` 一致；阶段 A `check-readiness` 始终按严格模式硬拦截未锁术语表）。审批通过调用 `intake-lock-glossary` 时，若草案术语表未改动且零术语违规，将自动把 `localized-catalog.json` 与 `meta/localize-shards/index.json` 的哈希无感同步为锁定哈希（`catalogSynced=true`）。
 4. **目录溯源与哈希绑定**：`localized-catalog.json` 的 `glossaryHash` 与目标术语表一致，且全部 `entities[].intakeAssetId` 均存在于 `intake-manifest.json`。
-5. **锁词一致性扫描**：扫描 `ruleSummaries`、`entities.{nameZh,rulesTextZh}` 与 `narrativeIndexNotes`，严禁残留 `allowEnglishInZh=false` 的 `canonicalEn` / `aliasesEn` 英文原词（严格模式扫 `locked=true`，草案模式扫全部词条）。
+5. **锁词一致性扫描**：扫描 `ruleSummaries`、`narrativeSummaries`、`entities.{nameZh,rulesTextZh}` 与 `narrativeIndexNotes`，严禁残留 `allowEnglishInZh=false` 的 `canonicalEn` / `aliasesEn` 英文原词（严格模式扫 `locked=true`，草案模式扫全部词条）。
 6. **`meta/intake-scan.json` 未匹配上下文**：`unmatchedUrlRefs` 直接记录每条未匹配 URL 的最多 5 条对象上下文（如 `Custom_Tile(Name).ImageSecondaryURL`），Step 2 核验无需再次访问外部源目录。
+7. **`meta/localize-shards/verification-report.json`（多模态复审报告）**：由 `intake_localize.py` 在核心规则或按需剧情书分片完工后自动落盘，记录每个分片的 `docId`、`docGroup`、`mode`、页码范围、体检异常页 `riskyPages`、`verified`、`verdict`（`PASS`/`FAIL`/`REUSED_PASS`/`SKIPPED`）、复审重试次数 `attempts` 与逐页 `findings`，供阶段 0 完工人工审批核阅。
 
 ---
 

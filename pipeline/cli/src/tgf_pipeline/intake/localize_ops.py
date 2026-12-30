@@ -15,27 +15,50 @@ from pathlib import Path
 from typing import Any
 
 
-def _load_shards_helper() -> Any:
-    path = Path(__file__).resolve().with_name("localize_shards.py")
+def _load_sibling_helper(filename: str, mod_name: str) -> Any:
+    path = Path(__file__).resolve().with_name(filename)
     if path.is_symlink() or not path.is_file():
-        raise FileNotFoundError(f"Cannot locate localize_shards.py next to {__file__}")
-    spec = importlib.util.spec_from_file_location("_tgf_localize_shards", path)
+        raise FileNotFoundError(f"Cannot locate {filename} next to {__file__}")
+    spec = importlib.util.spec_from_file_location(mod_name, path)
     if spec is None or spec.loader is None:
-        raise ImportError(f"Cannot load localize_shards.py from {path}")
+        raise ImportError(f"Cannot load {filename} from {path}")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
 
 
-_SHARDS = _load_shards_helper()
+_SHARDS = _load_sibling_helper("localize_shards.py", "_tgf_localize_shards")
+_QUALITY = _load_sibling_helper("doc_quality.py", "_tgf_doc_quality")
+_PROMPTS = _load_sibling_helper("localize_prompts.py", "_tgf_localize_prompts")
+
 VALID_DEPTHS = ("visual-mechanics", "index")
 DEFAULT_DEPTH = "visual-mechanics"
+VALID_RENDER_MODES = _QUALITY.VALID_RENDER_MODES
+DEFAULT_RENDER_MODE = _QUALITY.DEFAULT_RENDER_MODE
+VALID_VERIFY_SCOPES = _PROMPTS.VALID_VERIFY_SCOPES
+DEFAULT_VERIFY_SCOPE = _PROMPTS.DEFAULT_VERIFY_SCOPE
+VALID_VERIFY_MODELS = _PROMPTS.VALID_VERIFY_MODELS
+DEFAULT_VERIFY_MODEL = _PROMPTS.DEFAULT_VERIFY_MODEL
+SHARD_RESULT_SCHEMA = _PROMPTS.SHARD_RESULT_SCHEMA
+RULE_VERIFIER_SCHEMA = _PROMPTS.RULE_VERIFIER_SCHEMA
+MERGE_CATALOG_SCHEMA = _PROMPTS.MERGE_CATALOG_SCHEMA
+format_verifier_findings = _PROMPTS.format_verifier_findings
+build_rule_doc_prompt = _PROMPTS.build_rule_doc_prompt
+build_rule_verifier_prompt = _PROMPTS.build_rule_verifier_prompt
+build_entity_shard_prompt = _PROMPTS.build_entity_shard_prompt
+build_repair_catalog_prompt = _PROMPTS.build_repair_catalog_prompt
+should_verify_shard = _PROMPTS.should_verify_shard
+build_rule_fingerprint = _PROMPTS.build_rule_fingerprint
+build_verify_report_entry = _PROMPTS.build_verify_report_entry
+parse_localize_options = _PROMPTS.parse_localize_options
+
 PARALLEL_ENTITY_THRESHOLD = _SHARDS.PARALLEL_ENTITY_THRESHOLD
 DEFAULT_RULE_PAGE_CHUNK_SIZE = _SHARDS.DEFAULT_RULE_PAGE_CHUNK_SIZE
 DEFAULT_RULE_TEXT_CHUNK_PAGES = _SHARDS.DEFAULT_RULE_TEXT_CHUNK_PAGES
 build_entity_shards = _SHARDS.build_entity_shards
 build_rule_shards = _SHARDS.build_rule_shards
 compute_file_sha256_lf = _SHARDS.compute_file_sha256_lf
+
 CANONICAL_STATS_KEYS = (
     "moduleId", "deckName", "row", "col", "campaign", "character", "color", "tier",
     "locationNumber", "chapter", "part", "secretNumber", "cost",
@@ -69,6 +92,42 @@ def atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
     tmp = path.with_name(f".{path.name}.tmp.{os.getpid()}")
     tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     os.replace(tmp, path)
+
+
+def load_shard_index(index_path: Path) -> dict[str, Any]:
+    """Load persisted Stage 0 shard resume index, falling back to empty dict if invalid."""
+    try:
+        raw = json.loads(index_path.read_text(encoding="utf-8")) if index_path.is_file() else {}
+        return raw if isinstance(raw, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def resolve_glossary_context(
+    output_dir: Path, state: dict[str, Any], *, require_locked: bool
+) -> tuple[dict[str, Any], str, bool]:
+    """Load glossary.json and resolve active hash for locked or draft Stage 0 runs."""
+    glossary_path = output_dir / "glossary.json"
+    if not glossary_path.is_file():
+        raise RuntimeError(f"Stage 0 glossary.json is missing: {glossary_path}")
+    glossary = json.loads(glossary_path.read_text(encoding="utf-8"))
+    if not isinstance(glossary, dict) or not isinstance(glossary.get("entries"), list):
+        raise TypeError(f"Stage 0 glossary.json has invalid entries list: {glossary_path}")
+    live_hash = compute_file_sha256_lf(glossary_path)
+    is_locked = bool(state.get("glossaryLocked") and state.get("glossaryHash"))
+    if is_locked:
+        glossary_hash = str(state["glossaryHash"])
+        if glossary_hash != live_hash:
+            raise RuntimeError(
+                f"Stage 0 locked glossary hash drifted (state={glossary_hash}, live={live_hash})."
+            )
+        return glossary, glossary_hash, True
+    if require_locked:
+        raise RuntimeError(
+            "Stage 0 glossary is not locked. "
+            f"Run `tgf-pipeline intake-lock-glossary --output {output_dir}` first."
+        )
+    return glossary, live_hash, False
 
 
 def build_locked_term_patterns(
@@ -112,7 +171,7 @@ def validate_rule_shard(
     doc_id: str,
     patterns: list[tuple[str, str, re.Pattern[str]]],
 ) -> tuple[list[dict[str, Any]] | None, list[str]]:
-    """Deterministically validate one localized rulebook shard JSON file."""
+    """Deterministically validate one localized rulebook or narrative shard JSON file."""
     if not path.is_file():
         return None, [f"缺少规则分片文件：{path.as_posix()}"]
     try:
@@ -255,8 +314,11 @@ def normalize_entity_stats(
 def build_safe_narrative_notes(
     manifest: dict[str, Any],
     patterns: list[tuple[str, str, re.Pattern[str]]],
+    *,
+    extracted_doc_ids: set[str] | None = None,
 ) -> list[str]:
     """Generate Simplified Chinese narrative index notes guaranteed free of locked English."""
+    extracted = extracted_doc_ids or set()
     notes: list[str] = []
     for idx, doc in enumerate(manifest.get("narrativeDocuments", []), 1):
         role_zh = _NARRATIVE_ROLE_ZH.get(str(doc.get("role", "")), "叙事/参考文档")
@@ -265,8 +327,39 @@ def build_safe_narrative_notes(
             doc_id if not any(rx.search(doc_id) for _, _, rx in patterns) else f"叙事文档 #{idx}"
         )
         pages = int(doc.get("pageCount", 0))
-        notes.append(f"{role_zh} {label}（共 {pages} 页）：已隔离归档，阶段 A 不逐页拆图。")
+        if doc_id in extracted:
+            notes.append(
+                f"{role_zh} {label}（共 {pages} 页）：已按显式开关完成图文对照提取并写入"
+                "叙事摘要（阶段 A 默认仍不拆页）。"
+            )
+        else:
+            notes.append(f"{role_zh} {label}（共 {pages} 页）：已隔离归档，阶段 A 不逐页拆图。")
     return notes
+
+
+def _append_summary_items(
+    target: list[dict[str, Any]],
+    used_ids: set[str],
+    doc_id: str,
+    raw_items: list[Any],
+) -> None:
+    for sec in raw_items:
+        if not isinstance(sec, dict):
+            continue
+        sid = str(sec.get("sectionId", "")).strip() or f"{doc_id}-sec"
+        if sid in used_ids:
+            cand = f"{doc_id}:{sid}"
+            n = 2
+            while cand in used_ids:
+                cand, n = f"{doc_id}:{sid}-{n}", n + 1
+            sid = cand
+        used_ids.add(sid)
+        target.append({
+            "sectionId": sid,
+            "titleZh": str(sec.get("titleZh", "")),
+            "summaryZh": str(sec.get("summaryZh", "")),
+            "sourceDocId": sec.get("sourceDocId") or doc_id,
+        })
 
 
 def merge_localized_catalog(
@@ -278,9 +371,13 @@ def merge_localized_catalog(
     depth: str,
     patterns: list[tuple[str, str, re.Pattern[str]]],
 ) -> dict[str, Any]:
-    """Deterministically merge validated rule and entity shards into `localized-catalog.json`."""
+    """Deterministically merge validated rule, narrative, and entity shards into catalog."""
     rule_summaries: list[dict[str, Any]] = []
-    used_section_ids: set[str] = set()
+    narrative_summaries: list[dict[str, Any]] = []
+    used_rule_ids: set[str] = set()
+    used_narr_ids: set[str] = set()
+    extracted_narr_doc_ids: set[str] = set()
+
     for doc, rpath in rule_items:
         if not rpath.is_file():
             continue
@@ -289,25 +386,12 @@ def merge_localized_catalog(
         except (OSError, ValueError):
             continue
         doc_id = str(doc["docId"])
-        for sec in items:
-            if not isinstance(sec, dict):
-                continue
-            sid = str(sec.get("sectionId", "")).strip() or f"{doc_id}-sec"
-            if sid in used_section_ids:
-                cand = f"{doc_id}:{sid}"
-                n = 2
-                while cand in used_section_ids:
-                    cand, n = f"{doc_id}:{sid}-{n}", n + 1
-                sid = cand
-            used_section_ids.add(sid)
-            rule_summaries.append(
-                {
-                    "sectionId": sid,
-                    "titleZh": str(sec.get("titleZh", "")),
-                    "summaryZh": str(sec.get("summaryZh", "")),
-                    "sourceDocId": sec.get("sourceDocId") or doc_id,
-                }
-            )
+        if doc.get("docGroup") == "narrative":
+            if items:
+                extracted_narr_doc_ids.add(doc_id)
+            _append_summary_items(narrative_summaries, used_narr_ids, doc_id, items)
+        else:
+            _append_summary_items(rule_summaries, used_rule_ids, doc_id, items)
 
     entities: list[dict[str, Any]] = []
     seen_entity_ids: set[str] = set()
@@ -346,9 +430,15 @@ def merge_localized_catalog(
     atomic_write_json(catalog_path, {
         "schemaVersion": 1, "sourceName": str(manifest.get("sourceName", "")),
         "glossaryHash": glossary_hash, "ruleSummaries": rule_summaries,
-        "entities": entities, "narrativeIndexNotes": build_safe_narrative_notes(manifest, patterns),
+        "narrativeSummaries": narrative_summaries, "entities": entities,
+        "narrativeIndexNotes": build_safe_narrative_notes(
+            manifest, patterns, extracted_doc_ids=extracted_narr_doc_ids
+        ),
     })
     return {
-        "catalogPath": catalog_path.as_posix(), "ruleSummaryCount": len(rule_summaries),
-        "entityCount": len(entities), "summary": "deterministic merge completed",
+        "catalogPath": catalog_path.as_posix(),
+        "ruleSummaryCount": len(rule_summaries),
+        "narrativeSummaryCount": len(narrative_summaries),
+        "entityCount": len(entities),
+        "summary": "deterministic merge completed",
     }

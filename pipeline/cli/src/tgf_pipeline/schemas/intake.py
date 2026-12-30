@@ -376,5 +376,6 @@ class LocalizedCatalog(StrictContractModel):
     sourceName: str = Field(min_length=1)
     glossaryHash: str = Field(min_length=1)
     ruleSummaries: list[LocalizedRuleSummary]
+    narrativeSummaries: list[LocalizedRuleSummary] = Field(default_factory=list)
     entities: list[LocalizedEntityEntry]
     narrativeIndexNotes: list[str] = Field(default_factory=list)

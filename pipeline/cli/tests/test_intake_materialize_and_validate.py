@@ -1224,8 +1224,18 @@ def test_doc_extract_text_cache_scanned_render_and_cli(tmp_path: Path) -> None:
     }
     (out_dir / "intake-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
 
-    # Default max_render_pages=None renders ALL 4 scanned pages with zero truncation
+    # Default render_mode="hybrid" renders ALL pages losslessly alongside extracted text
     full_run = prepare_core_doc_inputs(out_dir, large_pdf_bytes=100)
+    assert full_run["doc-text"]["mode"] == "hybrid"
+    assert full_run["doc-text"]["renderMode"] == "hybrid"
+    assert full_run["doc-text"]["docGroup"] == "core"
+    assert full_run["doc-text"]["pageCount"] == 2
+    assert full_run["doc-text"]["renderedPages"] == 2
+    assert full_run["doc-text"]["truncated"] is False
+    assert len(full_run["doc-text"]["imagePaths"]) == 2
+    assert len(full_run["doc-text"]["pageDiagnostics"]) == 2
+    assert full_run["doc-text"]["qualitySummary"]["totalPages"] == 2
+
     assert full_run["doc-scan"]["mode"] == "rendered_pages"
     assert full_run["doc-scan"]["pageCount"] == 4
     assert full_run["doc-scan"]["renderedPages"] == 4
@@ -1233,10 +1243,11 @@ def test_doc_extract_text_cache_scanned_render_and_cli(tmp_path: Path) -> None:
     assert len(full_run["doc-scan"]["imagePaths"]) == 4
     assert len(full_run["doc-scan"]["pageImages"]) == 4
     assert all(entry["tiled"] is False for entry in full_run["doc-scan"]["pageImages"])
+    assert full_run["doc-scan"]["qualitySummary"]["emptyTextPages"] == [1, 2, 3, 4]
 
-    # Explicit max_render_pages=2 cap still works and invalidates cache cleanly
+    # Explicit max_render_pages=2 cap works and invalidates cache cleanly
     first = prepare_core_doc_inputs(out_dir, max_render_pages=2, large_pdf_bytes=100)
-    assert first["doc-text"]["mode"] == "text"
+    assert first["doc-text"]["mode"] == "hybrid"
     assert first["doc-text"]["cached"] is False
     assert first["doc-text"]["oversized"] is True
     assert first["doc-text"]["pageCount"] == 2
@@ -1246,6 +1257,8 @@ def test_doc_extract_text_cache_scanned_render_and_cli(tmp_path: Path) -> None:
     txt_body = txt_file.read_text(encoding="utf-8")
     assert "=== Page 1/2 ===" in txt_body and "Setup" in txt_body
     assert "=== Page 2/2 ===" in txt_body and "Scoring" in txt_body
+    for rel_png in first["doc-text"]["imagePaths"]:
+        assert (out_dir / rel_png).is_file()
 
     assert first["doc-scan"]["mode"] == "rendered_pages"
     assert first["doc-scan"]["cached"] is False
@@ -1263,18 +1276,37 @@ def test_doc_extract_text_cache_scanned_render_and_cli(tmp_path: Path) -> None:
     assert second["doc-text"]["cached"] is True
     assert second["doc-scan"]["cached"] is True
 
-    # Tampered cache index with '..' escape must be rejected and re-extracted safely
+    # Switching render_mode to scanned_only invalidates cache and emits text-only mode
+    scanned_only = prepare_core_doc_inputs(
+        out_dir, max_render_pages=2, large_pdf_bytes=100, render_mode="scanned_only"
+    )
+    assert scanned_only["doc-text"]["cached"] is False
+    assert scanned_only["doc-text"]["mode"] == "text"
+    assert scanned_only["doc-text"]["imagePaths"] == []
+    assert scanned_only["doc-scan"]["mode"] == "rendered_pages"
+
+    # Restore hybrid cache, then tamper textPath / imagePaths / cacheVersion -> rejected cleanly
+    prepare_core_doc_inputs(out_dir, max_render_pages=2, large_pdf_bytes=100, render_mode="hybrid")
     outside = tmp_path / "outside.txt"
     outside.write_text("secret", encoding="utf-8")
     idx_file = out_dir / "meta" / "localize-inputs" / "index.json"
     tampered_idx = json.loads(idx_file.read_text(encoding="utf-8"))
     tampered_idx["doc-text"]["result"]["textPath"] = "meta/localize-inputs/../../../outside.txt"
+    tampered_idx["doc-scan"].pop("cacheVersion", None)
     idx_file.write_text(json.dumps(tampered_idx), encoding="utf-8")
     third = prepare_core_doc_inputs(out_dir, max_render_pages=2, large_pdf_bytes=100)
     assert third["doc-text"]["cached"] is False
+    assert third["doc-text"]["mode"] == "hybrid"
     assert third["doc-text"]["textPath"] == "meta/localize-inputs/rule-doc-text.txt"
+    assert third["doc-scan"]["cached"] is False
 
-    # Module CLI entrypoint without --max-render-pages renders all scanned pages losslessly
+    # Missing PNG in hybrid cache also triggers clean re-extraction
+    (out_dir / third["doc-text"]["imagePaths"][0]).unlink()
+    fourth = prepare_core_doc_inputs(out_dir, max_render_pages=2, large_pdf_bytes=100)
+    assert fourth["doc-text"]["cached"] is False
+    assert (out_dir / fourth["doc-text"]["imagePaths"][0]).is_file()
+
+    # Module CLI entrypoint defaults to full-page hybrid without --max-render-pages
     proc = subprocess.run(
         [
             sys.executable,
@@ -1290,10 +1322,223 @@ def test_doc_extract_text_cache_scanned_render_and_cli(tmp_path: Path) -> None:
     assert proc.returncode == 0, proc.stderr
     cli_payload = json.loads(proc.stdout)
     assert set(cli_payload["docs"].keys()) == {"doc-text", "doc-scan", "doc-missing"}
-    assert cli_payload["docs"]["doc-text"]["mode"] == "text"
+    assert cli_payload["docs"]["doc-text"]["mode"] == "hybrid"
+    assert cli_payload["docs"]["doc-text"]["renderedPages"] == 2
     assert cli_payload["docs"]["doc-scan"]["mode"] == "rendered_pages"
     assert cli_payload["docs"]["doc-scan"]["renderedPages"] == 4
     assert cli_payload["docs"]["doc-scan"]["truncated"] is False
+
+
+def test_doc_quality_per_page_diagnostics_and_summary() -> None:
+    from tgf_pipeline.intake.doc_quality import analyze_page_text_quality, summarize_doc_quality
+
+    d_empty = analyze_page_text_quality(1, "   \n  ")
+    assert d_empty["riskFlags"] == ["empty_text"]
+    assert d_empty["needsVisualCheck"] is True
+
+    d_low = analyze_page_text_quality(2, "Cover Title")
+    assert d_low["riskFlags"] == ["low_text"]
+    assert d_low["needsVisualCheck"] is True
+
+    d_garbled = analyze_page_text_quality(
+        3,
+        "Rule text with custom glyph icons \ufffd \ue001 \x07 and plenty of normal words "
+        "to exceed the low text character threshold comfortably across this page.",
+    )
+    assert "garbled_text" in d_garbled["riskFlags"]
+    assert d_garbled["garbledCount"] == 3
+    assert d_garbled["needsVisualCheck"] is True
+
+    d_frag = analyze_page_text_quality(
+        4,
+        "\n".join(f"Col{i} + {i * 2}" for i in range(1, 16)),
+    )
+    assert "fragmented_layout" in d_frag["riskFlags"]
+    assert d_frag["needsVisualCheck"] is True
+
+    d_clean = analyze_page_text_quality(
+        5,
+        "During each player turn, spend action points to explore adjacent regions, recruit "
+        "allies, resolve terrain encounters, and advance the expedition marker along the track.",
+    )
+    assert d_clean["riskFlags"] == []
+    assert d_clean["needsVisualCheck"] is False
+
+    summary = summarize_doc_quality([d_empty, d_low, d_garbled, d_frag, d_clean])
+    assert summary["totalPages"] == 5
+    assert summary["emptyTextPages"] == [1]
+    assert summary["lowTextPages"] == [2]
+    assert summary["garbledTextPages"] == [3]
+    assert summary["fragmentedLayoutPages"] == [4]
+    assert summary["riskyPages"] == [1, 2, 3, 4]
+    assert summary["riskyPageCount"] == 4
+
+    # Fail-closed verifier parser rejects missing/non-list findings or blank entries
+    from tgf_pipeline.intake.localize_prompts import format_verifier_findings
+
+    ok_missing, errs_missing = format_verifier_findings({"verdict": "PASS", "summary": "ok"})
+    assert ok_missing is False and errs_missing
+    ok_str, errs_str = format_verifier_findings({"verdict": "PASS", "findings": "missed icon"})
+    assert ok_str is False and errs_str
+    ok_blank, errs_blank = format_verifier_findings({"verdict": "PASS", "findings": [""]})
+    assert ok_blank is False and errs_blank
+    ok_clean, errs_clean = format_verifier_findings({"verdict": "PASS", "findings": []})
+    assert ok_clean is True and errs_clean == []
+
+
+def test_doc_extract_auto_risky_pages_and_opt_in_narrative(tmp_path: Path) -> None:
+    out_dir = tmp_path / "mixed-docs"
+    (out_dir / "rulebook" / "core").mkdir(parents=True, exist_ok=True)
+    (out_dir / "rulebook" / "narrative").mkdir(parents=True, exist_ok=True)
+
+    clean_page = (
+        "Chapter One Setup Rules: Place the main board in the center of the table, shuffle "
+        "all action decks separately, deal five starting cards to each player, and place "
+        "three supply tokens on the expedition camp space before beginning the first round."
+    )
+    garbled_page = (
+        "Combat Resolution Table: Roll attack dice \ufffd\ue001\ue002 to resolve hits against "
+        "defending units and compare armor modifiers across each combat exchange phase."
+    )
+    write_synthetic_pdf(
+        out_dir / "rulebook" / "core" / "mixed-core.pdf",
+        [clean_page, "", garbled_page],
+    )
+    write_synthetic_pdf(
+        out_dir / "rulebook" / "narrative" / "story-book.pdf",
+        [clean_page, ""],
+    )
+
+    manifest = {
+        "schemaVersion": 1,
+        "sourceKind": "fallback_dir",
+        "sourceName": "mixed-docs",
+        "selectedModules": ["core"],
+        "scopeHash": "sha256:mix",
+        "coreDocuments": [
+            {
+                "docId": "mixed-core",
+                "title": "Mixed Core",
+                "materializedPath": "rulebook/core/mixed-core.pdf",
+                "pageCount": 3,
+            }
+        ],
+        "narrativeDocuments": [
+            {
+                "docId": "story-book",
+                "title": "Story Book",
+                "materializedPath": "rulebook/narrative/story-book.pdf",
+                "pageCount": 2,
+            }
+        ],
+    }
+    (out_dir / "intake-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+    # Default include_narrative=False omits narrativeDocuments; auto mode renders ONLY pages 2 & 3
+    auto_core = prepare_core_doc_inputs(out_dir, render_mode="auto")
+    assert set(auto_core.keys()) == {"mixed-core"}
+    core_doc = auto_core["mixed-core"]
+    assert core_doc["mode"] == "hybrid"
+    assert [pe["page"] for pe in core_doc["pageImages"]] == [2, 3]
+    assert core_doc["qualitySummary"]["emptyTextPages"] == [2]
+    assert core_doc["qualitySummary"]["garbledTextPages"] == [3]
+    assert core_doc["qualitySummary"]["riskyPages"] == [2, 3]
+
+    # Opt-in include_narrative=True via CLI extracts narrativeDocuments with optional mode override
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "tgf_pipeline.intake.doc_extract",
+            "--output",
+            str(out_dir),
+            "--render-mode",
+            "hybrid",
+            "--include-narrative",
+            "--narrative-render-mode",
+            "auto",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    cli_docs = json.loads(proc.stdout)["docs"]
+    assert set(cli_docs.keys()) == {"mixed-core", "story-book"}
+    assert cli_docs["mixed-core"]["renderedPages"] == 3
+    assert cli_docs["story-book"]["docGroup"] == "narrative"
+    assert cli_docs["story-book"]["renderMode"] == "auto"
+    assert [pe["page"] for pe in cli_docs["story-book"]["pageImages"]] == [2]
+
+    # validate_intake enforces locked glossary terms inside narrativeSummaries too
+    source_dir = tmp_path / "raw-narr-val"
+    val_out = tmp_path / "out-narr-val"
+    _build_workshop_fixture(source_dir)
+    scan_raw_directory(source_dir, val_out)
+    confirm_intake_scope(val_out, modules=["all"])
+    val_manifest = materialize_intake(val_out, copy_mode="copy")
+    _write_json_model(
+        val_out / "completeness-report.json",
+        CompletenessReport(
+            sourceName=val_manifest.sourceName,
+            summary="完整",
+            items=[
+                CompletenessItem(
+                    itemId="L0-1",
+                    level="L0",
+                    category="rulebook",
+                    expected="核心规则书",
+                    actual="完整",
+                    status="present",
+                )
+            ],
+        ),
+    )
+    record_completeness(val_out)
+    _write_glossary(val_out, source_name=val_manifest.sourceName)
+    lock_info = lock_glossary(val_out)
+    cat = LocalizedCatalog(
+        sourceName=val_manifest.sourceName,
+        glossaryHash=str(lock_info["glossaryHash"]),
+        ruleSummaries=[
+            LocalizedRuleSummary(
+                sectionId="S-1",
+                titleZh="基础流程",
+                summaryZh="消耗行动点执行动作。",
+                sourceDocId=val_manifest.coreDocuments[0].docId,
+            )
+        ],
+        narrativeSummaries=[
+            LocalizedRuleSummary(
+                sectionId="NARR-01",
+                titleZh="序幕事件",
+                summaryZh="花费 1 点 Action Point 触发隐藏分支。",
+                sourceDocId=val_manifest.narrativeDocuments[0].docId,
+            )
+        ],
+        entities=[],
+    )
+    _write_json_model(val_out / "localized-catalog.json", cat)
+    leaked = validate_intake(val_out)
+    assert leaked["passed"] is False
+    assert any("narrativeSummaries[NARR-01]" in err for err in leaked["errors"])
+
+    cat_clean = cat.model_copy(
+        update={
+            "narrativeSummaries": [
+                LocalizedRuleSummary(
+                    sectionId="NARR-01",
+                    titleZh="序幕事件",
+                    summaryZh="花费 1 点行动点触发隐藏分支。",
+                    sourceDocId=val_manifest.narrativeDocuments[0].docId,
+                )
+            ]
+        }
+    )
+    _write_json_model(val_out / "localized-catalog.json", cat_clean)
+    clean_res = validate_intake(val_out)
+    assert clean_res["passed"] is True
+    assert clean_res["summary"]["localizedNarrativeSummaryCount"] == 1
 
 
 def test_doc_extract_lossless_scale_clamp_and_tiling_zero_downscale(tmp_path: Path) -> None:
