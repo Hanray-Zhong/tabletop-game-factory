@@ -21,7 +21,8 @@ PARALLEL_CORE_PAGES_THRESHOLD = 16
 PARALLEL_ENTITY_THRESHOLD = 40
 DEFAULT_BATCH_SIZE = 6
 MAX_SHARD_RETRIES = 2
-DEFAULT_MAX_RENDER_PAGES = 30
+DEFAULT_MAX_RENDER_PAGES: int | None = None
+DEFAULT_RULE_PAGE_CHUNK_SIZE = 20
 
 SHARD_RESULT_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -75,6 +76,7 @@ def _load_localize_ops() -> Any:
 _DISCOVERY, _OPS = _load_repo_discovery(), _load_localize_ops()
 VALID_DEPTHS, DEFAULT_DEPTH = _OPS.VALID_DEPTHS, _OPS.DEFAULT_DEPTH
 CANONICAL_STATS_KEYS, build_entity_shards = _OPS.CANONICAL_STATS_KEYS, _OPS.build_entity_shards
+build_rule_shards = _OPS.build_rule_shards
 _build_locked_term_patterns = _OPS.build_locked_term_patterns
 _validate_rule_shard, _validate_entity_shard = _OPS.validate_rule_shard, _OPS.validate_entity_shard
 _normalize_entity_stats = _OPS.normalize_entity_stats
@@ -91,17 +93,11 @@ def _resolve_workflow_repo_root(workflow_args: dict[str, Any]) -> Path:
 
 
 def _build_cli_cmd(repo_root: Path, args: list[str], platform_root: Path | None = None) -> list[str]:
-    return _DISCOVERY.build_cli_cmd(
-        repo_root, args, platform_root=platform_root, script_file=_RUNTIME.get("__file__")
-    )
+    return _DISCOVERY.build_cli_cmd(repo_root, args, platform_root=platform_root, script_file=_RUNTIME.get("__file__"))
 
 
-def _build_python_cmd(
-    repo_root: Path, args: list[str], platform_root: Path | None = None
-) -> list[str]:
-    return _DISCOVERY.build_python_cmd(
-        repo_root, args, platform_root=platform_root, script_file=_RUNTIME.get("__file__")
-    )
+def _build_python_cmd(repo_root: Path, args: list[str], platform_root: Path | None = None) -> list[str]:
+    return _DISCOVERY.build_python_cmd(repo_root, args, platform_root=platform_root, script_file=_RUNTIME.get("__file__"))
 
 
 def _resolve_output_dir(repo_root: Path, workflow_args: dict[str, Any]) -> Path:
@@ -119,17 +115,13 @@ def _load_json_file(path: Path, label: str) -> dict[str, Any]:
 
 
 def _run_doc_extract(
-    repo_root: Path, output_dir: Path, *, max_render_pages: int = DEFAULT_MAX_RENDER_PAGES,
+    repo_root: Path, output_dir: Path, *, max_render_pages: int | None = DEFAULT_MAX_RENDER_PAGES,
     platform_root: Path | None = None,
 ) -> dict[str, dict[str, Any]]:
-    cmd = _build_python_cmd(
-        repo_root,
-        [
-            "-m", "tgf_pipeline.intake.doc_extract",
-            "--output", str(output_dir), "--max-render-pages", str(max_render_pages),
-        ],
-        platform_root=platform_root,
-    )
+    cli_args = ["-m", "tgf_pipeline.intake.doc_extract", "--output", str(output_dir)]
+    if max_render_pages is not None:
+        cli_args.extend(["--max-render-pages", str(max_render_pages)])
+    cmd = _build_python_cmd(repo_root, cli_args, platform_root=platform_root)
     proc = subprocess.run(cmd, cwd=repo_root, capture_output=True, text=True, check=False)
     if proc.returncode != 0:
         raise RuntimeError(f"Stage 0 doc_extract failed ({proc.returncode}): {proc.stderr.strip()}")
@@ -145,7 +137,7 @@ def _run_doc_extract(
 
 def _prepare_core_doc_inputs(
     repo_root: Path, output_dir: Path, manifest: dict[str, Any], *,
-    max_render_pages: int, platform_root: Path | None = None,
+    max_render_pages: int | None, platform_root: Path | None = None,
 ) -> dict[str, dict[str, Any]]:
     core_docs = list(manifest.get("coreDocuments", []))
     has_real_pdf = any(
@@ -171,38 +163,40 @@ def _fmt_list(paths: list[Path]) -> str:
 
 
 def _build_rule_doc_prompt(
-    output_dir: Path, doc: dict[str, Any], out_path: Path, comps: list[str],
-    doc_input: dict[str, Any] | None = None,
+    output_dir: Path, shard: dict[str, Any], out_path: Path, comps: list[str],
 ) -> str:
-    raw_pdf = (output_dir / str(doc.get("materializedPath") or "")).as_posix()
-    mode = (doc_input or {}).get("mode", "missing")
-    if mode == "text" and doc_input and doc_input.get("textPath"):
-        txt_p = (output_dir / str(doc_input["textPath"])).as_posix()
+    raw_pdf = (output_dir / str(shard.get("materializedPath") or "")).as_posix()
+    mode = str(shard.get("mode", "missing"))
+    pages = int(shard.get("pageCount") or 0)
+    span = (
+        f"第 {shard['startPage']}–{shard['endPage']} / {pages} 页"
+        f"（分片 {shard['chunkIndex']}/{shard['chunkCount']}）"
+        if shard.get("chunked")
+        else f"共 {pages} 页"
+    )
+    if mode == "text" and shard.get("textPath"):
+        txt_p = (output_dir / str(shard["textPath"])).as_posix()
         oversized_note = (
             "（原始 PDF 体积超大，严禁直接对原始 PDF 调用 `read_file`！）"
-            if doc_input.get("oversized")
+            if shard.get("oversized")
             else f"（若需核对图示可按需查阅原 PDF `{raw_pdf}`）"
         )
-        pages = doc_input.get("pageCount", doc.get("pageCount", 0))
-        src_desc = f"预提取纯文本 `{txt_p}`（共 {pages} 页）{oversized_note}"
-    elif mode == "rendered_pages" and doc_input and doc_input.get("imagePaths"):
-        imgs = [output_dir / p for p in doc_input["imagePaths"]]
-        trunc = (
-            f"，已按上限渲染前 {len(imgs)}/{doc_input.get('pageCount', len(imgs))} 页"
-            if doc_input.get("truncated")
-            else ""
-        )
-        src_desc = f"扫描版已渲染页图（共 {len(imgs)} 页{trunc}）：\n{_fmt_list(imgs)}"
+        src_desc = f"预提取纯文本 `{txt_p}`（{span}）{oversized_note}"
+    elif mode == "rendered_pages" and shard.get("imagePaths"):
+        imgs = [output_dir / p for p in shard["imagePaths"]]
+        tile_note = "，含无损分块切图（`*-t01/t02...` 为同一页的无损分区，须合起来完整阅读）" if shard.get("hasTiledPages") else ""
+        trunc_note = "，本次显式启用了页数上限截断" if shard.get("truncated") else ""
+        src_desc = f"扫描版无损渲染页图（{span}，共 {len(imgs)} 张图{tile_note}{trunc_note}）：\n{_fmt_list(imgs)}"
     else:
-        src_desc = f"核心文档 `{raw_pdf}`（{doc.get('pageCount', 0)} 页）"
+        src_desc = f"核心文档 `{raw_pdf}`（{span}）"
     return (
-        f"你是阶段 0 核心规则文档汉化专员（docId=`{doc['docId']}`, role=`{doc.get('role')}`）。\n"
-        f"1. 读取锁定术语表 `{(output_dir / 'glossary.json').as_posix()}`、{src_desc}\n"
+        f"你是阶段 0 核心规则文档汉化专员（docId=`{shard['docId']}`, role=`{shard.get('role')}`, 范围={span}）。\n"
+        f"1. 读取术语表 `{(output_dir / 'glossary.json').as_posix()}`、{src_desc}\n"
         f"   配件文件：\n{_fmt_list([output_dir / p for p in comps])}\n"
         f"2. 按 `LocalizedRuleSummary` 写入 `{out_path.as_posix()}`"
-        '（`{"ruleSummaries": [{"sectionId", "titleZh", "summaryZh", "sourceDocId"}]}`，`extra="forbid"`）。\n'
-        "3. 严格遵守锁定术语表：`locked=true` 且 `allowEnglishInZh=false` 的英文词及别名"
-        "一律译为对应 `zh`，严禁残留未译锁定英文词；禁止改仓库代码或 `glossary.json`。"
+        '（`{"ruleSummaries": [{"sectionId", "titleZh", "summaryZh", "sourceDocId"}]}`，`extra="forbid"`），完整提取本范围全部规则与数值，不得跳页遗漏。\n'
+        "3. 严格遵守术语表：`allowEnglishInZh=false` 的英文词及别名"
+        "一律译为对应 `zh`，严禁残留未译英文词；禁止改仓库代码或 `glossary.json`。"
     )
 
 
@@ -323,11 +317,13 @@ async def _run_batched_shards(
 
 
 def _run_intake_validate(
-    repo_root: Path, output_dir: Path, *, platform_root: Path | None = None
+    repo_root: Path, output_dir: Path, *, allow_draft_glossary: bool = False,
+    platform_root: Path | None = None,
 ) -> tuple[int, dict[str, Any]]:
-    cmd = _build_cli_cmd(
-        repo_root, ["intake-validate", "--output", str(output_dir)], platform_root=platform_root
-    )
+    cli_args = ["intake-validate", "--output", str(output_dir)]
+    if allow_draft_glossary:
+        cli_args.append("--allow-draft-glossary")
+    cmd = _build_cli_cmd(repo_root, cli_args, platform_root=platform_root)
     proc = subprocess.run(cmd, cwd=repo_root, capture_output=True, text=True, check=False)
     raw = proc.stdout.strip() or proc.stderr.strip()
     try:
@@ -335,6 +331,29 @@ def _run_intake_validate(
     except json.JSONDecodeError:
         payload = {"passed": False, "errors": [raw], "warnings": []}
     return proc.returncode, payload
+
+
+def _resolve_glossary_context(
+    output_dir: Path, state: dict[str, Any], *, require_locked: bool
+) -> tuple[dict[str, Any], str, bool]:
+    glossary_path = output_dir / "glossary.json"
+    if not glossary_path.is_file():
+        raise RuntimeError(f"Stage 0 glossary.json is missing: {glossary_path}")
+    glossary = _load_json_file(glossary_path, "glossary")
+    if not isinstance(glossary.get("entries"), list):
+        raise TypeError(f"Stage 0 glossary.json has invalid entries list: {glossary_path}")
+    live_hash = _OPS.compute_file_sha256_lf(glossary_path)
+    is_locked = bool(state.get("glossaryLocked") and state.get("glossaryHash"))
+    if is_locked:
+        glossary_hash = str(state["glossaryHash"])
+        if glossary_hash != live_hash:
+            raise RuntimeError(f"Stage 0 locked glossary hash drifted (state={glossary_hash}, live={live_hash}).")
+        return glossary, glossary_hash, True
+    if require_locked:
+        raise RuntimeError(
+            f"Stage 0 glossary is not locked. Run `tgf-pipeline intake-lock-glossary --output {output_dir}` first."
+        )
+    return glossary, live_hash, False
 
 
 async def main(workflow_args: dict[str, Any]) -> dict[str, Any]:
@@ -352,26 +371,26 @@ async def main(workflow_args: dict[str, Any]) -> dict[str, Any]:
     depth = str(workflow_args.get("depth", DEFAULT_DEPTH))
     resume = bool(workflow_args.get("resume", True))
     max_retries = int(workflow_args.get("max_shard_retries", MAX_SHARD_RETRIES))
-    max_render_pages = int(workflow_args.get("max_render_pages", DEFAULT_MAX_RENDER_PAGES))
+    raw_max_render = workflow_args.get("max_render_pages", DEFAULT_MAX_RENDER_PAGES)
+    max_render_pages = None if raw_max_render is None else int(raw_max_render)
+    rule_chunk_size = int(workflow_args.get("rule_page_chunk_size", DEFAULT_RULE_PAGE_CHUNK_SIZE))
     if batch_size <= 0:
         raise ValueError(f"batch_size must be positive, got {batch_size}")
     if depth not in VALID_DEPTHS:
         raise ValueError(f"Invalid depth {depth!r}; expected one of {', '.join(VALID_DEPTHS)}")
     if max_retries < 0:
         raise ValueError(f"max_shard_retries must be >= 0, got {max_retries}")
-    if max_render_pages <= 0:
-        raise ValueError(f"max_render_pages must be positive, got {max_render_pages}")
+    if max_render_pages is not None and max_render_pages <= 0:
+        raise ValueError(f"max_render_pages must be positive or None, got {max_render_pages}")
+    if rule_chunk_size <= 0:
+        raise ValueError(f"rule_page_chunk_size must be positive, got {rule_chunk_size}")
 
     manifest = _load_json_file(output_dir / "intake-manifest.json", "manifest")
-    glossary = _load_json_file(output_dir / "glossary.json", "glossary")
     state = _load_json_file(output_dir / "meta" / "intake-state.json", "state")
-    if not state.get("glossaryLocked") or not state.get("glossaryHash"):
-        raise RuntimeError(
-            "Stage 0 glossary is not locked. Run `tgf-pipeline intake-lock-glossary --output "
-            f"{output_dir}` before running intake_localize.py."
-        )
-    glossary_hash = str(state["glossaryHash"])
-    patterns = _build_locked_term_patterns(glossary)
+    glossary, glossary_hash, is_locked = _resolve_glossary_context(
+        output_dir, state, require_locked=bool(workflow_args.get("require_locked_glossary", False))
+    )
+    patterns = _build_locked_term_patterns(glossary, include_unlocked=not is_locked)
     comps = list(manifest.get("componentFiles", []))
     shards_dir = output_dir / "meta" / "localize-shards"
     shards_dir.mkdir(parents=True, exist_ok=True)
@@ -386,23 +405,22 @@ async def main(workflow_args: dict[str, Any]) -> dict[str, Any]:
         repo_root, output_dir, manifest, max_render_pages=max_render_pages,
         platform_root=platform_root if explicit_plat is not None else None,
     )
-    rule_items = [
-        (d, shards_dir / f"rule-{i:02d}.json")
-        for i, d in enumerate(manifest.get("coreDocuments", []), 1)
-    ]
+    rule_shards = build_rule_shards(output_dir, manifest, doc_inputs, page_chunk_size=rule_chunk_size)
+    rule_items = [(rs, shards_dir / rs["shardFile"]) for rs in rule_shards]
     rule_results, reused_rules, shard_errors = [], 0, []
     if rule_items:
         phase_fn("Stage 0: Core Rulebook Localization")
         rule_results, reused_rules, r_errs = await _run_batched_shards(
             rule_items, batch_size=batch_size, resume=resume, max_retries=max_retries,
             shard_index=shard_index, index_path=index_path,
-            fingerprint_fn=lambda d: {"kind": "rule", "glossaryHash": glossary_hash, "docId": str(d["docId"])},
-            validate_fn=lambda d, p: _validate_rule_shard(p, str(d["docId"]), patterns),
-            prompt_fn=lambda d, p: _build_rule_doc_prompt(
-                output_dir, d, p, comps, doc_inputs.get(str(d["docId"]))
-            ),
-            role_fn=lambda d: f"Intake-Rule-{d['docId']}",
-            agent_fn=agent_fn, parallel_fn=parallel_fn,
+            fingerprint_fn=lambda rs: {
+                "kind": "rule", "glossaryHash": glossary_hash, "docId": str(rs["docId"]),
+                "startPage": rs["startPage"], "endPage": rs["endPage"], "mode": rs["mode"],
+                "textPath": rs.get("textPath"), "imagePaths": rs.get("imagePaths", []),
+            },
+            validate_fn=lambda rs, p: _validate_rule_shard(p, str(rs["docId"]), patterns),
+            prompt_fn=lambda rs, p: _build_rule_doc_prompt(output_dir, rs, p, comps),
+            role_fn=lambda rs: str(rs["shardRole"]), agent_fn=agent_fn, parallel_fn=parallel_fn,
         )
         shard_errors.extend(r_errs)
 
@@ -431,16 +449,9 @@ async def main(workflow_args: dict[str, Any]) -> dict[str, Any]:
     merge_result = _merge_localized_catalog(
         output_dir, manifest, glossary_hash, rule_items, entity_items, depth, patterns
     )
-
-    def _run_val() -> tuple[int, dict[str, Any]]:
-        return (
-            _run_intake_validate(repo_root, output_dir, platform_root=platform_root)
-            if explicit_plat is not None
-            else _run_intake_validate(repo_root, output_dir)
-        )
-
+    val_kw = {"allow_draft_glossary": not is_locked, **({"platform_root": platform_root} if explicit_plat is not None else {})}
     phase_fn("Stage 0: Deterministic Intake Validation")
-    exit_code, validate_result = _run_val()
+    exit_code, validate_result = _run_intake_validate(repo_root, output_dir, **val_kw)
     passed, repair_invoked = exit_code == 0 and bool(validate_result.get("passed")), False
     if shard_errors or not passed:
         phase_fn("Stage 0: Catalog Repair Fallback")
@@ -453,24 +464,24 @@ async def main(workflow_args: dict[str, Any]) -> dict[str, Any]:
             ),
             schema=MERGE_CATALOG_SCHEMA, role="Intake-Catalog-Repair", model="pro",
         )
-        exit_code, validate_result = _run_val()
+        exit_code, validate_result = _run_intake_validate(repo_root, output_dir, **val_kw)
         passed = exit_code == 0 and bool(validate_result.get("passed"))
 
     total_entities = sum(s["entityCount"] for s in entity_shards)
+    next_action = "FIX_INTAKE_VALIDATION" if not passed else ("INTAKE_VALIDATED" if is_locked else "AWAIT_STAGE0_APPROVAL")
     log_fn(
-        f"Stage 0 localize finished: entities={total_entities} depth={depth} "
+        f"Stage 0 localize finished: entities={total_entities} depth={depth} locked={is_locked} "
         f"reused={reused_rules}+{reused_entities} repair={repair_invoked} passed={passed}"
     )
     return {
         "outputDir": output_dir.as_posix(), "sourceName": manifest.get("sourceName"),
-        "glossaryHash": glossary_hash, "depth": depth, "batchSize": batch_size,
-        "ruleShardCount": len(rule_results), "entityShardCount": len(entity_results),
-        "reusedRuleShards": reused_rules, "reusedEntityShards": reused_entities,
-        "shardErrorCount": len(shard_errors), "repairInvoked": repair_invoked,
-        "totalEntities": total_entities, "ruleResults": rule_results,
-        "entityResults": entity_results, "mergeResult": merge_result,
-        "validateExitCode": exit_code, "validateResult": validate_result,
-        "nextAction": "INTAKE_VALIDATED" if passed else "FIX_INTAKE_VALIDATION",
+        "glossaryHash": glossary_hash, "glossaryLocked": is_locked, "pendingApproval": not is_locked,
+        "depth": depth, "batchSize": batch_size, "ruleShardCount": len(rule_results),
+        "entityShardCount": len(entity_results), "reusedRuleShards": reused_rules,
+        "reusedEntityShards": reused_entities, "shardErrorCount": len(shard_errors),
+        "repairInvoked": repair_invoked, "totalEntities": total_entities, "ruleResults": rule_results,
+        "entityResults": entity_results, "mergeResult": merge_result, "validateExitCode": exit_code,
+        "validateResult": validate_result, "nextAction": next_action,
     }
 
 

@@ -163,6 +163,7 @@ class IntakeScanReport(StrictContractModel):
     urlTotal: int = Field(default=0, ge=0)
     urlMatched: int = Field(default=0, ge=0)
     unmatchedUrls: list[str] = Field(default_factory=list)
+    unmatchedUrlRefs: dict[str, list[str]] = Field(default_factory=dict)
     unreferencedLocalFiles: list[str] = Field(default_factory=list)
     modules: list[IntakeModuleSummary]
     documents: list[IntakeDocumentEntry]

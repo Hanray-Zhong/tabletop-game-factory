@@ -8,7 +8,7 @@
 
 | 适用阶段 | 触发阈值（满足其一即建议并发） | 编排模板 | 模型分层策略 |
 | :--- | :--- | :--- | :--- |
-| **阶段 0（原始资源汉化）** | 核心规则文档合计 `>= 16` 页或待汉化实体 `>= 40` 项 | [intake_localize.py](./intake_localize.py) | 先自动预提取核心 PDF 文本/扫描页（`meta/localize-inputs/`），再按 `batch_size` 分批 `await parallel` 派发 `flash` 分片并支持断点复用与重试；支持 `depth`（`visual-mechanics`/`index`）与标准 `stats` 归一化；确定性 Python 合并后跑 `intake-validate`，仅在校验失败时触发 `pro` 修复回退 |
+| **阶段 0（原始资源汉化）** | 核心规则文档合计 `>= 16` 页或待汉化实体 `>= 40` 项 | [intake_localize.py](./intake_localize.py) | 自动预提取全部核心 PDF 文本或无损页图（默认全页不截断、零降采样并在超像素/体积上限时无损分块切图，按 `rule_page_chunk_size` 切分页段分片），按 `batch_size` 分批 `await parallel` 派发 `flash` 分片并支持断点复用与重试；支持草案术语表直通模式（预检通过返回 `AWAIT_STAGE0_APPROVAL`）与锁定模式，确定性合并后校验并在失败时触发 `pro` 修复回退 |
 | **阶段 A（多模态解析）** | `totalPages >= 16` 或存在 `spriteSheets` 卡表图集 | [phase_a_parallel_extract.py](./phase_a_parallel_extract.py) | 规则页分片 + 卡表图集分片用 `flash`（`await parallel(items, fn)`）；汇总去主题合并用 `pro`（自动按档位消费 Stage 0 `glossary.json` 与 `localized-catalog.json`） |
 | **阶段 B / C1 / C2（代码构建）** | `entityCount >= 30` 或 `interactiveModuleCount >= 5` | [phase_b_c_parallel_build.py](./phase_b_c_parallel_build.py) | 互不重叠分片实现用 `flash`；专职只读 `research` Verifier 核验用 `pro`（阶段 C1 同步对 `c1-screenshots/` 做多模态视觉复审） |
 | **轻中体量（低于阈值）** | 阶段 0 核心文档 `< 16` 页且实体 `< 40` 项；阶段 A/B/C `totalPages < 16` 且无多张卡表图集且 `entityCount < 30` 且 `interactiveModuleCount < 5` | 无需 `run_workflow` | 直接按对应领域 Skill 顺序执行 |
@@ -29,14 +29,15 @@
 ## 4. `run_workflow` 调用参数示例
 
 ### 阶段 0 分片并行汉化（`intake_localize.py`）
-- 需先完成确认点 #1（`intake-confirm-scope` + `intake-materialize`）与确认点 #2（`intake-lock-glossary`）；
-- 自动预提取核心 PDF 纯文本或扫描页图至 `meta/localize-inputs/`，按 `batch_size`（默认 `6`）分批并发并支持 `resume` 断点复用与分片校验重试；`depth` 支持 `"visual-mechanics"`（默认，缺描述卡牌强制读图提取机制）或 `"index"`（快速编目索引并标 `needsVisualExtract`）；确定性 Python 合并后运行 `tgf-pipeline intake-validate`，仅在存在错误时触发 `pro` 修复回退：
+- 需先完成物化（`intake-confirm-scope` + `intake-materialize`）与 `glossary.json` 生成（支持未锁草案直接跑完并在完工后人工审批 `intake-lock-glossary`，也支持已锁术语表复跑）；
+- 自动预提取核心 PDF 全页纯文本或无损页图至 `meta/localize-inputs/`（默认 `max_render_pages=None` 全页无截断、零降采样缩放、超限无损分块，按 `rule_page_chunk_size` 默认 `20` 页并发分片），按 `batch_size`（默认 `6`）分批并发并支持 `resume` 断点复用与分片校验重试；`depth` 支持 `"visual-mechanics"`（默认）或 `"index"`；确定性合并后按锁定状态运行严格或 `--allow-draft-glossary` 校验，仅在失败时触发 `pro` 修复回退：
 ```json
 {
   "output_dir": "inputs/sample-skirmish",
   "mod_repo": "default",
   "worktree": "feat-sample-skirmish",
   "shard_size": 40,
+  "rule_page_chunk_size": 20,
   "batch_size": 6,
   "depth": "visual-mechanics",
   "resume": true

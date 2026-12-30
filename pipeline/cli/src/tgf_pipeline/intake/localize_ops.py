@@ -7,16 +7,35 @@ standalone `run_workflow` scripts (`pipeline/antigravity/workflows/intake_locali
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import re
 from pathlib import Path
 from typing import Any
 
+
+def _load_shards_helper() -> Any:
+    path = Path(__file__).resolve().with_name("localize_shards.py")
+    if path.is_symlink() or not path.is_file():
+        raise FileNotFoundError(f"Cannot locate localize_shards.py next to {__file__}")
+    spec = importlib.util.spec_from_file_location("_tgf_localize_shards", path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Cannot load localize_shards.py from {path}")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_SHARDS = _load_shards_helper()
 VALID_DEPTHS = ("visual-mechanics", "index")
 DEFAULT_DEPTH = "visual-mechanics"
-PARALLEL_ENTITY_THRESHOLD = 40
-_SKIPPED_LOOSE_CATEGORIES = frozenset({"ignored_l2", "card_sheet", "card_back"})
+PARALLEL_ENTITY_THRESHOLD = _SHARDS.PARALLEL_ENTITY_THRESHOLD
+DEFAULT_RULE_PAGE_CHUNK_SIZE = _SHARDS.DEFAULT_RULE_PAGE_CHUNK_SIZE
+DEFAULT_RULE_TEXT_CHUNK_PAGES = _SHARDS.DEFAULT_RULE_TEXT_CHUNK_PAGES
+build_entity_shards = _SHARDS.build_entity_shards
+build_rule_shards = _SHARDS.build_rule_shards
+compute_file_sha256_lf = _SHARDS.compute_file_sha256_lf
 CANONICAL_STATS_KEYS = (
     "moduleId", "deckName", "row", "col", "campaign", "character", "color", "tier",
     "locationNumber", "chapter", "part", "secretNumber", "cost",
@@ -44,36 +63,6 @@ _NARRATIVE_ROLE_ZH = {
 }
 
 
-def build_entity_shards(
-    manifest: dict[str, Any], shard_size: int = PARALLEL_ENTITY_THRESHOLD
-) -> list[dict[str, Any]]:
-    """Collect all localizable deck cards and loose assets into deterministic shards."""
-    if shard_size <= 0:
-        raise ValueError(f"shard_size must be positive, got {shard_size}")
-    entities: list[dict[str, Any]] = [
-        {"kind": "card", "intakeAssetId": str(c["intakeAssetId"]),
-         "deckId": str(d.get("deckId", "")), "deckName": str(d.get("name", "")),
-         "moduleId": str(d.get("moduleId", "")), "row": c.get("row"), "col": c.get("col"),
-         "sheetPath": d.get("sheetPath"), "name": str(c.get("nickname", "")),
-         "description": str(c.get("description", "")),
-         "copyCount": int(c.get("copyCount", 1)), "assetPath": c.get("facePath")}
-        for d in manifest.get("slicedDecks", [])
-        for c in d.get("cards", [])
-    ]
-    entities.extend(
-        {"kind": "asset", "intakeAssetId": str(a["intakeAssetId"]), "deckId": None,
-         "moduleId": str(a.get("moduleId", "")), "category": str(a.get("category", "misc")),
-         "name": str(a.get("name", "")), "copyCount": 1, "assetPath": a.get("materializedPath")}
-        for a in manifest.get("assets", [])
-        if str(a.get("category", "")) not in _SKIPPED_LOOSE_CATEGORIES
-    )
-    return [
-        {"shardIndex": i + 1, "entityCount": len(g), "items": g}
-        for i, off in enumerate(range(0, len(entities), shard_size))
-        for g in (entities[off : off + shard_size],)
-    ]
-
-
 def atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
     """Write formatted UTF-8 JSON atomically via sibling temp file + `os.replace`."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -84,12 +73,14 @@ def atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
 
 def build_locked_term_patterns(
     glossary: dict[str, Any],
+    *,
+    include_unlocked: bool = False,
 ) -> list[tuple[str, str, re.Pattern[str]]]:
     """Compile CJK-safe locked-term regexes matching `tgf_pipeline.intake.validator`."""
     patterns: list[tuple[str, str, re.Pattern[str]]] = []
     seen: set[str] = set()
     for entry in glossary.get("entries", []):
-        if not entry.get("locked") or entry.get("allowEnglishInZh"):
+        if (not include_unlocked and not entry.get("locked")) or entry.get("allowEnglishInZh"):
             continue
         zh = str(entry.get("zh", ""))
         raw_terms = [entry.get("canonicalEn", ""), *(entry.get("aliasesEn") or [])]

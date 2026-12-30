@@ -67,9 +67,13 @@ def register_intake_subparsers(
 
     p_scope = _add(
         "intake-confirm-scope",
-        "Confirm target modules, PDF roles, and web-search flag (Checkpoint #1)",
+        "Confirm target modules, PDF roles, and web-search flag (defaults to all + offline)",
     )
-    p_scope.add_argument("--modules", required=True, help="Comma-separated module IDs or 'all'")
+    p_scope.add_argument(
+        "--modules",
+        default="all",
+        help="Comma-separated module IDs or 'all' (default: all)",
+    )
     p_scope.add_argument(
         "--doc-role",
         dest="doc_roles",
@@ -112,11 +116,16 @@ def register_intake_subparsers(
 
     _add(
         "intake-lock-glossary",
-        "Lock glossary.json entries and persist glossaryHash (Checkpoint #2)",
+        "Lock glossary.json entries and persist glossaryHash (post-completion approval)",
     )
-    _add(
+    p_val = _add(
         "intake-validate",
-        "Validate Stage 0 scope, L0 completeness, glossary lock, and catalog provenance",
+        "Validate Stage 0 scope, L0 completeness, glossary lock/draft, and catalog provenance",
+    )
+    p_val.add_argument(
+        "--allow-draft-glossary",
+        action="store_true",
+        help="Allow unlocked draft glossary.json during pre-approval validation",
     )
 
 
@@ -230,13 +239,16 @@ def dispatch_intake_command(args: argparse.Namespace, emit: EmitFn) -> int:
         payload = {"outputDir": str(output_dir), **result}
         lines = [
             f"intake-lock-glossary locked={result['glossaryLocked']} "
-            f"entries={result['entryCount']} glossaryHash={result['glossaryHash']}"
+            f"entries={result['entryCount']} catalogSynced={result['catalogSynced']} "
+            f"glossaryHash={result['glossaryHash']}"
         ]
         emit(payload, as_json, lines)
         return 0
 
     if args.command == "intake-validate":
-        result = validate_intake(output_dir)
+        result = validate_intake(
+            output_dir, allow_draft_glossary=bool(getattr(args, "allow_draft_glossary", False))
+        )
         payload = {"outputDir": str(output_dir), **result}
         summary = result["summary"]
         lines = [

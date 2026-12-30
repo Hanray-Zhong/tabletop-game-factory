@@ -22,7 +22,7 @@
 | `expected` | `string` | 是 | 预期配件/文档说明 |
 | `actual` | `string` | 是 | 本地实际物化情况说明 |
 | `status` | `"present" \| "missing" \| "degraded" \| "ignored"` | 是 | 存在未豁免 `L0 + missing` 时 `intake-record-completeness` 与 `intake-validate` 均阻断 |
-| `source` | `"local_cross_check" \| "community_web"` | 否 | 默认 `"local_cross_check"`；仅当确认点 #1 已授权联网时方可使用 `"community_web"` |
+| `source` | `"local_cross_check" \| "community_web"` | 否 | 默认 `"local_cross_check"`；仅当本会话已显式授权联网时方可使用 `"community_web"` |
 | `notes` | `string` | 否 | 默认 `""`，补充核对依据或降级说明 |
 
 ```json
@@ -75,7 +75,7 @@
 | `authority` | `"official_zh" \| "community_consensus" \| "machine_draft"` | 否 | 默认 `"community_consensus"` |
 | `confidence` | `"high" \| "medium" \| "low"` | 否 | 默认 `"high"` |
 | `allowEnglishInZh` | `boolean` | 否 | 默认 `false`；仅当该英文符号/缩写合法保留于中文文案时置 `true` |
-| `locked` | `boolean` | 否 | 草案阶段为 `false`；运行 `intake-lock-glossary` 后由 CLI 统一置 `true` |
+| `locked` | `boolean` | 否 | 整理阶段为 `false`（草案模式仍强制全词条一致）；完工人工审批后运行 `intake-lock-glossary` 由 CLI 统一置 `true` |
 | `notes` | `string` | 否 | 默认 `""`，译名说明或语境提示 |
 
 ```json
@@ -106,7 +106,7 @@
 | :--- | :--- | :--- | :--- |
 | `schemaVersion` | `1` | 是 | 固定整数 `1` |
 | `sourceName` | `string` | 是 | 非空，来源名称 |
-| `glossaryHash` | `string` | 是 | 必须与 `meta/intake-state.json` 中已锁定的 `glossaryHash`（`sha256:...`）严格一致 |
+| `glossaryHash` | `string` | 是 | 锁词后须与 `meta/intake-state.json` 中 `glossaryHash` 一致；完工前草案模式（`--allow-draft-glossary`）须与当前 `glossary.json` 实时 LF-SHA256 一致，审批通过调用 `intake-lock-glossary` 时若术语表未改动将自动同步 |
 | `ruleSummaries` | `LocalizedRuleSummary[]` | 是 | 核心规则各章节简体中文摘要 |
 | `entities` | `LocalizedEntityEntry[]` | 是 | 卡牌与散件中文化条目，每项 `intakeAssetId` 必须存在于 `intake-manifest.json` |
 | `narrativeIndexNotes` | `string[]` | 否 | 默认 `[]`，叙事/剧本类文档的简明索引备注（不逐页翻译） |
@@ -181,19 +181,20 @@
 
 ---
 
-## 4. `intake-validate` 五重硬门禁速查
+## 4. `intake-validate` 五重硬门禁与扫描辅助字段速查
 
-1. **范围与物化一致性**：`scopeConfirmed=true`，`scopeHash == compute_scope_hash(...) == materializedScopeHash == manifest.scopeHash`。
+1. **范围与物化一致性**：`scopeConfirmed=true`，`scopeHash == compute_scope_hash(...) == materializedScopeHash == manifest.scopeHash`（`intake-confirm-scope` 省略 `--modules` 时默认 `all`）。
 2. **L0 完整性门禁**：`completenessRecorded=true`，且 `completeness-report.json` 中不存在未豁免的 `L0 + missing` 条目。
-3. **术语锁完整性**：`glossaryLocked=true`、`glossary.json` 全部词条 `locked=true`，且实时 SHA-256 与 `meta/intake-state.json` 的 `glossaryHash` 一致。
-4. **目录溯源与哈希绑定**：`localized-catalog.json` 的 `glossaryHash` 与锁定值一致，且全部 `entities[].intakeAssetId` 均存在于 `intake-manifest.json`。
-5. **锁词一致性扫描**：扫描 `ruleSummaries`、`entities.{nameZh,rulesTextZh}` 与 `narrativeIndexNotes`，严禁残留 `locked=true` 且 `allowEnglishInZh=false` 的 `canonicalEn` / `aliasesEn` 英文原词。
+3. **术语锁完整性**：严格模式要求 `glossaryLocked=true`、`glossary.json` 全部词条 `locked=true` 且实时 SHA-256 与 `meta/intake-state.json` 的 `glossaryHash` 一致；完工前预校验可加 `--allow-draft-glossary` 放行未锁草案（发出待审批告警，仍校验 `catalog.glossaryHash` 与实时 `glossary.json` 一致；阶段 A `check-readiness` 始终按严格模式硬拦截未锁术语表）。审批通过调用 `intake-lock-glossary` 时，若草案术语表未改动且零术语违规，将自动把 `localized-catalog.json` 与 `meta/localize-shards/index.json` 的哈希无感同步为锁定哈希（`catalogSynced=true`）。
+4. **目录溯源与哈希绑定**：`localized-catalog.json` 的 `glossaryHash` 与目标术语表一致，且全部 `entities[].intakeAssetId` 均存在于 `intake-manifest.json`。
+5. **锁词一致性扫描**：扫描 `ruleSummaries`、`entities.{nameZh,rulesTextZh}` 与 `narrativeIndexNotes`，严禁残留 `allowEnglishInZh=false` 的 `canonicalEn` / `aliasesEn` 英文原词（严格模式扫 `locked=true`，草案模式扫全部词条）。
+6. **`meta/intake-scan.json` 未匹配上下文**：`unmatchedUrlRefs` 直接记录每条未匹配 URL 的最多 5 条对象上下文（如 `Custom_Tile(Name).ImageSecondaryURL`），Step 2 核验无需再次访问外部源目录。
 
 ---
 
 ## 5. `meta/web-research.local.json`（联网检索溯源记录）
 
-当确认点 #1 显式开启 `--allow-web-search`（或经授权使用 `/browser`）核对社区配件表与官方中文译名时，将检索记录写入已忽略的 `<inputs-dir>/meta/web-research.local.json`（未落盘时 `intake-validate` 会给出非阻断告警提醒）：
+当本会话显式开启 `--allow-web-search`（或经授权使用 `/browser`）核对社区配件表与官方中文译名时，将检索记录写入已忽略的 `<inputs-dir>/meta/web-research.local.json`（未落盘时 `intake-validate` 会给出非阻断告警提醒）：
 
 | 字段 | 类型 | 说明 |
 | :--- | :--- | :--- |

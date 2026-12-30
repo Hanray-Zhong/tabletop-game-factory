@@ -1224,6 +1224,17 @@ def test_doc_extract_text_cache_scanned_render_and_cli(tmp_path: Path) -> None:
     }
     (out_dir / "intake-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
 
+    # Default max_render_pages=None renders ALL 4 scanned pages with zero truncation
+    full_run = prepare_core_doc_inputs(out_dir, large_pdf_bytes=100)
+    assert full_run["doc-scan"]["mode"] == "rendered_pages"
+    assert full_run["doc-scan"]["pageCount"] == 4
+    assert full_run["doc-scan"]["renderedPages"] == 4
+    assert full_run["doc-scan"]["truncated"] is False
+    assert len(full_run["doc-scan"]["imagePaths"]) == 4
+    assert len(full_run["doc-scan"]["pageImages"]) == 4
+    assert all(entry["tiled"] is False for entry in full_run["doc-scan"]["pageImages"])
+
+    # Explicit max_render_pages=2 cap still works and invalidates cache cleanly
     first = prepare_core_doc_inputs(out_dir, max_render_pages=2, large_pdf_bytes=100)
     assert first["doc-text"]["mode"] == "text"
     assert first["doc-text"]["cached"] is False
@@ -1263,7 +1274,7 @@ def test_doc_extract_text_cache_scanned_render_and_cli(tmp_path: Path) -> None:
     assert third["doc-text"]["cached"] is False
     assert third["doc-text"]["textPath"] == "meta/localize-inputs/rule-doc-text.txt"
 
-    # Module CLI entrypoint emits valid JSON
+    # Module CLI entrypoint without --max-render-pages renders all scanned pages losslessly
     proc = subprocess.run(
         [
             sys.executable,
@@ -1271,8 +1282,6 @@ def test_doc_extract_text_cache_scanned_render_and_cli(tmp_path: Path) -> None:
             "tgf_pipeline.intake.doc_extract",
             "--output",
             str(out_dir),
-            "--max-render-pages",
-            "2",
         ],
         capture_output=True,
         text=True,
@@ -1283,6 +1292,206 @@ def test_doc_extract_text_cache_scanned_render_and_cli(tmp_path: Path) -> None:
     assert set(cli_payload["docs"].keys()) == {"doc-text", "doc-scan", "doc-missing"}
     assert cli_payload["docs"]["doc-text"]["mode"] == "text"
     assert cli_payload["docs"]["doc-scan"]["mode"] == "rendered_pages"
+    assert cli_payload["docs"]["doc-scan"]["renderedPages"] == 4
+    assert cli_payload["docs"]["doc-scan"]["truncated"] is False
+
+
+def test_doc_extract_lossless_scale_clamp_and_tiling_zero_downscale(tmp_path: Path) -> None:
+    from tgf_pipeline.intake.doc_extract import compute_lossless_page_scale
+    from tgf_pipeline.intake.fs_utils import (
+        compute_lossless_tile_grid,
+        save_lossless_page_images,
+    )
+    from tgf_pipeline.intake.localize_shards import build_rule_shards
+
+    # Normal US Letter at 1.5x stays 1.5x
+    assert compute_lossless_page_scale(612, 792, 1.5) == 1.5
+    # Giant 72-DPI scan (6610x8924 = 59M pt^2) clamps upscaling to 1.0..1.27, NEVER < 1.0
+    clamped = compute_lossless_page_scale(6610, 8924, 1.5, max_pixels=95_000_000)
+    assert 1.0 <= clamped < 1.5
+    assert 6610 * 8924 * (clamped**2) <= 95_000_001
+    # Monstrous page already exceeding max_pixels at 1:1 NEVER downscales below 1.0
+    assert compute_lossless_page_scale(12000, 12000, 1.5, max_pixels=95_000_000) == 1.0
+
+    # Middle-tile double-overlap must stay strictly within max_pixels (reviewer regression case)
+    cols, rows = compute_lossless_tile_grid(1000, 1000, 230_000, overlap_px=64)
+    grid_img = Image.new("RGB", (1000, 1000), color=(20, 40, 60))
+    grid_dir = tmp_path / "middle-overlap"
+    grid_dir.mkdir(parents=True)
+    try:
+        saved_tiles, tiled = save_lossless_page_images(
+            grid_img, grid_dir, tmp_path, "mid", max_pixels=230_000, overlap_px=64
+        )
+    finally:
+        grid_img.close()
+    assert tiled is True and len(saved_tiles) == cols * rows
+    for tile_p in saved_tiles:
+        with Image.open(tile_p) as tim:
+            assert tim.width * tim.height <= 230_000
+
+    # Fail-closed when even 64 tiles cannot satisfy an impossibly small pixel limit
+    tiny_img = Image.new("RGB", (1000, 1000), color=(10, 10, 10))
+    try:
+        with pytest.raises(RuntimeError, match="lossless tiles"):
+            save_lossless_page_images(
+                tiny_img, grid_dir, tmp_path, "impossible", max_pixels=100, overlap_px=64
+            )
+    finally:
+        tiny_img.close()
+
+    # build_rule_shards rejects unsafe docId and path traversal / symlinked textPath
+    unsafe_manifest = {
+        "coreDocuments": [{"docId": "../escape", "role": "core_rulebook", "pageCount": 1}]
+    }
+    with pytest.raises(ValueError, match="docId"):
+        build_rule_shards(tmp_path, unsafe_manifest, {})
+    traversal_manifest = {
+        "coreDocuments": [{"docId": "core", "role": "core_rulebook", "pageCount": 40}]
+    }
+    with pytest.raises(ValueError, match="Unsafe relative path"):
+        build_rule_shards(
+            tmp_path,
+            traversal_manifest,
+            {"core": {"mode": "text", "textPath": "../outside.txt", "pageCount": 40}},
+        )
+
+    # Inject a tight max_read_file_pixels cap to verify lossless overlapping tiling (no resize)
+    out_dir = tmp_path / "tiled-docs"
+    (out_dir / "rulebook" / "core").mkdir(parents=True, exist_ok=True)
+    scan_pdf = out_dir / "rulebook" / "core" / "scan.pdf"
+    write_synthetic_pdf(scan_pdf, [""])
+    manifest = {
+        "schemaVersion": 1,
+        "sourceKind": "fallback_dir",
+        "sourceName": "tiled-docs",
+        "selectedModules": ["core"],
+        "scopeHash": "sha256:abc",
+        "coreDocuments": [
+            {
+                "docId": "scan",
+                "title": "Scan",
+                "materializedPath": "rulebook/core/scan.pdf",
+                "pageCount": 1,
+            }
+        ],
+    }
+    (out_dir / "intake-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+    res = prepare_core_doc_inputs(
+        out_dir,
+        render_scale=1.0,
+        max_read_file_pixels=200_000,
+    )
+    entry = res["scan"]["pageImages"][0]
+    assert entry["tiled"] is True
+    assert len(entry["imagePaths"]) >= 2
+    assert entry["scale"] == 1.0
+    # Verify tiles stay under pixel cap and preserve full native coverage without downscale
+    tile_sizes = []
+    for rel in entry["imagePaths"]:
+        with Image.open(out_dir / rel) as tile_im:
+            tw, th = tile_im.size
+            assert tw * th <= 200_000
+            tile_sizes.append((tw, th))
+    assert max(tw for tw, _ in tile_sizes) <= entry["width"]
+    assert sum(th for _, th in tile_sizes) >= entry["height"]
+
+
+def test_draft_validation_and_post_completion_lock_auto_sync(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    source_dir = tmp_path / "raw-mod"
+    output_dir = tmp_path / "draft-flow-out"
+    _build_workshop_fixture(source_dir)
+    scan_raw_directory(source_dir, output_dir)
+
+    # CLI intake-confirm-scope defaults --modules to 'all' when omitted
+    rc_scope, scope_data = _run_cli_json(
+        capsys, ["intake-confirm-scope", "--output", str(output_dir)]
+    )
+    assert rc_scope == 0
+    assert scope_data["scopeConfirmed"] is True
+    assert set(scope_data["selectedModules"]) == {"shared", "base-campaign", "exp-alpha"}
+
+    manifest = materialize_intake(output_dir, copy_mode="copy")
+    report = CompletenessReport(
+        sourceName=manifest.sourceName,
+        summary="核心配件完整。",
+        items=[
+            CompletenessItem(
+                itemId="L0-01",
+                level="L0",
+                category="rulebook",
+                expected="核心规则书",
+                actual="核心规则书",
+                status="present",
+            )
+        ],
+    )
+    _write_json_model(output_dir / "completeness-report.json", report)
+    record_completeness(output_dir)
+
+    # Draft glossary (locked=False) + catalog bound to draft live hash
+    _write_glossary(output_dir, source_name=manifest.sourceName)
+    draft_hash = compute_file_sha256(output_dir / "glossary.json")
+    _write_catalog(output_dir, manifest, draft_hash)
+    shards_idx = output_dir / "meta" / "localize-shards" / "index.json"
+    shards_idx.parent.mkdir(parents=True, exist_ok=True)
+    shards_idx.write_text(
+        json.dumps({"entities-01.json": {"kind": "entities", "glossaryHash": draft_hash}}),
+        encoding="utf-8",
+    )
+
+    # Strict validate_intake STILL blocks before human approval
+    strict_before = validate_intake(output_dir)
+    assert strict_before["passed"] is False
+    assert strict_before["summary"]["pendingHumanApproval"] is True
+
+    # Draft validate_intake (--allow-draft-glossary) passes with pending-approval warning
+    rc_draft, draft_val = _run_cli_json(
+        capsys, ["intake-validate", "--output", str(output_dir), "--allow-draft-glossary"]
+    )
+    assert rc_draft == 0
+    assert draft_val["passed"] is True
+    assert draft_val["summary"]["pendingHumanApproval"] is True
+    assert any("待审批草案" in w for w in draft_val["warnings"])
+
+    # Draft validate_intake STILL catches untranslated terms even before lock!
+    _write_catalog(
+        output_dir,
+        manifest,
+        draft_hash,
+        rules_text_zh="消耗1点Action Point造成2点伤害。",
+    )
+    draft_leak = validate_intake(output_dir, allow_draft_glossary=True)
+    assert draft_leak["passed"] is False
+    assert any("Action Point" in err for err in draft_leak["errors"])
+
+    # Restore clean catalog -> human approves -> lock_glossary auto-syncs catalog & shard index
+    _write_catalog(output_dir, manifest, draft_hash)
+    lock_res = lock_glossary(output_dir)
+    assert lock_res["glossaryLocked"] is True
+    assert lock_res["catalogSynced"] is True
+    assert lock_res["glossaryHash"] != draft_hash
+    synced_cat = json.loads((output_dir / "localized-catalog.json").read_text(encoding="utf-8"))
+    assert synced_cat["glossaryHash"] == lock_res["glossaryHash"]
+    synced_idx = json.loads(shards_idx.read_text(encoding="utf-8"))
+    assert synced_idx["entities-01.json"]["glossaryHash"] == lock_res["glossaryHash"]
+
+    # Strict validate_intake now passes immediately without re-running localization!
+    strict_after = validate_intake(output_dir)
+    assert strict_after["passed"] is True
+    assert strict_after["summary"]["pendingHumanApproval"] is False
+
+    # If user EDITS glossary.json before locking -> lock_glossary MUST NOT auto-sync stale catalog!
+    g_path = output_dir / "glossary.json"
+    edited = json.loads(g_path.read_text(encoding="utf-8"))
+    edited["entries"][0]["zh"] = "行动力点"
+    edited["entries"][0]["locked"] = False
+    g_path.write_text(json.dumps(edited, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    relock_res = lock_glossary(output_dir)
+    assert relock_res["catalogSynced"] is False
+    assert validate_intake(output_dir)["passed"] is False
 
 
 def test_validate_intake_warns_non_blocking_when_web_search_enabled_without_log(

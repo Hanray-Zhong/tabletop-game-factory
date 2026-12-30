@@ -724,3 +724,45 @@ def test_review_doc_quotes_spaced_framework_and_refreshes_ambiguities_and_cli_pa
     assert "放行审批门 #1 前须将全部" not in review_after
 
 
+def test_prepare_inputs_clamps_upscale_without_downscaling_giant_pdf_page(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tgf_pipeline.phase_a.prepare as prep_mod
+
+    repo_root, paths = _make_fake_repo(tmp_path / "giant-pdf", "giant-page-game")
+    rulebook_dir = paths.inputs_dir / "rulebook"
+    rulebook_dir.mkdir(parents=True, exist_ok=True)
+    write_synthetic_pdf(rulebook_dir / "rules.pdf", ["Setup rules."])
+
+    observed_scales: list[float] = []
+    real_compute = prep_mod.compute_lossless_page_scale
+
+    def _spy_scale(pt_w: float, pt_h: float, req: float, **kw: object) -> float:
+        # Simulate a 72-DPI giant scanned page (6610x8924 pt) while keeping PDF light in test
+        clamped = real_compute(6610.0, 8924.0, req)
+        observed_scales.append(clamped)
+        return real_compute(pt_w, pt_h, req)
+
+    monkeypatch.setattr(prep_mod, "compute_lossless_page_scale", _spy_scale)
+    prepared = prepare_inputs(paths, dpi=150)
+    assert prepared["totalPages"] == 1
+    assert len(observed_scales) == 1
+    # Must clamp 150 DPI (2.083x) down to <= ~1.27x without ever dropping below 1.0x
+    assert 1.0 <= observed_scales[0] < (150.0 / 72.0)
+
+    # Also verify lossless tiling path in Phase A prepare_inputs preserves tileImagePaths
+    real_save = prep_mod.save_lossless_page_images
+    monkeypatch.setattr(
+        prep_mod,
+        "save_lossless_page_images",
+        lambda img, pdir, root, stem, **kw: real_save(img, pdir, root, stem, max_pixels=200_000),
+    )
+    tiled_prep = prepare_inputs(paths, dpi=72)
+    pages_payload = json.loads(
+        (repo_root / tiled_prep["pagesTextPath"]).read_text(encoding="utf-8")
+    )
+    tile_paths = pages_payload["pages"][0].get("tileImagePaths", [])
+    assert len(tile_paths) >= 2
+    assert tiled_prep["chunkPlan"][0]["imagePaths"] == tile_paths
+
+
